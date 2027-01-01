@@ -33,21 +33,7 @@ func (s *Session) runPunchSpray(
 
 	waveCursor := -1
 
-	openBatch := func(n int) {
-		for range n {
-			if len(pool.socks) >= punchSpraySockets {
-				return
-			}
-			sock, err := s.observationSocket(false)
-			if err != nil {
-				return
-			}
-			pool.add(sock)
-			_, _ = sock.WriteTo(probePkt, target)
-		}
-	}
-
-	openBatch(16)
+	s.openPunchBatch(pool, target, probePkt, 16)
 
 	for {
 		select {
@@ -65,7 +51,7 @@ func (s *Session) runPunchSpray(
 			waveCursor = 0
 		case <-pace.C:
 			if len(pool.socks) < punchSpraySockets {
-				openBatch(16)
+				s.openPunchBatch(pool, target, probePkt, 16)
 			} else if waveCursor >= 0 {
 				for range 32 {
 					if waveCursor >= len(pool.socks) {
@@ -84,5 +70,19 @@ func (s *Session) runPunchSpray(
 				return res, true
 			}
 		}
+	}
+}
+
+func (s *Session) openPunchBatch(pool *punchPool, target *net.UDPAddr, probePkt []byte, n int) {
+	for range n {
+		if len(pool.socks) >= punchSpraySockets {
+			return
+		}
+		sock, err := s.observationSocket(false)
+		if err != nil {
+			return
+		}
+		pool.add(sock)
+		_, _ = sock.WriteTo(probePkt, target)
 	}
 }

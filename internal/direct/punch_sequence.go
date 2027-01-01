@@ -24,27 +24,7 @@ func (s *Session) runPunchSeqDiag(
 		}
 	}
 
-	type sendOp struct {
-		sock int
-		port uint16
-	}
-	var ops []sendOp
-	if ascending {
-		targets := seqDiagonalTargets(remote.Port, int(remote.Delta), true, punchSeqDiagA)
-		ops = make([]sendOp, 0, len(targets)*len(pool.socks))
-		for sockIdx := range pool.socks {
-			for _, port := range targets {
-				ops = append(ops, sendOp{sock: sockIdx, port: port})
-			}
-		}
-	} else {
-		targets := seqDiagonalTargets(remote.Port, int(remote.Delta), false, punchSeqDiagB)
-		ops = make([]sendOp, 0, len(targets))
-		for _, port := range targets {
-			ops = append(ops, sendOp{sock: 0, port: port})
-		}
-	}
-
+	ops := sequenceOps(remote, ascending, len(pool.socks))
 	probePkt := sealPunch(p.pair, txAAD, punchProbe, 0)
 	ip := net.IP(remote.Addr.AsSlice())
 	cursor := 0
@@ -100,4 +80,29 @@ func (s *Session) runPunchSeqDiag(
 			}
 		}
 	}
+}
+
+type sendOp struct {
+	sock int
+	port uint16
+}
+
+func sequenceOps(remote traversal.Offer, ascending bool, sockets int) []sendOp {
+	var ops []sendOp
+	if ascending {
+		targets := seqDiagonalTargets(remote.Port, int(remote.Delta), true, punchSeqDiagA)
+		ops = make([]sendOp, 0, len(targets)*sockets)
+		for sockIdx := range sockets {
+			for _, port := range targets {
+				ops = append(ops, sendOp{sock: sockIdx, port: port})
+			}
+		}
+	} else {
+		targets := seqDiagonalTargets(remote.Port, int(remote.Delta), false, punchSeqDiagB)
+		ops = make([]sendOp, 0, len(targets))
+		for _, port := range targets {
+			ops = append(ops, sendOp{sock: 0, port: port})
+		}
+	}
+	return ops
 }

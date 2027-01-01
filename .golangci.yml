@@ -10,6 +10,8 @@ linters:
     - copyloopvar
     - errcheck
     - errorlint
+    - funlen
+    - gocognit
     - gocritic
     - govet
     - ineffassign
@@ -24,6 +26,11 @@ linters:
     - unused
     - wastedassign
   settings:
+    funlen:
+      lines: 78
+      statements: 55
+    gocognit:
+      min-complexity: 30
     errcheck:
       exclude-functions:
         - (io.Closer).Close
@@ -73,9 +80,15 @@ linters:
       - ^android/
       - ^web/node_modules/
     rules:
+      # cgo attributes generated C.CString allocation helpers to lines in main_android.go.
+      - path: ^cmd/losute-android/main_android\.go$
+        linters: [staticcheck]
+        text: 'ST1003: .*_cgo_.*[Cc]malloc'
       - path: _test\.go$
         linters:
           - errcheck
+          - funlen
+          - gocognit
           - unparam
           - bodyclose
       - path: _test\.go$

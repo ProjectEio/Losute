@@ -47,25 +47,30 @@ func (a *app) handler(clientKey string) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-store")
-			if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Losute")), []byte(clientKey)) != 1 {
-				http.Error(w, "会话已失效，请重新打开 Losute", http.StatusForbidden)
-				return
-			}
-			if r.Method == http.MethodPost {
-				if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
-					http.Error(w, "expected JSON", http.StatusUnsupportedMediaType)
-					return
-				}
-				limit := int64(8192)
-				if r.URL.Path == "/api/settings" {
-					limit = 64 << 10
-				}
-				r.Body = http.MaxBytesReader(w, r.Body, limit)
-			}
+		if strings.HasPrefix(r.URL.Path, "/api/") && !allowAPIRequest(w, r, clientKey) {
+			return
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+func allowAPIRequest(w http.ResponseWriter, r *http.Request, clientKey string) bool {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Losute")), []byte(clientKey)) != 1 {
+		http.Error(w, "会话已失效，请重新打开 Losute", http.StatusForbidden)
+		return false
+	}
+	if r.Method == http.MethodPost {
+		if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			http.Error(w, "expected JSON", http.StatusUnsupportedMediaType)
+			return false
+		}
+		limit := int64(8192)
+		if r.URL.Path == "/api/settings" {
+			limit = 64 << 10
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
+	}
+	return true
 }

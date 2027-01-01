@@ -34,7 +34,8 @@ var (
 
 //export isPublicInvitation
 func isPublicInvitation(code *C.char) C.int {
-	if _, err := direct.ParseInvitation(C.GoString(code), false); err != nil {
+	_, err := direct.ParseInvitation(C.GoString(code), false)
+	if err != nil {
 		return 0
 	}
 	return 1
@@ -85,7 +86,7 @@ func notifyPeer(title, body string) {
 func networkSource() (netprobe.Inventory, error) {
 	data := C.network_links()
 	if data == nil {
-		return netprobe.Inventory{}, errors.New("Android network state unavailable")
+		return netprobe.Inventory{}, errors.New("无法读取 Android 网络状态")
 	}
 	defer C.free(unsafe.Pointer(data))
 	return netprobe.FromAndroid([]byte(C.GoString(data)))

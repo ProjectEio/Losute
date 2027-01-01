@@ -6,6 +6,7 @@ param(
     [switch]$Android,
     [switch]$Fix,
     [string]$Sdk = $env:ANDROID_HOME,
+    [string]$Ndk,
     [string]$Gradle
 )
 
@@ -16,6 +17,7 @@ $all = -not ($Go -or $Web -or $Android)
 $runGo = $all -or $Go
 $runWeb = $all -or $Web
 $runAndroid = $all -or $Android
+if (!$Sdk) { $Sdk = $env:ANDROID_SDK_ROOT }
 
 function Resolve-GolangciLint {
     $cmd = Get-Command golangci-lint -ErrorAction SilentlyContinue
@@ -32,23 +34,43 @@ try {
     if ($runGo) {
         Write-Host '==> Go lint (golangci-lint + architecture boundaries)' -ForegroundColor Cyan
         $golangci = Resolve-GolangciLint
-        $args = @('run')
-        if ($Fix) { $args += '--fix' }
+        $lintArgs = @('run')
+        if ($Fix) { $lintArgs += '--fix' }
+        $commonPackages = @('./internal/...', './pkg/...', './web')
         # web/node_modules may itself contain Go sources. Only lint the embedded UI package.
-        & $golangci @args './cmd/...' './internal/...' './pkg/...' './web'
+        & $golangci @lintArgs './cmd/...' @commonPackages
 
         $prevGOOS = $env:GOOS
         $prevGOARCH = $env:GOARCH
         $prevCGO = $env:CGO_ENABLED
+        $prevCC = $env:CC
         try {
             $env:GOOS = 'linux'
             $env:GOARCH = 'amd64'
             $env:CGO_ENABLED = '0'
-            & $golangci @args './internal/...' './pkg/...' './web'
+            & $golangci @lintArgs @commonPackages
+
+            # Gradle lint does not compile the Go entry point or its JNI bindings.
+            if (!$Ndk -and $IsWindows -and $Sdk) {
+                $defaultNdk = Join-Path $Sdk 'ndk/28.2.13676358'
+                if (Test-Path -LiteralPath $defaultNdk) { $Ndk = $defaultNdk }
+            }
+            if ($Ndk) {
+                Write-Host '==> Android Go lint (arm64, cgo)' -ForegroundColor Cyan
+                $clang = (Resolve-Path -LiteralPath (Join-Path $Ndk 'toolchains/llvm/prebuilt/windows-x86_64/bin/clang.exe')).Path
+                $env:GOOS = 'android'
+                $env:GOARCH = 'arm64'
+                $env:CGO_ENABLED = '1'
+                $env:CC = '"' + $clang + '" --target=aarch64-linux-android26'
+                & $golangci @lintArgs './cmd/losute-android' @commonPackages
+            } else {
+                Write-Host '==> Android Go lint skipped (pass -Ndk on Windows to enable)' -ForegroundColor Yellow
+            }
         } finally {
             $env:GOOS = $prevGOOS
             $env:GOARCH = $prevGOARCH
             $env:CGO_ENABLED = $prevCGO
+            $env:CC = $prevCC
         }
         go test -count=1 ./internal/architecture
     }
@@ -64,7 +86,6 @@ try {
     }
 
     if ($runAndroid) {
-        if (!$Sdk) { $Sdk = $env:ANDROID_SDK_ROOT }
         if (!$Sdk -and $Android) {
             throw 'Set ANDROID_HOME / ANDROID_SDK_ROOT or pass -Sdk to run Android lint.'
         }

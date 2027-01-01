@@ -2,6 +2,7 @@ package direct
 
 import (
 	"encoding/binary"
+	"net"
 	"time"
 
 	"github.com/pion/ice/v4"
@@ -79,6 +80,25 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 		return "exhausted"
 	}
 
+	res, hit := s.runPunchStrategy(p, l, gen, baseSock, localPunch, remotePunch, strategy)
+
+	if !hit {
+		if p.ctx.Err() != nil {
+			return "closed"
+		}
+		if s.genSuperseded(l, gen) {
+			return "restart"
+		}
+		return "exhausted"
+	}
+
+	keepBase = true
+	release()
+	defer func() { _ = res.conn.Close() }()
+	return s.activatePath(p, l, ice.NetworkTypeUDP4, gen, start, res.conn, res.rttMS, res.localType, res.remoteType)
+}
+
+func (s *Session) runPunchStrategy(p *peer, l *path, gen int, baseSock net.PacketConn, localPunch, remotePunch traversal.Offer, strategy traversal.UDPStrategy) (punchResult, bool) {
 	epoch := binary.BigEndian.AppendUint64(nil, uint64(gen))
 	txAAD := append([]byte("punch:"+s.id+p.ID), epoch...)
 	rxAAD := append([]byte("punch:"+p.ID+s.id), epoch...)
@@ -94,10 +114,8 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 		res, hit = s.runPunchScan(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchScanTargets, 1150*time.Millisecond, false)
 	case traversal.UDPBirthdaySpray:
 		res, hit = s.runPunchSpray(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, 1150*time.Millisecond, false)
-	case traversal.UDPSeqDiagAsc:
-		res, hit = s.runPunchSeqDiag(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, true)
-	case traversal.UDPSeqDiagDesc:
-		res, hit = s.runPunchSeqDiag(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, false)
+	case traversal.UDPSeqDiagAsc, traversal.UDPSeqDiagDesc:
+		res, hit = s.runPunchSeqDiag(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, strategy == traversal.UDPSeqDiagAsc)
 	case traversal.UDPFallbackBoth:
 		// Single-STUN fallback: try one role orientation first (keeping baseSock alive),
 		// then swap roles on the same generation if the first half-round misses.
@@ -115,21 +133,7 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 			}
 		}
 	}
-
-	if !hit {
-		if p.ctx.Err() != nil {
-			return "closed"
-		}
-		if s.genSuperseded(l, gen) {
-			return "restart"
-		}
-		return "exhausted"
-	}
-
-	keepBase = true
-	release()
-	defer func() { _ = res.conn.Close() }()
-	return s.activatePath(p, l, ice.NetworkTypeUDP4, gen, start, res.conn, res.rttMS, res.localType, res.remoteType)
+	return res, hit
 }
 
 func (s *Session) genSuperseded(l *path, gen int) bool {

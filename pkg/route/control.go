@@ -148,29 +148,7 @@ func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
 		base.Jitter = max(base.Jitter, f.Jitter)
 		base.Burst = max(base.Burst, f.Burst)
 		base.Queue = max(0, f.Queue-1.6*base.Jitter)
-		sustained := base.Queue > 10 && c.previousQueue > 8
-		tailDrop := f.Loss > .24 && f.Loss > c.probe.Loss+.15 && base.Queue > 2
-		pressure := base.Queue > 20 || sustained || tailDrop
-		reliable := f.Delivery > 1500 && (base.Jitter < 10 || base.Queue > 35)
-		switch {
-		case pressure && reliable:
-			c.backoff(base)
-			c.limited = 10
-		case f.Delivery > .80*c.rate && base.Queue < 6:
-			gain := .08
-			// Ramp up only after two clean windows confirm sustained
-			// demand. One compressed ACK burst must not trigger fast growth.
-			if base.Queue < 3 && c.previousQueue < 3 && base.Jitter < 6 && base.Loss < .02 &&
-				prev.Up && prev.Loss < .02 && prev.Jitter < 6 && wasLoaded {
-				gain = 1
-			}
-			if c.limited > 0 {
-				gain = .018
-			}
-			c.rate += max(100, c.rate*gain)
-		case base.Queue < 4 && c.limited == 0 && c.rate < InitialRate:
-			c.rate += 350
-		}
+		c.adjustRate(base, prev, f, wasLoaded)
 		c.previousQueue = base.Queue
 	} else {
 		base.Queue = f.Queue * .45
@@ -189,6 +167,32 @@ func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
 	}
 	c.smoothed = base
 	return base
+}
+
+func (c *Controller) adjustRate(base, prev Sample, f Report, wasLoaded bool) {
+	sustained := base.Queue > 10 && c.previousQueue > 8
+	tailDrop := f.Loss > .24 && f.Loss > c.probe.Loss+.15 && base.Queue > 2
+	pressure := base.Queue > 20 || sustained || tailDrop
+	reliable := f.Delivery > 1500 && (base.Jitter < 10 || base.Queue > 35)
+	switch {
+	case pressure && reliable:
+		c.backoff(base)
+		c.limited = 10
+	case f.Delivery > .80*c.rate && base.Queue < 6:
+		gain := .08
+		// Ramp up only after two clean windows confirm sustained
+		// demand. One compressed ACK burst must not trigger fast growth.
+		if base.Queue < 3 && c.previousQueue < 3 && base.Jitter < 6 && base.Loss < .02 &&
+			prev.Up && prev.Loss < .02 && prev.Jitter < 6 && wasLoaded {
+			gain = 1
+		}
+		if c.limited > 0 {
+			gain = .018
+		}
+		c.rate += max(100, c.rate*gain)
+	case base.Queue < 4 && c.limited == 0 && c.rate < InitialRate:
+		c.rate += 350
+	}
 }
 
 // Use the last three reports to avoid treating the packet count in a

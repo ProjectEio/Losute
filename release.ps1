@@ -79,8 +79,10 @@ try {
     npm.cmd --prefix web ci --no-audit --no-fund
     npm.cmd --prefix web run check
     npm.cmd --prefix web run build
-    go vet ./...
-    go test -count=1 ./...
+    # Avoid picking up unrelated Go packages published inside web/node_modules.
+    $packages = @('./cmd/...', './internal/...', './pkg/...', './web')
+    go vet @packages
+    go test -count=1 @packages
     go build -trimpath -ldflags '-s -w -H=windowsgui' -o bin/losute.exe ./cmd/losute
 
     $env:LOSUTE_VERIFY_APP = Join-Path $PSScriptRoot 'bin/losute.exe'
