@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+	"losute/internal/portmap"
 )
 
 func (s *Session) gatewayState(l *path, user, state string) {
@@ -14,6 +15,37 @@ func (s *Session) gatewayState(l *path, user, state string) {
 	if l.local.User == user {
 		l.ice.Gateway = state
 	}
+}
+
+// discoverGateway automatically locates the local private IPv4 gateway's
+// PCP, NAT-PMP, or UPnP IGD control endpoint for the active network plan.
+func (s *Session) discoverGateway(plan *networkPlan) {
+	defer close(plan.gatewayReady)
+	raw := plan.snapshot.PrivateIPv4Gateways()
+	routes := make([]portmap.RouteEntry, len(raw))
+	for i, r := range raw {
+		routes[i] = portmap.RouteEntry{Local: r.Local, Gateway: r.Gateway, Default: r.Default}
+	}
+	discover := portmap.Discover
+	if s.opts.discoverGateway != nil {
+		discover = s.opts.discoverGateway
+	}
+	target, err := discover(plan.ctx, routes)
+	if err != nil || !target.Available() || plan.ctx.Err() != nil {
+		return
+	}
+	plan.setGateway(target)
+	s.mu.Lock()
+	if s.plan.Load() == plan {
+		for _, p := range s.peers {
+			for _, name := range []string{"udp4", "tcp4"} {
+				if l := p.paths[name]; l != nil && l.out == nil {
+					l.changed.send()
+				}
+			}
+		}
+	}
+	s.mu.Unlock()
 }
 
 // An external address is another way to reach the same socket. Only
@@ -25,9 +57,9 @@ func mappedCandidate(n ice.NetworkType, ep netip.AddrPort) (ice.Candidate, error
 	return ice.NewCandidateServerReflexive(&ice.CandidateServerReflexiveConfig{Network: n.String(), Address: ep.Addr().String(), Port: int(ep.Port()), Component: 1, RelAddr: "0.0.0.0"})
 }
 
-func (s *Session) gatewayCandidate(ctx context.Context, p *peer, l *path, user string, n ice.NetworkType, ep netip.AddrPort, done chan struct{}) {
+func (s *Session) gatewayCandidate(ctx context.Context, p *peer, l *path, user string, n ice.NetworkType, target portmap.Target, ep netip.AddrPort, done chan struct{}) {
 	s.gatewayState(l, user, "申请中")
-	lease, err := s.gateway.Open(ctx, ep, n.IsTCP())
+	lease, err := target.Open(ctx, ep, n.IsTCP())
 	if err != nil {
 		s.gatewayState(l, user, "未获映射")
 		close(done)

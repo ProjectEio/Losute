@@ -3,6 +3,7 @@ package direct
 import (
 	"context"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -20,14 +21,12 @@ type NetworkView struct {
 }
 
 type networkState struct {
-	networks                  transports
-	urls, tcpServers          []*pionstun.URI
-	tcpSlots                  chan struct{}
-	recheck, recheck6         notice
-	rescan, reconnect         notice
-	gateway                   portmap.Target
-	staticLocal, staticPublic netip.Addr
-	plan                      atomic.Pointer[networkPlan]
+	networks          transports
+	urls, tcpServers  []*pionstun.URI
+	tcpSlots          chan struct{}
+	recheck, recheck6 notice
+	rescan, reconnect notice
+	plan              atomic.Pointer[networkPlan]
 
 	// The remaining fields are guarded by Session.mu.
 	networkView    NetworkView
@@ -37,10 +36,17 @@ type networkState struct {
 // A route change replaces the entire discovery plan. Requests completing
 // late can only affect the health history of the old interface.
 type networkPlan struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	snapshot netprobe.Snapshot
-	v4, v6   *discovery.Pool
+	ctx            context.Context
+	cancel         context.CancelFunc
+	snapshot       netprobe.Snapshot
+	v4, v6         *discovery.Pool
+	gatewayEnabled bool
+	gatewayReady   chan struct{}
+
+	autoMu       sync.Mutex
+	gateway      portmap.Target
+	staticLocal  netip.Addr
+	staticPublic netip.Addr
 }
 
 func (p *networkPlan) family(v6 bool) *discovery.Pool {
@@ -48,6 +54,82 @@ func (p *networkPlan) family(v6 bool) *discovery.Pool {
 		return p.v6
 	}
 	return p.v4
+}
+
+func (p *networkPlan) gatewayDone() bool {
+	select {
+	case <-p.gatewayReady:
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *networkPlan) gatewayTarget() portmap.Target {
+	p.autoMu.Lock()
+	defer p.autoMu.Unlock()
+	return p.gateway
+}
+
+func (p *networkPlan) setGateway(t portmap.Target) {
+	p.autoMu.Lock()
+	p.gateway = t
+	p.autoMu.Unlock()
+}
+
+func (p *networkPlan) waitGateway(ctx context.Context, limit time.Duration) portmap.Target {
+	if !p.gatewayEnabled {
+		return portmap.Target{}
+	}
+	select {
+	case <-p.gatewayReady:
+		return p.gatewayTarget()
+	default:
+	}
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	select {
+	case <-p.gatewayReady:
+		return p.gatewayTarget()
+	case <-ctx.Done():
+	case <-p.ctx.Done():
+	case <-timer.C:
+	}
+	return p.gatewayTarget()
+}
+
+func (p *networkPlan) autoNAT1To1() (netip.Addr, netip.Addr) {
+	p.autoMu.Lock()
+	defer p.autoMu.Unlock()
+	return p.staticLocal, p.staticPublic
+}
+
+func (p *networkPlan) setAutoNAT1To1(local, public netip.Addr) bool {
+	p.autoMu.Lock()
+	defer p.autoMu.Unlock()
+	if p.staticLocal == local && p.staticPublic == public {
+		return false
+	}
+	p.staticLocal, p.staticPublic = local, public
+	return true
+}
+
+func (s *Session) shouldDiscoverGateway(snapshot netprobe.Snapshot) bool {
+	if s.opts.LoopbackOnly || s.networks&(udp4|tcp4) == 0 {
+		return false
+	}
+	if s.opts.discoverGateway != nil {
+		return true
+	}
+	if s.opts.iceNet != nil {
+		return false
+	}
+	if len(snapshot.PrivateIPv4Gateways()) > 0 {
+		return true
+	}
+	// On real systems whose routing API did not enumerate gateways, allow SSDP
+	// discovery as long as at least one private IPv4 interface is present.
+	return s.opts.NetworkSource == nil && len(snapshot.PrivateIPv4Addrs()) > 0
 }
 
 func (s *Session) initNetwork() {
@@ -68,7 +150,18 @@ func pending(count int) stun.MappingView {
 
 func (s *Session) installNetwork(snapshot netprobe.Snapshot) *networkPlan {
 	ctx, cancel := context.WithCancel(s.ctx)
-	plan := &networkPlan{ctx: ctx, cancel: cancel, snapshot: snapshot}
+	enabled := s.shouldDiscoverGateway(snapshot)
+	ready := make(chan struct{})
+	if !enabled {
+		close(ready)
+	}
+	plan := &networkPlan{
+		ctx:            ctx,
+		cancel:         cancel,
+		snapshot:       snapshot,
+		gatewayEnabled: enabled,
+		gatewayReady:   ready,
+	}
 	pool := func(ipv6 bool, udpBit, tcpBit transports) *discovery.Pool {
 		udp, tcp := s.urls, s.tcpServers
 		if s.networks&udpBit == 0 {
@@ -157,6 +250,9 @@ func (p *networkPlan) setup(parent context.Context) (context.Context, context.Ca
 }
 
 func (s *Session) startMeasurements(plan *networkPlan) {
+	if plan.gatewayEnabled {
+		s.workers.Go(func() { s.discoverGateway(plan) })
+	}
 	for _, v6 := range []bool{false, true} {
 		pool := plan.family(v6)
 		if pool.UDPCount() > 0 {
@@ -164,16 +260,20 @@ func (s *Session) startMeasurements(plan *networkPlan) {
 		}
 		if pool.TCPCount() > 0 {
 			s.workers.Go(func() {
-				pool.WatchTCP(plan.ctx, v6, publicTCP, func(view stun.MappingView) {
+				pool.WatchTCP(plan.ctx, v6, publicTCP, func(m discovery.Measurement) {
 					s.mu.Lock()
-					defer s.mu.Unlock()
 					if s.plan.Load() != plan || plan.ctx.Err() != nil {
+						s.mu.Unlock()
 						return
 					}
 					if v6 {
-						s.networkView.TCP6 = view
+						s.networkView.TCP6 = m.View
 					} else {
-						s.networkView.TCP4 = view
+						s.networkView.TCP4 = m.View
+					}
+					s.mu.Unlock()
+					if !v6 {
+						s.recordAutoNAT1To1(plan, false, m.View, m.Local, m.Latest)
 					}
 				})
 			})

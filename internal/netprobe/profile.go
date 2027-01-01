@@ -150,3 +150,75 @@ func (s Summary) PublicRoute(v6 bool) bool {
 	}
 	return !s.Known || !s.RoutesKnown || f.DefaultRoute
 }
+
+// GatewayRoute pairs a local private IPv4 address with a private IPv4 gateway
+// on the same link. It stays strictly local and is never serialized to status views.
+type GatewayRoute struct {
+	Local   netip.Addr
+	Gateway netip.Addr
+	Default bool
+}
+
+// PrivateIPv4Gateways returns local private IPv4 gateway routes, preferring links
+// carrying the IPv4 default route.
+func (s Snapshot) PrivateIPv4Gateways() []GatewayRoute {
+	var out []GatewayRoute
+	seen := make(map[GatewayRoute]bool)
+	appendLinks := func(wantDefault bool) {
+		for _, link := range s.links {
+			if link.Default4 != wantDefault {
+				continue
+			}
+			var locals []netip.Addr
+			for _, ip := range link.Addresses {
+				if ip.Is4() && ip.IsPrivate() {
+					locals = append(locals, ip)
+				}
+			}
+			if len(locals) == 0 {
+				continue
+			}
+			for _, gw := range link.Gateways {
+				if !gw.Is4() || !gw.IsPrivate() {
+					continue
+				}
+				for _, local := range locals {
+					if local == gw {
+						continue
+					}
+					entry := GatewayRoute{Local: local, Gateway: gw, Default: link.Default4}
+					if !seen[entry] {
+						seen[entry] = true
+						out = append(out, entry)
+					}
+				}
+			}
+		}
+	}
+	appendLinks(true)
+	appendLinks(false)
+	return out
+}
+
+// PrivateIPv4Addrs returns local private IPv4 addresses, preferring links
+// carrying the IPv4 default route.
+func (s Snapshot) PrivateIPv4Addrs() []netip.Addr {
+	var out []netip.Addr
+	seen := make(map[netip.Addr]bool)
+	appendLinks := func(wantDefault bool) {
+		for _, link := range s.links {
+			if link.Default4 != wantDefault {
+				continue
+			}
+			for _, ip := range link.Addresses {
+				if ip.Is4() && ip.IsPrivate() && !seen[ip] {
+					seen[ip] = true
+					out = append(out, ip)
+				}
+			}
+		}
+	}
+	appendLinks(true)
+	appendLinks(false)
+	return out
+}

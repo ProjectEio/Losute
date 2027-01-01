@@ -1,7 +1,7 @@
 import { ArrowRightLeft, LogOut, Pencil, ShieldCheck, UserPlus } from 'lucide-react'
 import { useControls } from '@/core/dashboard/controls'
 import type { Room } from '@/core/model/room'
-import { inviteStatus } from '@/features/invitations/providers'
+import { inviteStatus } from '@/features/invitations/invitation'
 import { Avatar } from '@/features/profile/Avatar'
 import { Busy } from '../ui/Title'
 import { CopyButton } from '../ui/CopyButton'

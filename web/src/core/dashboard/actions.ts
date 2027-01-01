@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { AuthProvider } from '../model/dashboard'
 import type { InviteProvider } from '../model/room'
-import type { Requests } from '../api/requests'
+import type { PreferenceChange, Requests } from '../api/requests'
 
 type Report = (message: string) => void
 type ProfileChange = { nickname: string; hidden?: boolean; photo?: string }
@@ -13,13 +13,13 @@ export type Submit = <K extends Exclude<keyof Requests, 'quit'>>(
 
 // Views use named operations. Only this module assembles the Go action
 // payloads, including the explicit empty member ID for a broadcast.
-export function useActions(submit: Submit) {
+export function useActions(submit: Submit, setPreference: (change: PreferenceChange) => Promise<boolean>) {
   return useMemo(
     () => ({
       saveProfile: ({ nickname, hidden, photo }: ProfileChange, report?: Report) =>
         submit('settings', { Nickname: nickname, HideAvatar: hidden, Photo: photo }, report),
-      setSystemAccess: (enabled: boolean) => submit('settings', { Wintun: enabled }),
-      setAutoOpen: (enabled: boolean) => submit('settings', { AutoOpen: enabled }),
+      setSystemAccess: (enabled: boolean) => setPreference({ Wintun: enabled }),
+      setAutoOpen: (enabled: boolean) => setPreference({ AutoOpen: enabled }),
       login: (provider: AuthProvider, report?: Report) => submit('login', { Provider: provider }, report),
       logout: (report?: Report) => submit('logout', {}, report),
       host: (name: string, provider: InviteProvider, report?: Report) =>
@@ -35,6 +35,6 @@ export function useActions(submit: Submit) {
       leave: () => submit('room', { Action: 'leave' }),
       send: (text: string, id: string) => submit('room', { Action: 'send', Text: text, PeerID: id }),
     }),
-    [submit],
+    [submit, setPreference],
   )
 }

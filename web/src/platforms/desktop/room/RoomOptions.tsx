@@ -1,38 +1,26 @@
 import type { Room } from '@/core/model/room'
-import { invitationLabel } from '@/features/invitations/providers'
 import { useInvitation } from '@/features/invitations/useInvitation'
 import { Dialog } from '@/shared/ui/Dialog'
 import { DevLogin } from '../settings/DevLogin'
 
-export function RoomOptions({
-  room: r,
-  generating,
-  close,
-}: {
-  room: Room
-  generating: boolean
-  close: () => void
-}) {
-  const { error, busy, opening, needsCode, needsLogin, submit } = useInvitation(r, close)
-  const invite = !opening && (generating || needsCode)
-  const needLogin = invite && needsLogin
+export function RoomOptions({ room, close }: { room: Room; close: () => void }) {
+  const { error, busy, needsLogin, disabled, label, confirm, stop } = useInvitation(room, close)
   return (
     <Dialog title="网络设置" close={close}>
       <form
         onSubmit={(e) => {
           e.preventDefault()
-          if (invite) void submit('invite')
-          else close()
+          confirm()
         }}
       >
         <fieldset disabled={busy}>
-          {r.Code && (
+          {room.Code && (
             <label className="row">
               <span>邀请码</span>
-              <input aria-label="当前邀请码" value={r.Code} readOnly onFocus={(e) => e.target.select()} />
+              <input aria-label="当前邀请码" value={room.Code} readOnly onFocus={(e) => e.target.select()} />
             </label>
           )}
-          {needLogin && <DevLogin />}
+          {needsLogin && <DevLogin />}
           {error && (
             <p className="warning" role="alert">
               {error}
@@ -40,16 +28,16 @@ export function RoomOptions({
           )}
         </fieldset>
         <footer>
-          {r.Code && (
-            <button type="button" disabled={busy} onClick={() => void submit('close')}>
+          {room.Code && (
+            <button type="button" disabled={busy} onClick={() => void stop()}>
               关闭邀请通道
             </button>
           )}
           <button type="button" onClick={close}>
             取消
           </button>
-          <button className="primary" disabled={busy || needLogin}>
-            {busy ? '应用中…' : invitationLabel(r, invite)}
+          <button className="primary" disabled={disabled}>
+            {busy ? '应用中…' : label}
           </button>
         </footer>
       </form>

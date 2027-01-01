@@ -12,12 +12,12 @@ type draft struct {
 	plan                       Plan
 	now, admission, deadline   time.Time
 	packets                    []Packet
-	slots                      [4]int
+	slots                      [maxPaths]int
 	size, jitterLimit          float64
 	spread, preferShort, split bool
 }
 
-func (s *Pacer) schedule(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [4]int) ([]Packet, error) {
+func (s *Pacer) schedule(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int) ([]Packet, error) {
 	d := draft{
 		pending: *s, plan: *p, slots: slots, now: now, admission: admission, deadline: now.Add(MaxQueue),
 		size: float64(p.shardSize(len(data)) + FrameOverhead), jitterLimit: max(18, 1.5*p.Paths[0].Jitter),

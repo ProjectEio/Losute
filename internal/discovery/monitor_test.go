@@ -67,19 +67,20 @@ func TestWatchUDPRecheckAndCancellation(t *testing.T) {
 					return net.ListenUDP(network, &net.UDPAddr{IP: ip})
 				},
 			}
-			updates := make(chan stun.MappingView, 2)
+			updates := make(chan Observation, 2)
 			stopped := make(chan struct{})
 			go func() {
 				defer close(stopped)
-				pool.WatchUDP(ctx, m, func(view stun.MappingView) { updates <- view })
+				pool.WatchUDP(ctx, m, func(obs Observation) { updates <- obs })
 			}()
 			for round := range 2 {
 				select {
 				case <-ctx.Done():
 					t.Fatal("monitor ignored recheck")
-				case view := <-updates:
-					if view.Changes != round || view.Pattern != "single" || view.Replies != 1 {
-						t.Fatalf("round %d: %+v", round, view)
+				case obs := <-updates:
+					view := obs.View
+					if view.Changes != round || view.Pattern != "single" || view.Replies != 1 || obs.Local.Port() == 0 || !obs.Latest.IsValid() {
+						t.Fatalf("round %d: %+v", round, obs)
 					}
 				}
 				if round == 0 {
@@ -107,10 +108,10 @@ func TestWatchTCPClosesOnCancel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	updates := 0
-	p.WatchTCP(ctx, false, netip.AddrPort.IsValid, func(view stun.MappingView) {
+	p.WatchTCP(ctx, false, netip.AddrPort.IsValid, func(m Measurement) {
 		updates++
-		if view.Pattern != "single" || view.Replies != 1 {
-			t.Error(view)
+		if m.View.Pattern != "single" || m.View.Replies != 1 || !m.Local.IsValid() || m.Latest != mapped {
+			t.Error(m)
 		}
 		cancel()
 	})

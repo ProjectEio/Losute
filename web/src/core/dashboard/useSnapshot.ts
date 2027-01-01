@@ -49,10 +49,5 @@ export function useSnapshot(client: Client, active: boolean, expire: () => void)
       document.removeEventListener('visibilitychange', visible)
     }
   }, [active, refresh])
-  const patch = useCallback((update: (prev: Dashboard) => Dashboard) => {
-    pending.current?.abort()
-    setState((prev) => (prev ? update(prev) : prev))
-  }, [])
-
-  return { state: active ? state : undefined, offline, refresh, patch }
+  return { state: active ? state : undefined, offline, refresh }
 }

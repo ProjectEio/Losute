@@ -53,10 +53,9 @@ type preferences struct {
 	Photo                         profilePhoto `json:",omitempty"`
 	AutoOpen, HideAvatar          bool
 	Port                          int
-	STUNInterfaces, Wintun        bool
-	LoopbackOnly                  bool       `json:"-"` // Internal test fixture, never read from settings.
-	STUN                          serverList `json:",omitzero"`
-	Gateway, UPnPControl, NAT1To1 string
+	STUNInterfaces, Wintun bool
+	LoopbackOnly           bool       `json:"-"` // Internal test fixture, never read from settings.
+	STUN                   serverList `json:",omitzero"`
 }
 
 func defaults() preferences {
@@ -80,7 +79,6 @@ func (p preferences) options() direct.Options {
 		if p.STUN.IsZero() {
 			o.TCPSTUN = stun.DefaultTCPServers
 		}
-		o.Gateway, o.UPnPControl, o.NAT1To1 = p.Gateway, p.UPnPControl, p.NAT1To1
 	}
 	return o
 }
@@ -93,12 +91,7 @@ func (p *preferences) validate() error {
 	if p.Port < 1 || p.Port > 65535 {
 		return errors.New("端口范围为 1–65535")
 	}
-	p.Gateway = strings.TrimSpace(p.Gateway)
-	p.UPnPControl = strings.TrimSpace(p.UPnPControl)
-	p.NAT1To1 = strings.TrimSpace(p.NAT1To1)
-	return direct.ValidateNetwork(direct.Options{
-		Gateway: p.Gateway, UPnPControl: p.UPnPControl, NAT1To1: p.NAT1To1,
-	})
+	return direct.ValidateNetwork(direct.Options{STUN: p.STUN})
 }
 
 func loadSettings(file string) (preferences, string) {

@@ -19,7 +19,7 @@ type Monitor struct {
 	Recheck  <-chan struct{}
 }
 
-func (p *Pool) WatchUDP(ctx context.Context, m Monitor, publish func(stun.MappingView)) {
+func (p *Pool) WatchUDP(ctx context.Context, m Monitor, publish func(Observation)) {
 	var conn net.PacketConn
 	var previous Observation
 	closeSocket := func() {
@@ -38,14 +38,14 @@ func (p *Pool) WatchUDP(ctx context.Context, m Monitor, publish func(stun.Mappin
 			if ctx.Err() != nil {
 				return
 			}
-			publish(current.View)
+			publish(current)
 			if err != nil {
 				closeSocket()
 			} else if current.View.Replies > 0 {
 				previous = current
 			}
 		} else {
-			publish(stun.MappingView{Mode: "unknown", Pattern: "unobserved"})
+			publish(Observation{View: stun.MappingView{Mode: "unknown", Pattern: "unobserved"}})
 		}
 		delay := 12 * time.Second
 		if m.Idle() {
@@ -75,16 +75,17 @@ func waitObservation(ctx context.Context, recheck <-chan struct{}, delay time.Du
 
 // WatchTCP never advertises its preflight socket. Each live peer gets a
 // fresh measurement and retains its own binding throughout negotiation.
-func (p *Pool) WatchTCP(ctx context.Context, ipv6 bool, accept func(netip.AddrPort) bool, publish func(stun.MappingView)) {
+func (p *Pool) WatchTCP(ctx context.Context, ipv6 bool, accept func(netip.AddrPort) bool, publish func(Measurement)) {
 	for round := 1; ctx.Err() == nil; round++ {
 		result := p.MeasureTCP(ctx, ipv6, round, accept)
 		if result.Binding != nil {
 			_ = result.Binding.Close()
+			result.Binding = nil
 		}
 		if ctx.Err() != nil {
 			return
 		}
-		publish(result.View)
+		publish(result)
 		delay := 2 * time.Minute
 		if result.View.Replies < 2 {
 			delay = 30 * time.Second

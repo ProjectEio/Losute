@@ -10,9 +10,11 @@ import (
 )
 
 // Observation is local to one socket. Only View is suitable for a dashboard.
-// Latest is for the matching peer offer, never for another socket.
+// Latest and Local are for local NAT classification and the matching peer
+// offer, never for another socket or external status output.
 type Observation struct {
 	View     stun.MappingView
+	Local    netip.AddrPort `json:"-"`
 	Latest   netip.AddrPort `json:"-"`
 	bindings stun.Bindings
 }
@@ -27,5 +29,10 @@ func (p *Pool) MeasureUDP(ctx context.Context, resolver UDPResolver, ipv6 bool, 
 	}
 	record(current)
 	view, latest := current.Analyze(servers, previous.bindings)
-	return Observation{View: view, Latest: latest, bindings: current}, err
+	var local netip.AddrPort
+	if udp, ok := conn.LocalAddr().(*net.UDPAddr); ok {
+		ap := udp.AddrPort()
+		local = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+	}
+	return Observation{View: view, Local: local, Latest: latest, bindings: current}, err
 }

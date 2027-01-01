@@ -2,13 +2,11 @@ package direct
 
 import (
 	"context"
-	"net/netip"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/pion/ice/v4"
-	"losute/internal/portmap"
 	"losute/pkg/route"
 )
 
@@ -114,16 +112,15 @@ func (s *Session) attempt(p *peer, l *path, n ice.NetworkType, gen int) string {
 	}) != nil {
 		return "agent-error"
 	}
-	var localIP netip.Addr
-	if n.IsIPv4() && s.gateway.IP.IsValid() {
-		localIP, err = portmap.Route(s.gateway.IP)
-		if err != nil {
-			s.gatewayState(l, user, "不可达")
-		}
+	s.mu.Lock()
+	plan := l.plan
+	s.mu.Unlock()
+	if plan == nil {
+		plan = s.plan.Load()
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	defer cancel()
-	handler := s.candidateHandler(ctx, p, l, n, user, localIP)
+	handler := s.candidateHandler(ctx, p, l, n, user, plan)
 	if agent.OnCandidate(handler) != nil || agent.GatherCandidates() != nil {
 		return "agent-error"
 	}

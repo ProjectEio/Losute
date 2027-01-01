@@ -1,5 +1,6 @@
-// Package portmap requests a short-lived mapping for one existing local
-// ICE socket. It never discovers, scans or configures arbitrary devices.
+// Package portmap automatically discovers the local private IPv4 gateway's
+// PCP, NAT-PMP, and UPnP IGD services and requests short-lived port mappings
+// for active local ICE sockets.
 package portmap
 
 import (
@@ -10,17 +11,30 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"net/url"
 	"time"
 )
 
 var (
-	be          = binary.BigEndian
-	errResponse = errors.New("gateway declined mapping or returned an invalid lease")
-	shared      = netip.MustParsePrefix("100.64.0.0/10")
+	be           = binary.BigEndian
+	errResponse  = errors.New("gateway declined mapping or returned an invalid lease")
+	errNoGateway = errors.New("no automatic port-mapping gateway discovered")
+	shared       = netip.MustParsePrefix("100.64.0.0/10")
 )
 
 const requestedLifetime = 120
+
+// RouteEntry describes a local private IPv4 address and its private gateway.
+type RouteEntry struct {
+	Local   netip.Addr
+	Gateway netip.Addr
+	Default bool
+}
+
+// UPnPService describes one validated UPnP IGD WAN connection control endpoint.
+type UPnPService struct {
+	ControlURL  string
+	ServiceType string
+}
 
 type Lease struct {
 	Method   string
@@ -31,31 +45,26 @@ type Lease struct {
 	nonce    [12]byte
 	gateway  netip.AddrPort
 	control  string
+	service  string
 }
 
-// Target is set by local preferences. Other members cannot select the gateway.
+// Target holds an automatically discovered local private IPv4 gateway and
+// its available mapping protocols.
 type Target struct {
-	IP      netip.Addr
-	control string
+	IP           netip.Addr
+	Local        netip.Addr
+	HasPCP       bool
+	HasPMP       bool
+	UPnPServices []UPnPService
 }
 
-func Parse(gateway, control string) (Target, error) {
-	if control != "" {
-		u, err := url.Parse(control)
-		if gateway != "" || err != nil || u.Scheme != "http" || u.User != nil || u.Path == "" || u.RawQuery != "" || u.Fragment != "" {
-			return Target{}, errors.New("请单独指定私网路由器的 UPnP 控制地址")
-		}
-		gateway = u.Hostname()
-	}
-	ip, err := netip.ParseAddr(gateway)
-	if err != nil || !ip.Is4() || !ip.IsPrivate() {
-		return Target{}, errors.New("网关须为私网 IPv4 地址")
-	}
-	return Target{IP: ip, control: control}, nil
+// Available reports whether the target has at least one usable mapping protocol.
+func (target Target) Available() bool {
+	return target.IP.IsValid() && (target.HasPCP || target.HasPMP || len(target.UPnPServices) > 0)
 }
 
-// Route identifies the interface the OS routes to the explicitly
-// configured private gateway. Dialing UDP alone sends no datagram.
+// Route identifies the interface the OS routes to the given private gateway.
+// Dialing UDP alone sends no datagram.
 func Route(gateway netip.Addr) (netip.Addr, error) {
 	if !gateway.Is4() || !gateway.IsPrivate() {
 		return netip.Addr{}, errors.New("gateway must be a private IPv4 address")
@@ -72,22 +81,60 @@ func Route(gateway netip.Addr) (netip.Addr, error) {
 	return ip, nil
 }
 
+// Open requests a short-lived mapping using the discovered protocols in
+// preference order: PCP -> NAT-PMP -> UPnP (IGDv2 -> IGDv1 -> WANPPPConnection).
 func (target Target) Open(ctx context.Context, local netip.AddrPort, tcp bool) (*Lease, error) {
-	if !target.IP.Is4() || !target.IP.IsPrivate() || !local.Addr().Is4() || !local.Addr().IsPrivate() || local.Port() < 1024 {
+	if !target.Available() || !target.IP.Is4() || !target.IP.IsPrivate() || !local.Addr().Is4() || !local.Addr().IsPrivate() || local.Port() < 1024 {
 		return nil, errResponse
 	}
-	l := &Lease{Method: "PCP", internal: local, proto: 17, gateway: netip.AddrPortFrom(target.IP, 5351), control: target.control}
-	if target.control != "" {
-		l.Method = "UPnP IGD2"
-	}
+	return target.openAt(ctx, local, tcp, netip.AddrPortFrom(target.IP, 5351))
+}
+
+func (target Target) openAt(ctx context.Context, local netip.AddrPort, tcp bool, pcpAddr netip.AddrPort) (*Lease, error) {
+	proto := byte(17)
 	if tcp {
-		l.proto = 6
+		proto = 6
 	}
-	rand.Read(l.nonce[:])
-	if err := l.Renew(ctx); err != nil {
-		return nil, err
+	tryLease := func(l *Lease) (*Lease, error) {
+		rand.Read(l.nonce[:])
+		if err := l.Renew(ctx); err != nil {
+			return nil, err
+		}
+		return l, nil
 	}
-	return l, nil
+
+	triedPMP := false
+	if target.HasPCP {
+		l := &Lease{Method: "PCP", internal: local, proto: proto, gateway: pcpAddr}
+		if granted, err := tryLease(l); err == nil {
+			return granted, nil
+		}
+		if l.Method == "NAT-PMP" {
+			triedPMP = true
+		}
+	}
+	if target.HasPMP && !triedPMP {
+		l := &Lease{Method: "NAT-PMP", internal: local, proto: proto, gateway: pcpAddr}
+		if granted, err := tryLease(l); err == nil {
+			return granted, nil
+		}
+	}
+	for _, svc := range target.UPnPServices {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		l := &Lease{
+			Method:   upnpMethodName(svc.ServiceType),
+			internal: local,
+			proto:    proto,
+			control:  svc.ControlURL,
+			service:  svc.ServiceType,
+		}
+		if granted, err := tryLease(l); err == nil {
+			return granted, nil
+		}
+	}
+	return nil, errResponse
 }
 
 func (l *Lease) Renew(ctx context.Context) error {

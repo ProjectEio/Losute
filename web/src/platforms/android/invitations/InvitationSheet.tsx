@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Share2 } from 'lucide-react'
 import type { Room } from '@/core/model/room'
-import { invitationLabel, inviteStatus } from '@/features/invitations/providers'
+import { inviteStatus } from '@/features/invitations/invitation'
 import { useInvitation } from '@/features/invitations/useInvitation'
 import { Confirm, Dialog } from '@/shared/ui/Dialog'
 import { StatusLine } from '@/shared/ui/StatusLine'
@@ -19,9 +19,11 @@ export function InvitationSheet({
   settings: boolean
   close: () => void
 }) {
-  const invitation = useInvitation(room, close)
-  const { busy, needsCode, needsLogin, error, report, submit } = invitation
-  const [confirm, ask] = useState(false)
+  const { busy, needsLogin, error, report, confirm, stop, disabled, opening, label } = useInvitation(
+    room,
+    close,
+  )
+  const [confirmStop, ask] = useState(false)
   return (
     <Dialog title={settings ? '网络设置' : '邀请成员'} close={close}>
       {settings && (
@@ -37,21 +39,21 @@ export function InvitationSheet({
         </dl>
       )}
       {room.Code && <ReadyInvitation room={room} report={report} />}
-      {needsCode && needsLogin && <Login />}
+      {needsLogin && <Login />}
       {room.Code && (
         <button className="mStopInvite" disabled={busy} onClick={() => ask(true)}>
           关闭邀请通道
         </button>
       )}
       <StatusLine message={error || room.InviteError} />
-      <InvitationAction room={room} invitation={invitation} close={close} />
-      {confirm && (
-        <Confirm
-          title="关闭邀请通道？"
-          label="关闭通道"
-          close={() => ask(false)}
-          accept={() => submit('close')}
-        />
+      <footer>
+        <button disabled={disabled} className="primary" onClick={confirm}>
+          {opening && <Busy />}
+          {label}
+        </button>
+      </footer>
+      {confirmStop && (
+        <Confirm title="关闭邀请通道？" label="关闭通道" close={() => ask(false)} accept={stop} />
       )}
     </Dialog>
   )
@@ -77,36 +79,5 @@ function ReadyInvitation({ room, report }: { room: Room; report: (message: strin
         </button>
       </div>
     </div>
-  )
-}
-
-function InvitationAction({
-  room,
-  invitation,
-  close,
-}: {
-  room: Room
-  invitation: ReturnType<typeof useInvitation>
-  close: () => void
-}) {
-  const { busy, opening, waiting, needsCode, needsLogin, submit } = invitation
-  const login = needsCode && needsLogin
-  return (
-    <footer>
-      <button
-        disabled={busy || login || opening}
-        className="primary"
-        onClick={() => (needsCode ? void submit('invite') : close())}
-      >
-        {waiting || opening ? (
-          <>
-            <Busy />
-            正在申请入口…
-          </>
-        ) : (
-          invitationLabel(room, needsCode)
-        )}
-      </button>
-    </footer>
   )
 }

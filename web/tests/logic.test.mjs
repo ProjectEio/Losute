@@ -99,6 +99,21 @@ test('Invite choices use Dev Tunnels with Microsoft and GitHub login options', a
   assert.ok(!requiresLogin('devtunnel', true))
 })
 
+test('Invitation actions follow the latest room snapshot while a dialog is open', async () => {
+  const { invitationAction } = await load('features/invitations/invitation')
+  for (const [PublicSignal, Code, expected] of [
+    ['opening', '', 'opening'],
+    ['opening', 'old', 'opening'],
+    ['', '', 'create'],
+    ['unverified', '', 'create'],
+    ['unverified', 'old', 'replace'],
+    ['checking', 'valid', 'done'],
+    ['ready', 'valid', 'done'],
+  ]) {
+    assert.equal(invitationAction({ PublicSignal, Code }), expected)
+  }
+})
+
 test('Each Android Back event goes to one top handler, with idempotent cleanup', async () => {
   const { createBackStack } = await load('platforms/android/native/backStack')
   const modes = [],

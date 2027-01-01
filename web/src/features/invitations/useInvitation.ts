@@ -1,37 +1,50 @@
 import { useState } from 'react'
 import { useControls } from '@/core/dashboard/controls'
-import type { InviteProvider, Room } from '@/core/model/room'
-import { requiresLogin } from './providers'
+import type { Room } from '@/core/model/room'
+import { invitationAction, invitationLabels } from './invitation'
+import { defaultProvider, requiresLogin } from './providers'
 
 export function useInvitation(room: Room, close: () => void) {
-  const { actions, state, busy } = useControls()
-  const provider: InviteProvider = 'devtunnel'
+  const { actions, state, busy: dashboardBusy } = useControls()
   const [error, report] = useState('')
-  const [waiting, wait] = useState(false)
-  const opening = room.PublicSignal === 'opening'
-  const needsCode = !room.Code || room.PublicSignal === 'unverified'
-  const needsLogin = requiresLogin(provider, state.Login.Connected)
-  async function submit(operation: 'invite' | 'close') {
-    if (busy || waiting || (operation === 'invite' && (opening || needsLogin))) return
-    wait(true)
+  const [pending, setPending] = useState<'issue' | 'close' | null>(null)
+  const action = invitationAction(room)
+  const needsCode = action === 'create' || action === 'replace'
+  const needsLogin = needsCode && requiresLogin(defaultProvider, state.Login.Connected)
+  const busy = dashboardBusy || pending !== null
+  const opening = pending === 'issue' || action === 'opening'
+  const disabled = busy || opening || needsLogin
+
+  async function submit(operation: 'issue' | 'close') {
+    if (busy) return
+    setPending(operation)
     report('')
     try {
       const ok =
-        operation === 'close' ? await actions.closeInvite(report) : await actions.invite(provider, report)
+        operation === 'close'
+          ? await actions.closeInvite(report)
+          : await actions.invite(defaultProvider, report)
       if (ok) close()
     } finally {
-      wait(false)
+      setPending(null)
     }
   }
+
+  function confirm() {
+    if (disabled) return
+    if (action === 'done') close()
+    else void submit('issue')
+  }
+
   return {
-    provider,
     error,
     report,
-    waiting,
-    busy: busy || waiting,
+    busy,
     opening,
-    needsCode,
     needsLogin,
-    submit,
+    disabled,
+    label: invitationLabels[opening ? 'opening' : action],
+    confirm,
+    stop: () => submit('close'),
   }
 }

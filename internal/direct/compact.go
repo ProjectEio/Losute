@@ -64,10 +64,10 @@ func (a *announcement) observe(update linkUpdate, now time.Time) {
 // applyTable reports whether the expanded paths must be rebuilt. A valid
 // duplicate snapshot advances the revision without invalidating the cache.
 func (a *announcement) applyTable(update linkUpdate, now time.Time) bool {
-	if update.kind == retainFlag || update.seq != a.expected || update.seq <= a.tableSeq {
+	if update.seq != a.expected || update.seq <= a.tableSeq {
 		return false
 	}
-	changed := true
+	var changed bool
 	switch update.kind {
 	case compactFlag:
 		var tree route.Tree
@@ -75,27 +75,37 @@ func (a *announcement) applyTable(update linkUpdate, now time.Time) bool {
 			a.refresh = true
 			return false
 		}
-		if a.tree == nil {
-			a.tree = new(route.Tree)
-		}
-		changed = !a.matches(a.tableSeq, now) || *a.tree != tree
-		if changed {
-			*a.tree = tree
-		}
+		changed = a.replaceTable(&tree, now)
 	case deltaFlag:
 		if !a.matches(update.base, now) || !a.tree.ApplyDelta(update.payload) {
 			a.refresh = true
 			return false
 		}
+		changed = true
 	default:
-		return false
+		return false // References carry no table data.
 	}
 	a.tableAt, a.tableSeq, a.refresh = now, update.seq, false
 	return changed
 }
 
+func (a *announcement) replaceTable(tree *route.Tree, now time.Time) bool {
+	if a.tableFresh(now) && *a.tree == *tree {
+		return false
+	}
+	if a.tree == nil {
+		a.tree = new(route.Tree)
+	}
+	*a.tree = *tree
+	return true
+}
+
+func (a *announcement) tableFresh(now time.Time) bool {
+	return a.tableSeq != 0 && a.tree != nil && now.Sub(a.tableAt) <= routeTTL
+}
+
 func (a *announcement) matches(seq uint64, now time.Time) bool {
-	return seq != 0 && a.tree != nil && a.tableSeq == seq && now.Sub(a.tableAt) <= routeTTL
+	return a.tableSeq == seq && a.tableFresh(now)
 }
 
 // A table may arrive before the corresponding roster entries. Cache it

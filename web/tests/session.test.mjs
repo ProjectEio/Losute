@@ -100,6 +100,57 @@ test('An expired refresh between nickname save and room entry cancels the second
   )
 })
 
+test('Polling preserves the latest access choice until all queued saves finish', async (t) => {
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const { page, button, posts, refresh, state } = await desktop(t, null, {
+    hash: '#settings',
+    respond: async ({ path, body }) => {
+      if (path === '/api/settings') await (body.Wintun ? first.promise : second.promise)
+    },
+  })
+  const mode = page.getByRole('group', { name: '接入模式' })
+  const selected = () => mode.locator('[aria-pressed=true]').innerText()
+  try {
+    await button('虚拟网卡').click()
+    await button('反向代理').click()
+    assert.equal(await selected(), '反向代理')
+    const saving = page.waitForRequest(
+      (req) => req.url().endsWith('/api/settings') && !req.postDataJSON().Wintun,
+    )
+    first.resolve()
+    await saving
+    assert.equal(state.Wintun, true)
+    state.SettingsWarning = '已刷新服务状态'
+    await refresh()
+    await page.getByText(state.SettingsWarning).waitFor()
+    assert.deepEqual(
+      posts.map(({ body }) => body),
+      [{ Wintun: true }, { Wintun: false }],
+    )
+    assert.equal(await selected(), '反向代理')
+    const saved = page.waitForResponse('**/api/settings')
+    second.resolve()
+    await saved
+  } finally {
+    first.resolve()
+    second.resolve()
+  }
+  assert.equal(state.Wintun, false)
+  assert.equal(await selected(), '反向代理')
+})
+
+test('A failed preference save restores the server value without losing the error', async (t) => {
+  const { page, button } = await desktop(t, null, {
+    hash: '#settings',
+    respond: ({ path }) => (path === '/api/settings' ? { status: 400, body: '设置未保存' } : undefined),
+  })
+  await button('虚拟网卡').click()
+  await page.getByText('设置未保存').waitFor()
+  await page.locator('.access [aria-pressed=true]').filter({ hasText: '反向代理' }).waitFor()
+  assert.ok(await button('虚拟网卡').isEnabled())
+})
+
 test('A fresh snapshot wins even when the earlier visibility request finishes last', async (t) => {
   let slow = false
   let release, started

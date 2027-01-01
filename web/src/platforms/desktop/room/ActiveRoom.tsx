@@ -10,7 +10,7 @@ import { RoomMonitor } from './RoomMonitor'
 
 export function ActiveRoom({ room }: { room: Room }) {
   const { actions, busy } = useControls()
-  const [dialog, show] = useState<'config' | 'invite' | 'leave' | null>(null)
+  const [dialog, show] = useState<'config' | 'leave' | null>(null)
 
   const { copied, copy } = useCopy(
     (text) => navigator.clipboard.writeText(text),
@@ -25,7 +25,7 @@ export function ActiveRoom({ room }: { room: Room }) {
         <div className="inline">
           <button
             className="primary"
-            onClick={() => (room.Code ? void copy(room.Code) : show('invite'))}
+            onClick={() => (room.Code ? void copy(room.Code) : show('config'))}
             disabled={busy || opening}
           >
             {copied ? <Check /> : <Copy />}
@@ -66,9 +66,7 @@ export function ActiveRoom({ room }: { room: Room }) {
         </p>
       )}
       <RoomMonitor room={room} />
-      {(dialog === 'config' || dialog === 'invite') && (
-        <RoomOptions generating={dialog === 'invite'} room={room} close={() => show(null)} />
-      )}
+      {dialog === 'config' && <RoomOptions room={room} close={() => show(null)} />}
       {dialog === 'leave' && <Confirm title={leave + '？'} close={() => show(null)} accept={actions.leave} />}
     </>
   )

@@ -3,9 +3,7 @@ package direct
 import (
 	"context"
 	"errors"
-	"net/netip"
 	"slices"
-	"strings"
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/transport/v5"
@@ -33,18 +31,16 @@ type Options struct {
 	OnPeerEvent func(joined bool, name, ip string)
 
 	Identity [32]byte // Random per instance, used only for the virtual MAC.
-	// Optional ICE network adapter for isolated, same-host integration tests.
-	iceNet         transport.Net
-	STUN           []string // STUN URIs only. No TURN.
-	TCPSTUN        []string // Independent endpoints that support plain STUN over TCP.
-	Name           string
-	Networks       []ice.NetworkType
-	NetworkSource  netprobe.Source
-	STUNInterfaces bool
-	Gateway        string
-	UPnPControl    string
-	NAT1To1        string
-	LoopbackOnly   bool
+	// Optional ICE network adapter and gateway discovery hook for isolated tests.
+	iceNet          transport.Net
+	discoverGateway func(context.Context, []portmap.RouteEntry) (portmap.Target, error)
+	STUN            []string // STUN URIs only. No TURN.
+	TCPSTUN         []string // Independent endpoints that support plain STUN over TCP.
+	Name            string
+	Networks        []ice.NetworkType
+	NetworkSource   netprobe.Source
+	STUNInterfaces  bool
+	LoopbackOnly    bool
 }
 
 // ValidateNetwork checks the same inputs as a live session without creating
@@ -58,25 +54,6 @@ func (s *networkState) configureNetwork(o Options) error {
 			return errors.New("传输类型无效或重复")
 		}
 		s.networks |= bit
-	}
-	if o.NAT1To1 != "" {
-		local, public, _ := strings.Cut(o.NAT1To1, "=")
-		s.staticLocal, _ = netip.ParseAddr(local)
-		s.staticPublic, _ = netip.ParseAddr(public)
-		if o.LoopbackOnly || !s.staticLocal.Is4() || !s.staticLocal.IsPrivate() || !s.staticPublic.Is4() ||
-			!s.staticPublic.IsGlobalUnicast() || s.staticPublic.IsPrivate() {
-			return errors.New("一对一映射格式为本机私网 IPv4=外部 IPv4，仅支持保持端口的映射")
-		}
-	}
-	if o.Gateway != "" || o.UPnPControl != "" {
-		gw, err := portmap.Parse(o.Gateway, o.UPnPControl)
-		if err != nil {
-			return err
-		}
-		if o.LoopbackOnly {
-			return errors.New("网关映射不能用于回环模式")
-		}
-		s.gateway = gw
 	}
 	udp, err := discovery.Parse(o.STUN)
 	if err != nil {

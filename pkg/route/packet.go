@@ -3,7 +3,6 @@ package route
 import (
 	"encoding/binary"
 	"errors"
-	"math/bits"
 
 	"losute/pkg/fec"
 )
@@ -18,7 +17,7 @@ const header = 13 // sequence, original size, K, M, shard index
 var ErrFrame = errors.New("invalid datagram or no direct path")
 
 // Matrices are read-only after construction. The wire format bounds the
-// entire table to 42 entries and does not accept arbitrary dimensions.
+// dimensions and does not accept arbitrary dimensions.
 const maxShards = 6
 
 var coders = func() [maxShards + 1][maxShards + 1]*fec.RSCoder {
@@ -34,12 +33,28 @@ var coders = func() [maxShards + 1][maxShards + 1]*fec.RSCoder {
 	return table
 }()
 
-func (p Plan) valid(seq uint64, data []byte) bool {
-	return p.Primary != "" && seq != 0 && len(data) > 0 && len(data) <= maxWirePayload &&
-		p.K >= 1 && p.K <= maxShards && p.M >= 0 && p.M <= maxShards
+// The encoder and decoder must agree on both the allowed dimensions and
+// the length of every shard, including padding in the final data shard.
+type shardLayout struct {
+	size, k, m int
 }
 
-func (p Plan) shardSize(n int) int { return (n + p.K - 1) / p.K }
+func (layout shardLayout) valid() bool {
+	return layout.size > 0 && layout.size <= maxWirePayload &&
+		layout.k >= 1 && layout.k <= maxShards && layout.m >= 0 && layout.m <= maxShards
+}
+
+func (layout shardLayout) width() int {
+	return (layout.size + layout.k - 1) / layout.k
+}
+
+func (p Plan) valid(seq uint64, data []byte) bool {
+	return p.Primary != "" && seq != 0 && (shardLayout{len(data), p.K, p.M}).valid()
+}
+
+func (p Plan) shardSize(n int) int {
+	return (shardLayout{n, p.K, p.M}).width()
+}
 
 // Encode the reserved prefix of K data and up to M parity frames. Keep
 // the original M on the wire even when some repairs were not admitted.
@@ -69,87 +84,4 @@ func (p Plan) encode(seq uint64, data []byte, packets []Packet) error {
 	}
 	// A Cauchy row depends on K and its index, not on later parity rows.
 	return coders[p.K][parity].EncodeParityInto(parts[:p.K], parts[p.K:len(packets)])
-}
-
-type block struct {
-	seq        uint64
-	size, k, m int
-	buf        []byte
-	have       uint16
-	done       bool
-}
-
-// Decoder holds a fixed reorder/replay window. Caller serializes Push per sender.
-type Decoder struct {
-	latest uint64
-	window [256]block
-}
-
-// Push consumes a frame and returns a complete datagram at most once.
-// Single-shard packets transfer the input's backing store to the caller.
-// Multi-shard packets own a separate reconstruction buffer.
-func (d *Decoder) Push(f []byte) ([]byte, int) {
-	if len(f) <= header || len(f) > header+maxShardBytes {
-		return nil, 0
-	}
-	seq := binary.BigEndian.Uint64(f)
-	n := int(binary.BigEndian.Uint16(f[8:]))
-	k, m, i := int(f[10]), int(f[11]), int(f[12])
-	if seq == 0 || n == 0 || n > maxWirePayload || k < 1 || k > maxShards || m > maxShards || i >= m+k || len(f)-header != (n+k-1)/k {
-		return nil, 0
-	}
-	if seq < d.latest && d.latest-seq >= uint64(len(d.window)) {
-		return nil, 0
-	}
-	d.latest = max(seq, d.latest)
-	b := &d.window[seq%uint64(len(d.window))]
-	if k == 1 && m <= 1 {
-		if b.seq == seq {
-			return nil, 0
-		}
-		*b = block{seq: seq, done: true}
-		return f[header:len(f):len(f)], i
-	}
-	if b.seq != seq {
-		// One buffer holds the data and parity of an in-flight datagram.
-		// Ownership of the data region moves to the caller on completion.
-		// Reuse an incomplete slot's buffer when it is already large enough.
-		need := (k + m) * (len(f) - header)
-		var buf []byte
-		if !b.done && cap(b.buf) >= need {
-			buf = b.buf[:need]
-		} else {
-			buf = make([]byte, need)
-		}
-		*b = block{seq: seq, size: n, k: k, m: m, buf: buf}
-	}
-	if b.done || b.size != n || b.k != k || b.m != m || b.have&(1<<i) != 0 {
-		return nil, 0
-	}
-	width := len(f) - header
-	copy(b.buf[i*width:], f[header:])
-	b.have |= 1 << i
-	if bits.OnesCount16(b.have) < k {
-		return nil, 0
-	}
-	buf := b.buf
-	b.done, b.buf = true, nil
-	recovered := k - bits.OnesCount16(b.have&((1<<k)-1))
-	if recovered != 0 {
-		var parts [2 * maxShards][]byte
-		var out [maxShards][]byte
-		for j := range k + m {
-			shard := buf[j*width : (j+1)*width : (j+1)*width]
-			if b.have&(1<<j) != 0 {
-				parts[j] = shard
-			}
-			if j < k {
-				out[j] = shard
-			}
-		}
-		if err := coders[k][m].ReconstructInto(parts[:k+m], out[:k]); err != nil {
-			return nil, 0
-		}
-	}
-	return buf[:n:n], recovered
 }

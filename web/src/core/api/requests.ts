@@ -2,7 +2,7 @@ import type { AuthProvider } from '../model/dashboard'
 import type { InviteProvider } from '../model/room'
 
 type ProfileUpdate = { Nickname: string; HideAvatar?: boolean; Photo?: string }
-type SettingsUpdate = ProfileUpdate | { Wintun: boolean } | { AutoOpen: boolean }
+export type PreferenceChange = { Wintun: boolean } | { AutoOpen: boolean }
 
 // A chat recipient is a stable member ID. The empty ID means broadcast.
 type RoomRequest =
@@ -15,7 +15,7 @@ type RoomRequest =
 
 export type Requests = {
   room: RoomRequest
-  settings: SettingsUpdate
+  settings: ProfileUpdate | PreferenceChange
   login: { Provider: AuthProvider }
   logout: Record<string, never>
   quit: Record<string, never>

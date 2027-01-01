@@ -13,6 +13,7 @@ import (
 // close it and may publish only its aggregate View, never its mapped port.
 type Measurement struct {
 	Binding *tcpopen.Binding `json:"-"`
+	Local   netip.AddrPort   `json:"-"`
 	Latest  netip.AddrPort   `json:"-"`
 	View    stun.MappingView
 }
@@ -57,7 +58,7 @@ func (p *Pool) MeasureTCP(parent context.Context, ipv6 bool, gen int, accept fun
 		samples[dst] = mapped
 	}
 	view, latest := samples.Analyze(order, nil)
-	return Measurement{Binding: b, Latest: latest, View: view}
+	return Measurement{Binding: b, Local: b.Local(), Latest: latest, View: view}
 }
 
 func (p *Pool) primaryTCP(ctx context.Context, ipv6 bool, gen int, accept func(netip.AddrPort) bool) (*tcpopen.Binding, string) {

@@ -7,6 +7,7 @@ import (
 
 var ErrBusy = errors.New("发送排队超过时限")
 
+const maxPaths = 4
 const MaxQueue = 32 * time.Millisecond
 const FrameOverhead = header + Overhead
 const Overhead = 84 // AEAD, control header and estimated IP/transport headers
@@ -24,7 +25,7 @@ type reservation struct {
 	next time.Time
 }
 type Pacer struct {
-	paths        [4]reservation
+	paths        [maxPaths]reservation
 	global       time.Time
 	lastCap      float64
 	demand       float64
@@ -88,66 +89,21 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	size := len(data) + FrameOverhead
 	s.observe(now, size)
 	minData := (len(data) + maxShardBytes - 1) / maxShardBytes
-	// Read each writer capacity once. A full set of writers cannot admit
-	// a smaller code either, so avoid building two rejected drafts.
-	var slots [4]int
-	if freeSlots == nil {
-		for i := range slots {
-			slots[i] = len(Batch{})
-		}
-	} else {
-		available := 0
-		for i := range p.Paths {
-			slots[i] = freeSlots(p.Paths[i].Name)
-			available += max(0, slots[i])
-		}
-		if available < minData {
-			return nil, ErrBusy
-		}
-		if available < p.K {
-			p.dropRedundancy()
-		}
+	slots, available := p.writerSlots(freeSlots)
+	if available < minData {
+		return nil, ErrBusy
+	}
+	if available < p.K {
+		p.dropRedundancy()
 	}
 	p.K = max(p.K, minData)
-	var capacity, spare float64
-	for i := range p.Paths {
-		v := &p.Paths[i]
-		capacity += v.rate()
-		if v.Queue < 20 {
-			spare += v.rate()
-		}
-	}
-	// A shared queue can still grow with all redundancy disabled.
-	// Briefly reduce offered load and shed stale updates before the
-	// physical bottleneck. Never raise a negotiated limit.
-	if p.draining && s.demand > 0 {
-		target := s.demand * .96
-		if p.Ceiling == 0 || target < p.Ceiling {
-			p.Ceiling = target
-		}
-	}
-	if p.Ceiling > 0 {
-		capacity = min(capacity, p.Ceiling)
-		spare = min(spare, p.Ceiling)
-	}
-	// Charge headers on each shard and reserve space for fresh datagrams.
-	bytes := p.frames() * (p.shardSize(len(data)) + FrameOverhead)
-	primary := &p.Paths[0]
-	// Retain protection for two out of three groups on a rising RTT.
-	// A stronger shared-queue signal already disabled repairs in Apply.
-	if p.Cautious && seq%3 == 0 || s.demand*float64(bytes)/float64(size) > spare*.86 ||
-		(s.demand > primary.rate()*.5 && primary.Jitter < 10) {
+	p.limitDrainRate(s.demand)
+	capacity, spare := p.capacity()
+	if p.shedRepairs(seq, len(data), s.demand, spare) {
 		p.dropRedundancy()
 		p.K = minData
 	}
-	admission := now.Add(MaxQueue)
-	if p.draining {
-		admission = now.Add(8 * time.Millisecond)
-	} else if s.demand > capacity {
-		// Keep about one inter-datagram interval buffered during overload.
-		gap := time.Duration(float64(size) / s.demand * float64(time.Second))
-		admission = now.Add(min(MaxQueue, max(6*time.Millisecond, gap)))
-	}
+	admission := now.Add(s.admissionWindow(size, capacity, p.draining))
 	packets, err := s.schedule(batch, &p, now, admission, seq, data, slots)
 	if errors.Is(err, ErrBusy) && p.K > minData {
 		p.dropRedundancy()
@@ -155,6 +111,72 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 		return s.schedule(batch, &p, now, admission, seq, data, slots)
 	}
 	return packets, err
+}
+
+// Snapshot each writer only once. The fallback uses the same slots as
+// the initial reservation, even if a transport drains in the meantime.
+func (p *Plan) writerSlots(free func(string) int) (slots [maxPaths]int, available int) {
+	for i := range p.Paths {
+		n := len(Batch{})
+		if free != nil {
+			n = free(p.Paths[i].Name)
+		}
+		slots[i] = n
+		available += max(0, n)
+	}
+	return slots, available
+}
+
+func (p *Plan) limitDrainRate(demand float64) {
+	if !p.draining || demand <= 0 {
+		return
+	}
+	// Leave room for the shared queue to drain without raising a negotiated limit.
+	target := demand * .96
+	if p.Ceiling == 0 || target < p.Ceiling {
+		p.Ceiling = target
+	}
+}
+
+// capacity includes every live path. Only paths with short queues can
+// contribute spare bandwidth for repairs.
+func (p *Plan) capacity() (capacity, spare float64) {
+	for i := range p.Paths {
+		v := &p.Paths[i]
+		rate := v.rate()
+		capacity += rate
+		if v.Queue < 20 {
+			spare += rate
+		}
+	}
+	if p.Ceiling > 0 {
+		capacity = min(capacity, p.Ceiling)
+		spare = min(spare, p.Ceiling)
+	}
+	return capacity, spare
+}
+
+func (p *Plan) shedRepairs(seq uint64, payload int, demand, spare float64) bool {
+	// Retain protection for two out of three groups on a rising RTT.
+	if p.Cautious && seq%3 == 0 {
+		return true
+	}
+	wireBytes := p.frames() * (p.shardSize(payload) + FrameOverhead)
+	protectedRate := demand * float64(wireBytes) / float64(payload+FrameOverhead)
+	primary := &p.Paths[0]
+	return protectedRate > spare*.86 || (demand > primary.rate()*.5 && primary.Jitter < 10)
+}
+
+func (s *Pacer) admissionWindow(size int, capacity float64, draining bool) time.Duration {
+	if draining {
+		return 8 * time.Millisecond
+	}
+	if s.demand <= capacity {
+		return MaxQueue
+	}
+	// Keep about one inter-datagram interval buffered during overload.
+	gap := time.Duration(float64(size) / s.demand * float64(time.Second))
+	return min(MaxQueue, max(6*time.Millisecond, gap))
 }
 
 func (v *Sample) rate() float64 {

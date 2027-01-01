@@ -43,6 +43,14 @@ func TestCapabilitiesAndPrivacy(t *testing.T) {
 	if s.Equal(summarize(raw)) {
 		t.Fatal("DHCP address change was missed")
 	}
+	gws := s.PrivateIPv4Gateways()
+	if len(gws) != 1 || gws[0].Local != netip.MustParseAddr("192.168.10.44") || gws[0].Gateway != netip.MustParseAddr("192.168.10.1") || !gws[0].Default {
+		t.Fatalf("unexpected private gateways: %+v", gws)
+	}
+	addrs := s.PrivateIPv4Addrs()
+	if len(addrs) != 1 || addrs[0] != netip.MustParseAddr("192.168.10.44") {
+		t.Fatalf("unexpected private addrs: %+v", addrs)
+	}
 }
 
 func TestCellularAndIncompleteObservation(t *testing.T) {
