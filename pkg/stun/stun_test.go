@@ -3,6 +3,7 @@ package stun
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"net"
 	"net/netip"
 	"testing"
@@ -122,7 +123,7 @@ func TestMappedAddressAfterPadding(t *testing.T) {
 			t.Fatal("address aliases input")
 		}
 		binary.BigEndian.PutUint16(attr[2:], 65535)
-		if _, _, err := ParseBindingResponse(packet); err != ErrNotSTUN {
+		if _, _, err := ParseBindingResponse(packet); !errors.Is(err, ErrNotSTUN) {
 			t.Fatal("truncated attribute accepted")
 		}
 	}
@@ -135,7 +136,7 @@ func TestBindingHeader(t *testing.T) {
 		t.Fatal(id, err)
 	}
 	for _, packet := range [][]byte{p[:19], bindingPacket(BindingResponse, tx, 0), bindingPacket(BindingRequest, tx, 4)[:HeaderSize], bindingPacket(BindingRequest, tx, 3)} {
-		if _, err := ParseBindingRequest(packet); err != ErrNotSTUN {
+		if _, err := ParseBindingRequest(packet); !errors.Is(err, ErrNotSTUN) {
 			t.Fatal("invalid header accepted")
 		}
 	}

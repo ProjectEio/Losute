@@ -2,6 +2,7 @@ package stun
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -100,7 +101,7 @@ func TestObserveBothFamiliesAndCancellation(t *testing.T) {
 					_, _ = server.WriteToUDP(payload, from)
 				}
 			}()
-			if _, err := Observe(ctx, client, []netip.AddrPort{dst}, time.Second, tc.v6); err != context.Canceled {
+			if _, err := Observe(ctx, client, []netip.AddrPort{dst}, time.Second, tc.v6); !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
 			}
 			got, err := Observe(t.Context(), client, []netip.AddrPort{dst}, time.Second, tc.v6)

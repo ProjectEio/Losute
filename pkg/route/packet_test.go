@@ -2,6 +2,7 @@ package route
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 	"time"
 )
@@ -92,7 +93,7 @@ func BenchmarkRejectedDatagram(b *testing.B) {
 	data := bytes.Repeat([]byte{123}, 320)
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, err := pacer.ScheduleInto(nil, p, now, 1, data, freeSlots); err != ErrBusy {
+		if _, err := pacer.ScheduleInto(nil, p, now, 1, data, freeSlots); !errors.Is(err, ErrBusy) {
 			b.Fatal(err)
 		}
 	}
@@ -155,7 +156,7 @@ func TestRejectUnsupportedLayout(t *testing.T) {
 	for _, km := range [][2]int{{0, 0}, {7, 1}, {2, 7}, {1, -1}} {
 		p := Plan{Primary: "udp6", Paths: []Sample{{Name: "udp6"}}, K: km[0], M: km[1]}
 		var pacer Pacer
-		if _, err := pacer.Schedule(p, time.Now(), 1, []byte("x")); err != ErrFrame {
+		if _, err := pacer.Schedule(p, time.Now(), 1, []byte("x")); !errors.Is(err, ErrFrame) {
 			t.Fatal(km, err)
 		}
 	}
@@ -218,7 +219,7 @@ func TestFullMTUAndPacingDebt(t *testing.T) {
 				t.Fatal("pacing debt lost", rate, n)
 			}
 			if rate <= 8000 {
-				if _, err := pacer.Schedule(p, now, 2, []byte{1}); err != ErrBusy {
+				if _, err := pacer.Schedule(p, now, 2, []byte{1}); !errors.Is(err, ErrBusy) {
 					t.Fatal("low rate burst repeated")
 				}
 			}
@@ -231,7 +232,7 @@ func TestShardAdmissionIsAtomic(t *testing.T) {
 	freeSlots := func(string) int { return 1 }
 	var pacer Pacer
 	now := time.Unix(1, 0)
-	if _, err := pacer.ScheduleInto(nil, p, now, 1, make([]byte, MaxPayload), freeSlots); err != ErrBusy {
+	if _, err := pacer.ScheduleInto(nil, p, now, 1, make([]byte, MaxPayload), freeSlots); !errors.Is(err, ErrBusy) {
 		t.Fatal("half a datagram reserved")
 	}
 	batch, err := pacer.ScheduleInto(nil, p, now, 2, []byte{42}, freeSlots)
