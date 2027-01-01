@@ -52,7 +52,7 @@ export function InviteField({ input, code, change, report }: Props) {
             <X />
           </button>
         ) : (
-          <button type="button" className="bare" onClick={paste}>
+          <button type="button" className="bare" onClick={() => void paste()}>
             <ClipboardPaste />
             粘贴
           </button>

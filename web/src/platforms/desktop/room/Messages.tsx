@@ -28,7 +28,7 @@ export function Messages({ room: r }: { room: Room }) {
         )}
       </div>
 
-      <form className="inline" onSubmit={submit}>
+      <form className="inline" onSubmit={(event) => void submit(event)}>
         <Select
           label="发送目标"
           value={id}

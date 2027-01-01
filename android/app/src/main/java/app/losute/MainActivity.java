@@ -159,7 +159,9 @@ public final class MainActivity extends Activity {
                 Uri uri = request.getUrl();
                 if (local(uri)) return false;
                 String target = uri.toString();
-                if (request.isForMainFrame() && ("https://github.com/login/device".equals(target) || "https://login.microsoft.com/device".equals(target))) {
+                if (request.isForMainFrame() && ("https://github.com/login/device".equals(target)
+                        || "https://login.microsoft.com/device".equals(target)
+                        || "https://www.microsoft.com/link".equals(target))) {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, uri));
                     } catch (ActivityNotFoundException noBrowser) {

@@ -12,14 +12,14 @@ export function ProfileDialog({ close }: { close: () => void }) {
     useProfileEditor(close)
   return (
     <Dialog title="个人资料" close={close}>
-      <form onSubmit={submit}>
+      <form onSubmit={(event) => void submit(event)}>
         <fieldset className="profileEditor" disabled={disabled}>
           <input
             hidden
             ref={picker}
             type="file"
             accept="image/jpeg,image/png,image/webp"
-            onChange={choosePhoto}
+            onChange={(event) => void choosePhoto(event)}
           />
           <button
             className="picturePicker"

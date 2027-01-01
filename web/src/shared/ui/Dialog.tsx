@@ -57,7 +57,7 @@ export function Confirm({
 }: {
   title: string
   close: () => void
-  accept: () => void
+  accept: () => Promise<unknown>
   label?: string
 }) {
   return (
@@ -68,7 +68,7 @@ export function Confirm({
           className="danger"
           onClick={() => {
             close()
-            accept()
+            void accept()
           }}
         >
           {label}

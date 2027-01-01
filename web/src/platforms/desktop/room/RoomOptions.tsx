@@ -19,9 +19,9 @@ export function RoomOptions({
   return (
     <Dialog title="网络设置" close={close}>
       <form
-        onSubmit={async (e) => {
+        onSubmit={(e) => {
           e.preventDefault()
-          if (invite) await submit('invite')
+          if (invite) void submit('invite')
           else close()
         }}
       >
@@ -41,7 +41,7 @@ export function RoomOptions({
         </fieldset>
         <footer>
           {r.Code && (
-            <button type="button" disabled={busy} onClick={() => submit('close')}>
+            <button type="button" disabled={busy} onClick={() => void submit('close')}>
               关闭邀请通道
             </button>
           )}

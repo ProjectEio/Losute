@@ -27,7 +27,12 @@ export function Login({ settings = false }: { settings?: boolean }) {
           {authProviderOptions.map((option) => {
             const Icon = authIcons[option.value]
             return (
-              <button type="button" key={option.value} disabled={busy} onClick={() => signIn(option.value)}>
+              <button
+                type="button"
+                key={option.value}
+                disabled={busy}
+                onClick={() => void signIn(option.value)}
+              >
                 {waiting ? <Busy /> : <Icon />}
                 {option.short}
               </button>
@@ -90,7 +95,7 @@ function LoginRow({
         <small className={login.Connected ? 'good' : ''}>{loginStatus(session)}</small>
       </div>
       {(login.Connected || login.UserCode) && (
-        <button type="button" disabled={busy} onClick={() => (login.Connected ? confirm() : signOut())}>
+        <button type="button" disabled={busy} onClick={() => (login.Connected ? confirm() : void signOut())}>
           {waiting ? <Busy /> : login.Connected ? '退出登录' : '取消授权'}
         </button>
       )}

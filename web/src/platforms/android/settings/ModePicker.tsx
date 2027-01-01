@@ -19,7 +19,9 @@ export function ModePicker({ expanded = false }: { expanded?: boolean }) {
               key={label}
               disabled={busy}
               aria-pressed={selected}
-              onClick={() => !selected && actions.setSystemAccess(vpn)}
+              onClick={() => {
+                if (!selected) void actions.setSystemAccess(vpn)
+              }}
             >
               <span className="mSymbol">
                 <Icon />

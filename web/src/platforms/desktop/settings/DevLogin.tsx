@@ -13,13 +13,18 @@ export function DevLogin() {
           {login.Connected && <small className="good">· {activeProvider?.label ?? '账号'}已登录</small>}
         </span>
         {active ? (
-          <button type="button" disabled={busy} onClick={signOut}>
+          <button type="button" disabled={busy} onClick={() => void signOut()}>
             {login.Connected ? '退出登录' : '取消授权'}
           </button>
         ) : (
           <div className="loginActions">
             {authProviderOptions.map((option) => (
-              <button type="button" key={option.value} disabled={busy} onClick={() => signIn(option.value)}>
+              <button
+                type="button"
+                key={option.value}
+                disabled={busy}
+                onClick={() => void signIn(option.value)}
+              >
                 {option.short}
               </button>
             ))}

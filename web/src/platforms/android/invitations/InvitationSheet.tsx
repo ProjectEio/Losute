@@ -96,7 +96,7 @@ function InvitationAction({
       <button
         disabled={busy || login || opening}
         className="primary"
-        onClick={() => (needsCode ? submit('invite') : close())}
+        onClick={() => (needsCode ? void submit('invite') : close())}
       >
         {waiting || opening ? (
           <>

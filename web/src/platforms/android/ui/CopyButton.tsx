@@ -23,7 +23,7 @@ export function CopyButton({
       className={'mCopy ' + className}
       aria-label={done ? '已复制' : label}
       disabled={!value}
-      onClick={() => copy(value)}
+      onClick={() => void copy(value)}
     >
       {children}
       {done ? <Check className="good" /> : <Copy />}

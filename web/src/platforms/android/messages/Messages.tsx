@@ -31,7 +31,7 @@ export function Messages({ room, visible, id, select, unread, read }: Props) {
           {unread} 条新消息
         </button>
       )}
-      <form className="mComposer" onSubmit={submit}>
+      <form className="mComposer" onSubmit={(event) => void submit(event)}>
         <input
           aria-label="输入消息"
           enterKeyHint="send"

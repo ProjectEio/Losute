@@ -49,7 +49,7 @@ export function inviteStatus(room: Room) {
       return '邀请入口尚未连通'
     case 'ready':
       return '邀请入口已就绪'
-    default:
+    case '':
       return ''
   }
 }

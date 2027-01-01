@@ -29,7 +29,7 @@ export function Preferences() {
           <b>{profile.Name || '我'}</b>
           <span>编辑资料</span>
         </button>
-        <Toggle label="启动时打开浏览器" on={state.AutoOpen} toggle={flip} />
+        <Toggle label="启动时打开浏览器" on={state.AutoOpen} toggle={() => void flip()} />
         <AccessPicker />
         <DevLogin />
       </fieldset>

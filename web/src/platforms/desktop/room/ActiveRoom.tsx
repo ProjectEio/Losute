@@ -25,7 +25,7 @@ export function ActiveRoom({ room }: { room: Room }) {
         <div className="inline">
           <button
             className="primary"
-            onClick={() => (room.Code ? copy(room.Code) : show('invite'))}
+            onClick={() => (room.Code ? void copy(room.Code) : show('invite'))}
             disabled={busy || opening}
           >
             {copied ? <Check /> : <Copy />}

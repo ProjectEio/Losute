@@ -23,11 +23,13 @@ const (
 	AuthMicrosoft AuthProvider = "microsoft"
 )
 
-// Public OAuth client IDs used by VS Code Dev Tunnels CLI (cli/src/auth.rs)
-// for device-code authentication.
+// Public OAuth client IDs for Dev Tunnels device-code authentication:
+// GitHub uses VS Code's public OAuth App; Microsoft uses the official Dev
+// Tunnels CLI public client ID so both personal Microsoft accounts (MSA) and
+// organizational Entra ID accounts work on the /common endpoint.
 const (
 	GitHubClientID     = "01ab8ac9400c4e429b23"
-	MicrosoftClientID  = "aebc6443-996d-45c2-90f0-388ff96faa56"
+	MicrosoftClientID  = "c0df98ca-23b4-4bce-bb9f-72039b28d3a5"
 	devTunnelsAppID    = "46da2f7e-b5ef-422a-88d4-2a7f9de6a0b2"
 	GitHubDeviceURL    = "https://github.com/login/device"
 	MicrosoftDeviceURL = "https://login.microsoft.com/device"
@@ -69,7 +71,7 @@ func (p AuthProvider) oauthConfig() oauth2.Config {
 func (p AuthProvider) authHeader(token string) string {
 	switch p {
 	case AuthMicrosoft:
-		return "bearer " + token
+		return "aad " + token
 	default:
 		return "github client_id=" + GitHubClientID + " " + token
 	}
@@ -80,7 +82,7 @@ func (p AuthProvider) validVerificationURI(uri string) bool {
 	case AuthGitHub:
 		return uri == GitHubDeviceURL
 	case AuthMicrosoft:
-		return uri == MicrosoftDeviceURL || uri == "https://microsoft.com/devicelogin"
+		return uri == MicrosoftDeviceURL || uri == "https://microsoft.com/devicelogin" || uri == "https://www.microsoft.com/link"
 	default:
 		return false
 	}

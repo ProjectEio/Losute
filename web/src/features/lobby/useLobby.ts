@@ -8,12 +8,7 @@ import { nicknameForSettings } from '../profile/profile'
 function recentSummary(recent: RecentSession, android: boolean) {
   const mode = recent.Access === 'mapping' ? '反向代理' : android ? '网络隧道' : '虚拟网卡'
   const title = recent.Action === 'join' ? '上次加入' : '上次创建'
-  const detail = [
-    recent.Action === 'host' ? (providers[recent.Provider]?.short ?? providers.devtunnel.short) : '',
-    mode,
-  ]
-    .filter(Boolean)
-    .join(' · ')
+  const detail = recent.Action === 'host' ? providers[recent.Provider].short + ' · ' + mode : mode
   return { title, detail }
 }
 
