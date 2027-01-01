@@ -119,6 +119,7 @@ type Controller struct {
 	probe               Sample
 	// A path that recently built a queue should retain its learned service
 	// rate while draining. An idle window is not evidence of extra capacity.
+	service float64 // observed delivery at a bottleneck, not a negotiated limit
 	limited int
 	loaded  bool
 	recent  [3]float64
@@ -132,7 +133,7 @@ func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
 	// rather than carrying a rate learned on the old route indefinitely.
 	recovered := base.Up && c.probe.Up && base.RTT+15 < c.probe.RTT*.75 && base.Jitter*2 < c.probe.Jitter
 	if c.rate == 0 || !base.Up || !prev.Up || recovered {
-		c.rate, c.previousQueue, c.limited = InitialRate, 0, 0
+		c.rate, c.previousQueue, c.limited, c.service = InitialRate, 0, 0, 0
 		c.loaded = false
 		c.recent = [3]float64{}
 		if recovered {
@@ -186,22 +187,35 @@ func (c *Controller) adjustRate(base, prev Sample, f Report, wasLoaded bool) {
 	switch {
 	case pressure && reliable:
 		c.backoff(base)
+		if base.Jitter < 10 && base.Loss == 0 {
+			c.service = max(f.Delivery, c.recent[1], c.recent[2])
+		}
 		c.limited = 10
 	case f.Delivery > .80*c.rate && base.Queue < 6:
-		gain := .08
-		// Ramp up only after two clean windows confirm sustained
-		// demand. One compressed ACK burst must not trigger fast growth.
-		if base.Queue < 3 && c.previousQueue < 3 && base.Jitter < 6 && base.Loss < .02 &&
-			prev.Up && prev.Loss < .02 && prev.Jitter < 6 && wasLoaded {
-			gain = 1
-		}
-		if c.limited > 0 {
-			gain = .018
-		}
-		c.rate += max(100, c.rate*gain)
+		c.rate += max(100, c.rate*c.growth(base, prev, wasLoaded))
 	case base.Queue < 4 && c.limited == 0 && c.rate < InitialRate:
 		c.rate += 350
 	}
+}
+
+// Draining a queue does not make the bottleneck disappear. Close half the
+// gap to the observed service rate and approach it in small steps. Only two
+// consecutive low-delay reports above it justify another fast ramp.
+func (c *Controller) growth(v, prev Sample, wasLoaded bool) float64 {
+	clearQueue := v.Queue < 3 && c.previousQueue < 3
+	if c.service > 0 && v.Loss < .02 {
+		if !clearQueue || min(c.recent[0], prev.Delivery) <= 1.06*c.service {
+			return max(.008, min(.12, .5*(c.service/c.rate-1)))
+		}
+		c.service = 0
+	}
+	if c.limited > 0 {
+		return .018
+	}
+	if clearQueue && v.Jitter < 6 && v.Loss < .02 && prev.Up && prev.Loss < .02 && prev.Jitter < 6 && wasLoaded {
+		return 1
+	}
+	return .08
 }
 
 // Use the last three reports to avoid treating the packet count in a
@@ -214,7 +228,10 @@ func (c *Controller) backoff(v Sample) {
 	}
 	a, b, d := c.recent[0], c.recent[1], c.recent[2]
 	service := max(a, b, d) * .94
-	if v.Jitter < 8 && b > 0 && d > 0 {
+	// A partial window after moving traffic to a different writer would
+	// depress the mean even though the network delivered every frame.
+	partial := v.Loss == 0 && min(a, b, d) < service*.75
+	if v.Jitter < 8 && b > 0 && d > 0 && !partial {
 		service = (a + b + d) * .33 // 99% of the three-window mean
 		if v.Queue > 45 && v.Queue >= c.previousQueue {
 			service = min(service, c.rate*.94)

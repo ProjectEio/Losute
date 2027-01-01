@@ -2,7 +2,6 @@ package direct
 
 import (
 	"runtime"
-	"time"
 
 	"losute/internal/loopback"
 	"losute/internal/vnet"
@@ -151,34 +150,7 @@ func (s *Session) sendDevicePacket(d *roomDevice, packet []byte) {
 		}
 		return
 	}
-	p := s.lan.bySlot[slot]
-	if !s.waitForAdmission(d, p, slot) || s.unicast(p, frame) != nil {
-		s.lan.view.AdapterDrops++
-	}
-}
-
-// Called with Session.mu held. Allow a saturated writer to drain without
-// blocking the receive path. A new lease must never inherit a queued packet.
-func (s *Session) waitForAdmission(d *roomDevice, p *peer, slot byte) bool {
-	if p == nil {
-		return true // unicast accounts for unknown destinations.
-	}
-	hop := s.peers[p.selected.Via]
-	if hop == nil {
-		hop = p
-	}
-	delay := hop.pacer.AdmissionDelay(hop.Plan, time.Now())
-	if delay <= 0 {
-		return true
-	}
-	ip := d.ep.IP
-	s.mu.Unlock()
-	select {
-	case <-s.ctx.Done():
-	case <-time.After(delay):
-	}
-	s.mu.Lock()
-	return s.ctx.Err() == nil && s.lan.bySlot[slot] == p && ip == s.lan.prefix && d.ep.IP == ip
+	s.dispatchDevice(d, slot, frame)
 }
 
 func (s *Session) injectPacket(p *peer, group bool, data []byte) {

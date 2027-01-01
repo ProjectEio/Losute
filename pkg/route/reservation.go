@@ -5,10 +5,10 @@ import (
 	"time"
 )
 
-// A single uncapped frame has one possible writer. After the slot check
+// Plain data on one uncapped path needs no ranking. After the slot check
 // in ScheduleInto we only need to honor that writer's outstanding debt.
-// No path ranking or speculative copy of the pacer is necessary.
-func (s *Pacer) singlePacket(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte) ([]Packet, error) {
+// A virtual MTU datagram needs at most two data shards.
+func (s *Pacer) singleWriter(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte) ([]Packet, error) {
 	i := s.slot(p.Primary, now)
 	if i < 0 {
 		return nil, ErrBusy
@@ -22,16 +22,26 @@ func (s *Pacer) singlePacket(batch *Batch, p *Plan, now, admission time.Time, se
 	}
 	var packets []Packet
 	if batch != nil {
-		packets = batch[:1]
+		packets = batch[:p.K]
 	} else {
-		packets = make([]Packet, 1)
+		packets = make([]Packet, p.K)
 	}
-	packets[0] = Packet{Path: p.Primary, At: start, Deadline: now.Add(MaxQueue)}
+	tx := time.Duration(float64(p.shardSize(len(data))+FrameOverhead) / p.Paths[0].rate() * float64(time.Second))
+	deadline := now.Add(MaxQueue)
+	next := start
+	for j := range packets {
+		send := next
+		if send.After(admission) {
+			// Match the two-shard burst rule, charging both serializations.
+			send = start
+		}
+		packets[j] = Packet{Path: p.Primary, At: send, Deadline: deadline}
+		next = next.Add(tx)
+	}
 	if err := p.encode(seq, data, packets); err != nil {
 		return nil, err
 	}
-	tx := time.Duration(float64(len(data)+FrameOverhead) / p.Paths[0].rate() * float64(time.Second))
-	s.paths[i] = reservation{p.Primary, start.Add(tx)}
+	s.paths[i] = reservation{p.Primary, next}
 	s.lastCap, s.global = 0, time.Time{}
 	return packets, nil
 }

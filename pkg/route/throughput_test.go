@@ -46,14 +46,15 @@ func TestSinglePacketMatchesDraft(t *testing.T) {
 		now = now.Add(time.Duration(i%7) * time.Millisecond)
 		name := [...]string{"udp4", "tcp4", "udp6", "tcp6"}[(i/17)%4]
 		p := Plan{Primary: name, K: 1, Paths: []Sample{{Name: name, Rate: float64(7000 + i*173%140000)}}}
-		data := make([]byte, 1+(i*43)%maxShardBytes)
+		data := make([]byte, 1+(i*43)%maxWirePayload)
+		p.K = (len(data) + maxShardBytes - 1) / maxShardBytes
 		admit := now.Add(time.Duration(i%33) * time.Millisecond)
 		if i%11 == 0 {
 			regular.lastCap, single.lastCap = 80000, 80000
 			regular.global, single.global = now.Add(time.Second), now.Add(time.Second)
 		}
-		got, err := single.singlePacket(&a, &p, now, admit, uint64(i), data)
-		want, expected := regular.schedule(&b, &p, now, admit, uint64(i), data, [maxPaths]int{1})
+		got, err := single.singleWriter(&a, &p, now, admit, uint64(i), data)
+		want, expected := regular.schedule(&b, &p, now, admit, uint64(i), data, [maxPaths]int{p.K})
 		if (err == nil) != (expected == nil) || single != regular || !reflect.DeepEqual(got, want) {
 			t.Fatalf("different packet or reservation at %d (%v / %v)", i, err, expected)
 		}

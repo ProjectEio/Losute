@@ -32,9 +32,13 @@ type livePath struct {
 func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network string, gen int, rtt float64) {
 	// ICE has already checked the pair. No additional RTT before first data.
 	initial := route.Sample{Name: network, Up: true, RTT: rtt, MinRTT: rtt, Rate: route.InitialRate}
-	out := make(chan route.Packet, 128)
+	out := make(chan route.Packet, writerSlots)
 	s.mu.Lock()
+	if p.writable == nil {
+		p.writable = make(notice, 1)
+	}
 	l.out, l.sample, l.updated = out, initial, time.Time{}
+	p.writable.send()
 	s.choose(p)
 	s.wake.send()
 	s.mu.Unlock()
@@ -109,17 +113,16 @@ func (l *livePath) run(out <-chan route.Packet) {
 				return
 			}
 		case pkt := <-readOut:
-			staged = pkt
-			if delay := time.Until(pkt.At); delay > 0 {
-				readOut = nil
-				timer.Reset(delay)
-				sendAt = timer.C
-				continue
-			}
-			if l.transmit(pkt) != nil {
+			var err error
+			staged, err = l.sendReady(pkt, out, incoming)
+			if err != nil {
 				return
 			}
-			staged = route.Packet{}
+			if staged.Frame != nil {
+				readOut = nil
+				timer.Reset(time.Until(staged.At))
+				sendAt = timer.C
+			}
 		case <-sendAt:
 			readOut, sendAt = out, nil
 			if l.transmit(staged) != nil {
@@ -135,6 +138,29 @@ func (l *livePath) run(out <-chan route.Packet) {
 				return
 			}
 		}
+	}
+}
+
+// Drain a short batch of already due frames, without waiting for another
+// one. Yield to inbound traffic and return any unfinished frame to the
+// pacing timer or the retire handler. This generation is the only reader.
+func (l *livePath) sendReady(pkt route.Packet, out <-chan route.Packet, incoming <-chan []byte) (route.Packet, error) {
+	const maxBatch = 8
+	for sent := 1; ; sent++ {
+		backlog := len(out)
+		if backlog == cap(out)/2 {
+			l.peer.writable.send()
+		}
+		if time.Until(pkt.At) > 0 {
+			return pkt, nil
+		}
+		if err := l.transmit(pkt); err != nil {
+			return pkt, err
+		}
+		if sent == maxBatch || backlog == 0 || len(incoming) > 0 {
+			return route.Packet{}, nil
+		}
+		pkt = <-out
 	}
 }
 

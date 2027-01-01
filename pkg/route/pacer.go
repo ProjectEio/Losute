@@ -104,8 +104,8 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 		p.K = minData
 	}
 	admission := now.Add(s.admissionWindow(size, capacity, p.draining))
-	if len(p.Paths) == 1 && p.K == 1 && p.M == 0 && p.Ceiling == 0 && p.Paths[0].Name == p.Primary {
-		return s.singlePacket(batch, &p, now, admission, seq, data)
+	if len(p.Paths) == 1 && p.K == minData && p.M == 0 && p.Ceiling == 0 && p.Paths[0].Name == p.Primary {
+		return s.singleWriter(batch, &p, now, admission, seq, data)
 	}
 	packets, err := s.schedule(batch, &p, now, admission, seq, data, slots)
 	if errors.Is(err, ErrBusy) && p.K > minData {

@@ -35,6 +35,8 @@ type peer struct {
 	paths    map[string]*path
 	picker   route.Selector
 	pacer    route.Pacer
+	writable notice
+	pending  *deviceQueue
 	lastSend time.Time
 	decodeMu sync.Mutex
 	decoder  *route.Decoder
