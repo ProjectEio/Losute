@@ -92,22 +92,26 @@ func (s *Session) candidateHandler(ctx context.Context, p *peer, l *path, n ice.
 				}
 			}
 			s.gather(p, l, user, "")
-		} else if s.allowed(c, n) {
-			s.gather(p, l, user, c.Marshal())
-			if n.IsIPv4() && c.Type() == ice.CandidateTypeHost && s.staticLocal.IsValid() && c.Address() == s.staticLocal.String() {
-				ep := netip.AddrPortFrom(s.staticPublic, uint16(c.Port()))
-				if external, err := mappedCandidate(n, ep); err == nil {
-					s.gather(p, l, user, external.Marshal())
-				}
-			}
-			if mapped == nil && localIP.IsValid() && c.Type() == ice.CandidateTypeHost && c.Address() == localIP.String() {
-				if ctx.Err() != nil {
-					return
-				}
-				mapped = make(chan struct{})
-				ep := netip.AddrPortFrom(localIP, uint16(c.Port()))
-				s.workers.Go(func() { s.gatewayCandidate(ctx, p, l, user, n, ep, mapped) })
+			return
+		}
+		if !s.allowed(c, n) {
+			return
+		}
+		s.gather(p, l, user, c.Marshal())
+		if c.Type() != ice.CandidateTypeHost {
+			return
+		}
+		if n.IsIPv4() && s.staticLocal.IsValid() && c.Address() == s.staticLocal.String() {
+			ep := netip.AddrPortFrom(s.staticPublic, uint16(c.Port()))
+			if external, err := mappedCandidate(n, ep); err == nil {
+				s.gather(p, l, user, external.Marshal())
 			}
 		}
+		if mapped != nil || !localIP.IsValid() || c.Address() != localIP.String() || ctx.Err() != nil {
+			return
+		}
+		mapped = make(chan struct{})
+		ep := netip.AddrPortFrom(localIP, uint16(c.Port()))
+		s.workers.Go(func() { s.gatewayCandidate(ctx, p, l, user, n, ep, mapped) })
 	}
 }

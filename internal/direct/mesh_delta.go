@@ -1,7 +1,8 @@
 package direct
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 	"time"
 )
 
@@ -49,6 +50,14 @@ func (h *hub) changes(to string, cursor uint64, known map[string]uint64) (meshDe
 	if cursor == h.revision {
 		return d, cursor
 	}
+	changed := h.memberChanges(&d, to, cursor, known)
+	changed = h.mailChanges(changed, to, cursor)
+	slices.SortFunc(changed, func(a, b change) int { return cmp.Compare(a.rev, b.rev) })
+	end := h.fillPage(&d, changed, cursor)
+	return d, end
+}
+
+func (h *hub) memberChanges(d *meshDelta, to string, cursor uint64, known map[string]uint64) []change {
 	var changed []change
 	for id, r := range h.records {
 		if id == to || r.via == to {
@@ -68,6 +77,10 @@ func (h *hub) changes(to string, cursor uint64, known map[string]uint64) (meshDe
 			d.Left = append(d.Left, id)
 		}
 	}
+	return changed
+}
+
+func (h *hub) mailChanges(changed []change, to string, cursor uint64) []change {
 	for dst, box := range h.inbox {
 		if dst == h.self {
 			continue
@@ -82,7 +95,11 @@ func (h *hub) changes(to string, cursor uint64, known map[string]uint64) (meshDe
 			changed = append(changed, change{rev: msg.revision, mail: &meshMail{src, dst, msg.seq, msg.body}, size: len(msg.body) + 200})
 		}
 	}
-	sort.Slice(changed, func(i, j int) bool { return changed[i].rev < changed[j].rev })
+	return changed
+}
+
+// The page cursor must not skip the first card or message that didn't fit.
+func (h *hub) fillPage(d *meshDelta, changed []change, cursor uint64) uint64 {
 	end := h.revision
 	total := 0
 	for _, c := range changed {
@@ -102,7 +119,7 @@ func (h *hub) changes(to string, cursor uint64, known map[string]uint64) (meshDe
 		}
 		d.Cards = append(d.Cards, r)
 	}
-	return d, end
+	return end
 }
 
 func (h *hub) merge(from string, d meshDelta, need *pendingIDs) {

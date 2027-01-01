@@ -107,7 +107,7 @@ func mappedAddress(kind uint16, val, header []byte) *net.UDPAddr {
 	if (kind != AttrMappedAddress && kind != AttrXorMappedAddr) || len(val) < 4 {
 		return nil
 	}
-	size := 0
+	var size int
 	switch val[1] {
 	case 1:
 		size = net.IPv4len

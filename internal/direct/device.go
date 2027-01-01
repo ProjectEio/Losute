@@ -127,55 +127,58 @@ func (s *Session) readDevice(d *roomDevice) error {
 		if err != nil {
 			return err
 		}
-		if n == 0 {
-			continue
+		if n > 0 {
+			s.sendDevicePacket(d, buf[:n])
 		}
-		s.mu.Lock()
-		slot, segment := d.ep.Parse(buf[:n])
-		if segment == nil || d.ep.IP != s.lan.prefix {
-			s.mu.Unlock()
-			continue
-		}
-		// Parse reused the end of the IP header. Prepend the application
-		// type in the next spare byte. Schedule copies before the next read.
-		frame := buf[vnet.SavedBytes-1 : n]
-		frame[0] = appSegment
-		if slot == 255 {
-			err = s.broadcast(frame)
-		} else {
-			p := s.lan.bySlot[slot]
-			// A single application write can fill the adapter ring in a burst.
-			// Let the transport drain before reading the next packet. Never
-			// block the receive path or deliver a queued packet to a new lease.
-			if p != nil {
-				hop := p
-				if via := s.peers[p.selected.Via]; via != nil {
-					hop = via
-				}
-				if delay := hop.pacer.AdmissionDelay(hop.Plan, time.Now()); delay > 0 {
-					ip := d.ep.IP
-					s.mu.Unlock()
-					select {
-					case <-s.ctx.Done():
-						return s.ctx.Err()
-					case <-time.After(delay):
-					}
-					s.mu.Lock()
-					if s.lan.bySlot[slot] != p || ip != s.lan.prefix || d.ep.IP != ip {
-						s.lan.view.AdapterDrops++
-						s.mu.Unlock()
-						continue
-					}
-				}
-			}
-			err = s.unicast(p, frame)
-		}
-		if err != nil {
+	}
+	return s.ctx.Err()
+}
+
+func (s *Session) sendDevicePacket(d *roomDevice, packet []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot, segment := d.ep.Parse(packet)
+	if segment == nil || d.ep.IP != s.lan.prefix {
+		return
+	}
+	// Parse reused the end of the IP header. Prepend the application
+	// type in the next spare byte. Schedule copies before the next read.
+	frame := packet[vnet.SavedBytes-1:]
+	frame[0] = appSegment
+	if slot == 255 {
+		if s.broadcast(frame) != nil {
 			s.lan.view.AdapterDrops++
 		}
-		s.mu.Unlock()
+		return
 	}
-	return nil
+	p := s.lan.bySlot[slot]
+	if !s.waitForAdmission(d, p, slot) || s.unicast(p, frame) != nil {
+		s.lan.view.AdapterDrops++
+	}
+}
+
+// Called with Session.mu held. Allow a saturated writer to drain without
+// blocking the receive path. A new lease must never inherit a queued packet.
+func (s *Session) waitForAdmission(d *roomDevice, p *peer, slot byte) bool {
+	if p == nil {
+		return true // unicast accounts for unknown destinations.
+	}
+	hop := s.peers[p.selected.Via]
+	if hop == nil {
+		hop = p
+	}
+	delay := hop.pacer.AdmissionDelay(hop.Plan, time.Now())
+	if delay <= 0 {
+		return true
+	}
+	ip := d.ep.IP
+	s.mu.Unlock()
+	select {
+	case <-s.ctx.Done():
+	case <-time.After(delay):
+	}
+	s.mu.Lock()
+	return s.ctx.Err() == nil && s.lan.bySlot[slot] == p && ip == s.lan.prefix && d.ep.IP == ip
 }
 
 func (s *Session) injectPacket(p *peer, group bool, data []byte) {

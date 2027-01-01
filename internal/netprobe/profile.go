@@ -62,52 +62,57 @@ func Capture(source Source) Snapshot {
 
 func summarize(raw Inventory) Snapshot {
 	s := Snapshot{Summary: Summary{Known: true, RoutesKnown: raw.RoutesKnown}}
-	for _, l := range raw.Links {
-		if strings.HasPrefix(strings.ToLower(l.Name), "losute-") {
+	for _, link := range raw.Links {
+		if strings.HasPrefix(strings.ToLower(link.Name), "losute-") {
 			continue
 		}
-		l.Addresses = unique(l.Addresses, false)
-		l.Gateways = unique(l.Gateways, true)
-		var v4, v6 bool
-		for _, ip := range l.Addresses {
-			if ip.Is4() {
-				v4 = true
-			} else {
-				v6 = true
-			}
-		}
-		if !v4 && !v6 {
+		link.Addresses = unique(link.Addresses, false)
+		if len(link.Addresses) == 0 {
 			continue
 		}
-		s.IPv4.Available = s.IPv4.Available || v4
-		s.IPv6.Available = s.IPv6.Available || v6
-		s.IPv4.DefaultRoute = s.IPv4.DefaultRoute || v4 && l.Default4
-		s.IPv6.DefaultRoute = s.IPv6.DefaultRoute || v6 && l.Default6
-		server := l.Server4.Unmap()
-		if v4 && server.Is4() && valid(server, true) {
-			s.IPv4.DHCPServers++
-			l.DHCPv4 = true
-		}
-		if v6 && l.Server6.Is6() && valid(l.Server6, true) {
-			s.IPv6.DHCPServers++
-		}
-		for _, gw := range l.Gateways {
-			if slices.Contains(l.Addresses, gw) {
-				continue
-			}
-			if gw.Is4() && v4 {
-				s.IPv4.Gateways++
-				if l.DHCPv4 {
-					s.DHCPGateways++
-				}
-			} else if gw.Is6() && v6 {
-				s.IPv6.Gateways++
-			}
-		}
-		s.links = append(s.links, l)
+		link.Gateways = unique(link.Gateways, true)
+		s.addLink(link)
 	}
 	slices.SortStableFunc(s.links, func(a, b Link) int { return cmp.Compare(a.Name, b.Name) })
 	return s
+}
+
+func (s *Snapshot) addLink(link Link) {
+	v4 := slices.ContainsFunc(link.Addresses, netip.Addr.Is4)
+	v6 := slices.ContainsFunc(link.Addresses, netip.Addr.Is6)
+	if v4 {
+		server := link.Server4.Unmap()
+		hasDHCP := server.Is4() && valid(server, true)
+		link.DHCPv4 = link.DHCPv4 || hasDHCP
+		s.IPv4.addInterface(link.Default4, hasDHCP)
+	}
+	if v6 {
+		server := link.Server6.Unmap()
+		s.IPv6.addInterface(link.Default6, server.Is6() && valid(server, true))
+	}
+	for _, gw := range link.Gateways {
+		if slices.Contains(link.Addresses, gw) {
+			continue
+		}
+		switch {
+		case gw.Is4() && v4:
+			s.IPv4.Gateways++
+			if link.DHCPv4 {
+				s.DHCPGateways++
+			}
+		case gw.Is6() && v6:
+			s.IPv6.Gateways++
+		}
+	}
+	s.links = append(s.links, link)
+}
+
+func (f *Family) addInterface(defaultRoute, hasServer bool) {
+	f.Available = true
+	f.DefaultRoute = f.DefaultRoute || defaultRoute
+	if hasServer {
+		f.DHCPServers++
+	}
 }
 
 func valid(ip netip.Addr, gateway bool) bool {

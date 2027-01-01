@@ -15,6 +15,18 @@ import (
 	"losute/pkg/stun"
 )
 
+func TestPairChecksWaitForNomination(t *testing.T) {
+	failed := ice.CandidatePairStats{State: ice.CandidatePairStateFailed}
+	if allPairsFailed(nil) || !allPairsFailed([]ice.CandidatePairStats{failed}) {
+		t.Fatal("an empty checklist must not count as a failure")
+	}
+	for _, state := range []ice.CandidatePairState{ice.CandidatePairStateWaiting, ice.CandidatePairStateInProgress, ice.CandidatePairStateSucceeded} {
+		if allPairsFailed([]ice.CandidatePairStats{failed, {State: state}}) {
+			t.Fatalf("stopped before nomination with a %v pair", state)
+		}
+	}
+}
+
 // These tests run the production agents and room protocol on an isolated
 // IP network. Only the invitation service uses real loopback.
 const virtualSTUN = "192.0.2.100"

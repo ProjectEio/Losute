@@ -2,7 +2,7 @@ package tunnel
 
 import "strings"
 
-// PublicProvider accepts only exact HTTPS origins issued by the two services.
+// PublicProvider accepts only exact HTTPS origins issued by Microsoft Dev Tunnels.
 // Matching the complete suffix also excludes userinfo, ports, paths and queries.
 func PublicProvider(origin string) Provider {
 	host, secure := strings.CutPrefix(origin, "https://")
@@ -10,10 +10,7 @@ func PublicProvider(origin string) Provider {
 	if !secure || !dnsLabel(name) {
 		return ""
 	}
-	switch suffix {
-	case "trycloudflare.com":
-		return ProviderCloudflared
-	case "devtunnels.ms":
+	if suffix == "devtunnels.ms" {
 		return ProviderDevTunnel
 	}
 	if cluster, ok := strings.CutSuffix(suffix, ".devtunnels.ms"); ok && clusterLabel(cluster) {

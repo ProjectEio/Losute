@@ -3,6 +3,7 @@ package netprobe
 import (
 	"net"
 	"net/netip"
+	"slices"
 )
 
 // Portable fallback when a platform denies access to its route table.
@@ -48,40 +49,42 @@ func routeSource(v6 bool) netip.Addr {
 
 func (inv *Inventory) supplementRoutes(source func(bool) netip.Addr) {
 	for _, v6 := range []bool{false, true} {
-		present := false
-		for _, l := range inv.Links {
-			if v6 && l.Default6 || !v6 && l.Default4 {
-				for _, addr := range l.Addresses {
-					if addr.IsGlobalUnicast() && addr.Unmap().Is6() == v6 {
-						present = true
-						break
-					}
-				}
-			}
-		}
-		if present {
+		if inv.hasDefaultSource(v6) {
 			continue
 		}
-		ip := source(v6)
-		if !ip.IsGlobalUnicast() || ip.Is6() != v6 {
+		ip := source(v6).Unmap()
+		if ip.IsGlobalUnicast() && ip.Is6() == v6 {
+			inv.markDefault(ip)
+		}
+	}
+}
+
+func (inv *Inventory) hasDefaultSource(v6 bool) bool {
+	for _, link := range inv.Links {
+		if v6 && !link.Default6 || !v6 && !link.Default4 {
 			continue
 		}
-		assigned := false
-		for i, l := range inv.Links {
-			for _, address := range l.Addresses {
-				if address.Unmap() != ip {
-					continue
-				}
-				if v6 {
-					inv.Links[i].Default6 = true
-				} else {
-					inv.Links[i].Default4 = true
-				}
-				assigned = true
+		for _, ip := range link.Addresses {
+			if ip.IsGlobalUnicast() && ip.Unmap().Is6() == v6 {
+				return true
 			}
 		}
-		if !assigned {
-			inv.Links = append(inv.Links, Link{Name: "route", Addresses: []netip.Addr{ip}, Default4: !v6, Default6: v6})
+	}
+	return false
+}
+
+func (inv *Inventory) markDefault(ip netip.Addr) {
+	assigned := false
+	for i := range inv.Links {
+		link := &inv.Links[i]
+		if !slices.ContainsFunc(link.Addresses, func(addr netip.Addr) bool { return addr.Unmap() == ip }) {
+			continue
 		}
+		link.Default4 = link.Default4 || ip.Is4()
+		link.Default6 = link.Default6 || ip.Is6()
+		assigned = true
+	}
+	if !assigned {
+		inv.Links = append(inv.Links, Link{Name: "route", Addresses: []netip.Addr{ip}, Default4: ip.Is4(), Default6: ip.Is6()})
 	}
 }

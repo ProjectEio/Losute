@@ -21,21 +21,79 @@ func hasGlobalUDP4(cands []ice.Candidate) bool {
 	return false
 }
 
+// One generation owns an agent and one cumulative feed. Candidate callbacks
+// publish offers under Session.mu. Only the check loop touches this state.
+type pairChecks struct {
+	agent                      *ice.Agent
+	network                    ice.NetworkType
+	generation                 int
+	feed                       remoteFeed
+	conn                       *ice.Conn
+	punchEligible, tcpEligible bool
+}
+
+func (c *pairChecks) update(s *Session, p *peer, local, remote offer) (string, bool) {
+	if local.Complete && len(local.Candidates) == 0 {
+		return "no-local", false
+	}
+	if remote.Generation != c.generation {
+		return "", false
+	}
+	c.feed.apply(s, c.network, remote, c.agent.AddRemoteCandidate)
+	if local.Complete && remote.Complete && len(c.feed.accepted) == 0 {
+		return "no-remote", false
+	}
+	if c.punchEligible && local.Complete && remote.Punch.Valid() && hasGlobalUDP4(c.feed.accepted) {
+		return "exhausted", true
+	}
+	if !c.tcpEligible && local.Complete && remote.Complete && local.OpenTCP && remote.OpenTCP {
+		c.tcpEligible = c.network.IsIPv4() || tcp6Endpoint(local).IsValid() && tcp6Endpoint(remote).IsValid()
+	}
+	if c.tcpEligible && c.network.IsIPv4() && remote.Punch.Valid() {
+		return "tcp-opening", false
+	}
+	if c.conn == nil && len(c.feed.accepted) != 0 && len(local.Candidates) != 0 {
+		start := c.agent.StartAccept
+		if s.id < p.ID {
+			start = c.agent.StartDial
+		}
+		conn, err := start(remote.User, remote.Password)
+		if err != nil {
+			return "agent-error", false
+		}
+		c.conn = conn
+	}
+	return "", false
+}
+
+func (c *pairChecks) finish(reason string) (string, bool) {
+	if c.tcpEligible {
+		return "tcp-opening", false
+	}
+	return reason, c.punchEligible && c.conn != nil && hasGlobalUDP4(c.feed.accepted)
+}
+
+// An empty table or a succeeded pair awaiting nomination is still pending.
+func allPairsFailed(pairs []ice.CandidatePairStats) bool {
+	return len(pairs) > 0 && !slices.ContainsFunc(pairs, func(pair ice.CandidatePairStats) bool {
+		return pair.State != ice.CandidatePairStateFailed
+	})
+}
+
 func (s *Session) checkPairs(p *peer, l *path, n ice.NetworkType, gen int, start time.Time, user string, agent *ice.Agent, selected <-chan [2]string) (string, bool) {
-	var feed remoteFeed
-	var conn *ice.Conn
-	var err error
-	punchEligible := n == ice.NetworkTypeUDP4 && s.plan.Load().v4.UDPCount() > 0
-	var tcpEligible bool
+	checks := pairChecks{
+		agent: agent, network: n, generation: gen,
+		punchEligible: n == ice.NetworkTypeUDP4 && s.plan.Load().v4.UDPCount() > 0,
+	}
 	timeout := time.NewTimer(25 * time.Second)
 	defer timeout.Stop()
 	gather := time.NewTimer(5 * time.Second)
 	defer gather.Stop()
-	var inspectTimer *time.Timer
-	var inspect <-chan time.Time
+	var inspect *time.Timer
+	var tick <-chan time.Time
 	defer func() {
-		if inspectTimer != nil {
-			inspectTimer.Stop()
+		if inspect != nil {
+			inspect.Stop()
 		}
 	}()
 	for {
@@ -43,45 +101,20 @@ func (s *Session) checkPairs(p *peer, l *path, n ice.NetworkType, gen int, start
 		local, remote := l.local, l.remote
 		obsolete := s.obsolete(l, gen)
 		s.mu.Unlock()
-		// An observation on another socket can shorten a retry delay.
-		// It cannot prove that a live candidate pair has failed.
 		if obsolete {
 			return "restart", false
 		}
-		if local.Complete && len(local.Candidates) == 0 {
-			return "no-local", false
+		if state, punch := checks.update(s, p, local, remote); state != "" {
+			return state, punch
 		}
-		if remote.Generation == gen {
-			feed.apply(s, n, remote, agent.AddRemoteCandidate)
-			if remote.Complete && len(feed.accepted) == 0 && local.Complete {
-				return "no-remote", false
-			}
-			if punchEligible && local.Complete && remote.Punch.Valid() && hasGlobalUDP4(feed.accepted) {
-				return "exhausted", true
-			}
-			if !tcpEligible && local.Complete && remote.Complete && local.OpenTCP && remote.OpenTCP {
-				tcpEligible = n.IsIPv4() || tcp6Endpoint(local).IsValid() && tcp6Endpoint(remote).IsValid()
-			}
-			if tcpEligible && n.IsIPv4() && remote.Punch.Valid() {
-				return "tcp-opening", false
-			}
-			if conn == nil && len(feed.accepted) > 0 && len(local.Candidates) > 0 {
-				if s.id < p.ID {
-					conn, err = agent.StartDial(remote.User, remote.Password)
-				} else {
-					conn, err = agent.StartAccept(remote.User, remote.Password)
-				}
-				if err != nil {
-					return "agent-error", false
-				}
-				timeout.Reset(13 * time.Second)
-				inspectTimer = time.NewTimer(1500 * time.Millisecond)
-				inspect = inspectTimer.C
-			}
+		if checks.conn != nil && inspect == nil {
+			timeout.Reset(13 * time.Second)
+			inspect = time.NewTimer(1500 * time.Millisecond)
+			tick = inspect.C
 		}
 		s.mu.Lock()
-		l.ice.Remote = len(feed.accepted)
-		if conn != nil {
+		l.ice.Remote = len(checks.feed.accepted)
+		if checks.conn != nil {
 			l.ice.State = "checking"
 		} else if len(local.Candidates) != 0 {
 			l.ice.State = "waiting"
@@ -91,32 +124,20 @@ func (s *Session) checkPairs(p *peer, l *path, n ice.NetworkType, gen int, start
 		case <-p.ctx.Done():
 			return "closed", false
 		case <-timeout.C:
-			if tcpEligible {
-				return "tcp-opening", false
+			return checks.finish("timeout")
+		case <-tick:
+			// A peer can still trickle candidates until both offers complete.
+			if local.Complete && remote.Complete && allPairsFailed(agent.GetCandidatePairsStats()) {
+				return checks.finish("exhausted")
 			}
-			return "timeout", punchEligible && conn != nil && hasGlobalUDP4(feed.accepted)
-		case <-inspect:
-			// Never abandon a peer that can still trickle a candidate.
-			// A late nomination can still complete on a succeeded pair.
-			if local.Complete && remote.Complete {
-				pairs := agent.GetCandidatePairsStats()
-				if len(pairs) > 0 && !slices.ContainsFunc(pairs, func(pair ice.CandidatePairStats) bool {
-					return pair.State != ice.CandidatePairStateFailed
-				}) {
-					if tcpEligible {
-						return "tcp-opening", false
-					}
-					return "exhausted", punchEligible && hasGlobalUDP4(feed.accepted)
-				}
-			}
-			inspectTimer.Reset(500 * time.Millisecond)
+			inspect.Reset(500 * time.Millisecond)
 		case <-gather.C:
 			s.gather(p, l, user, "")
 		case <-l.changed:
 		case pair := <-selected:
 			s.gather(p, l, user, "")
 			stats, _ := agent.GetSelectedCandidatePairStats()
-			return s.activatePath(p, l, n, gen, start, conn, stats.CurrentRoundTripTime*1000, pair[0], pair[1]), false
+			return s.activatePath(p, l, n, gen, start, checks.conn, stats.CurrentRoundTripTime*1000, pair[0], pair[1]), false
 		}
 	}
 }

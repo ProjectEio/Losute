@@ -16,27 +16,31 @@ type Bindings map[netip.AddrPort]netip.AddrPort
 // a blocked read and the deadline is cleared before the caller reuses it.
 func Observe(ctx context.Context, conn net.PacketConn, servers []netip.AddrPort, timeout time.Duration, ipv6 bool) (Bindings, error) {
 	out := make(Bindings, len(servers))
-	if ctx.Err() != nil {
-		return out, ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return out, err
 	}
 	deadline := time.Now().Add(timeout)
 	if err := conn.SetDeadline(deadline); err != nil {
 		return out, err
 	}
 	cancelled := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Now()); close(cancelled) })
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Now())
+		close(cancelled)
+	})
 	defer func() {
 		if !stop() {
 			<-cancelled
 		}
 		_ = conn.SetDeadline(time.Time{})
 	}()
-	pending := make(map[netip.AddrPort][12]byte, len(servers))
-	for _, dst := range servers {
-		if ctx.Err() != nil {
-			return out, ctx.Err()
+	pending := make(transactions, len(servers))
+	for _, server := range servers {
+		if err := ctx.Err(); err != nil {
+			return out, err
 		}
-		if _, sent := pending[dst]; sent || !dst.IsValid() || dst.Addr().Unmap().Is6() != ipv6 || dst.Port() == 0 {
+		dst := netip.AddrPortFrom(server.Addr().Unmap(), server.Port())
+		if _, sent := pending[dst]; sent || !dst.IsValid() || dst.Addr().Is6() != ipv6 || dst.Port() == 0 {
 			continue
 		}
 		tx := NewTxID()
@@ -51,28 +55,36 @@ func Observe(ctx context.Context, conn net.PacketConn, servers []netip.AddrPort,
 			if ctx.Err() != nil {
 				return out, ctx.Err()
 			}
-			var e net.Error
-			if errors.As(err, &e) && e.Timeout() {
+			if e, ok := errors.AsType[net.Error](err); ok && e.Timeout() {
 				break
 			}
 			return out, err
 		}
-		udp, ok := addr.(*net.UDPAddr)
-		if !ok {
-			continue
+		if udp, ok := addr.(*net.UDPAddr); ok {
+			pending.accept(out, udp.AddrPort(), buf[:n], ipv6)
 		}
-		ap := udp.AddrPort()
-		src := netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
-		expected, ok := pending[src]
-		if !ok {
-			continue
-		}
-		tx, mapped, err := ParseBindingResponse(buf[:n])
-		if err != nil || tx != expected || mapped.Port == 0 || (mapped.IP.To4() == nil) != ipv6 || !mapped.IP.IsGlobalUnicast() {
-			continue
-		}
-		out[src] = netip.AddrPortFrom(mapped.AddrPort().Addr().Unmap(), uint16(mapped.Port))
-		delete(pending, src)
 	}
 	return out, nil
+}
+
+type transactions map[netip.AddrPort][12]byte
+
+// A well-formed reply is only evidence for the endpoint and transaction
+// that received the request. Ignore late, duplicate and unrelated packets.
+func (pending transactions) accept(out Bindings, from netip.AddrPort, packet []byte, ipv6 bool) {
+	src := netip.AddrPortFrom(from.Addr().Unmap(), from.Port())
+	expected, ok := pending[src]
+	if !ok {
+		return
+	}
+	tx, mapped, err := ParseBindingResponse(packet)
+	if err != nil || tx != expected {
+		return
+	}
+	ip := mapped.AddrPort().Addr().Unmap()
+	if mapped.Port == 0 || ip.Is6() != ipv6 || !ip.IsGlobalUnicast() {
+		return
+	}
+	out[src] = netip.AddrPortFrom(ip, uint16(mapped.Port))
+	delete(pending, src)
 }

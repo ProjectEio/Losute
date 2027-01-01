@@ -16,7 +16,7 @@ func (a *app) handler(clientKey string) http.Handler {
 	mux.HandleFunc("GET /api/avatar/{id}", a.avatarImage)
 	for path, action := range map[string]func(*http.Request) error{
 		"room": a.roomAction, "settings": a.saveSettings,
-		"login": func(r *http.Request) error { return a.account.Login(a.ctx) },
+		"login": a.loginAction,
 		"logout": func(r *http.Request) error {
 			a.account.Logout()
 			return nil

@@ -67,34 +67,9 @@ func (l *Lab) impairment(p *LinkProfile, edge string, j int) {
 	case "shared":
 		p.RandomLoss = .026
 	case "chain":
-		// Force three different transports, break the middle edge,
-		// restore a shortcut, then restore the full set of links.
-		if phase >= 16 {
-			return
-		}
-		switch edge {
-		case "AB":
-			p.Down = j != 1
-		case "BC":
-			p.Down = j != 2 || phase >= 8 && phase < 11
-		case "CD":
-			p.Down = j != 0
-		case "AC":
-			p.Down = phase < 11 || j != 1
-		default:
-			p.Down = true
-		}
+		chainImpairment(p, edge, j, phase)
 	case "handover":
-		// AD must go through B, then C. Neither is available in [10,12).
-		// Bring B back before restoring the direct path.
-		switch edge {
-		case "AD":
-			p.Down = phase < 16
-		case "BD":
-			p.Down = phase >= 5 && phase < 12
-		case "CD":
-			p.Down = phase < 5 || (phase >= 10 && phase < 16)
-		}
+		handoverImpairment(p, edge, phase)
 	case "blackhole":
 		p.PayloadBlackhole = phase >= 2 && phase < 14 && (edge == "AD" || (edge == "AB" && j == 0))
 	case "roaming":
@@ -123,6 +98,39 @@ func (l *Lab) impairment(p *LinkProfile, edge string, j int) {
 		p.Jitter = time.Duration(10+8*((phase+j)%4)) * ms
 		p.WaveAmp = time.Duration(10+15*((phase/2+j)%4)) * ms
 		p.OutagePeriod, p.OutageLength = 1750*ms, 90*ms
+	}
+}
+
+func chainImpairment(p *LinkProfile, edge string, j, phase int) {
+	// Force three different transports, break the middle edge,
+	// restore a shortcut, then restore the full set of links.
+	if phase >= 16 {
+		return
+	}
+	switch edge {
+	case "AB":
+		p.Down = j != 1
+	case "BC":
+		p.Down = j != 2 || phase >= 8 && phase < 11
+	case "CD":
+		p.Down = j != 0
+	case "AC":
+		p.Down = phase < 11 || j != 1
+	default:
+		p.Down = true
+	}
+}
+
+func handoverImpairment(p *LinkProfile, edge string, phase int) {
+	// AD must go through B, then C. Neither is available in [10,12).
+	// Bring B back before restoring the direct path.
+	switch edge {
+	case "AD":
+		p.Down = phase < 16
+	case "BD":
+		p.Down = phase >= 5 && phase < 12
+	case "CD":
+		p.Down = phase < 5 || (phase >= 10 && phase < 16)
 	}
 }
 

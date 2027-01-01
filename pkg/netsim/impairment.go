@@ -56,7 +56,7 @@ func (ls *linkState) setProfile(p LinkProfile) {
 
 type impairOutcome struct {
 	dropped       bool
-	dropReason    string // "down", "loss", "burst", "congestion"
+	dropReason    string
 	delay         time.Duration
 	duplicate     bool
 	dupExtraDelay time.Duration
@@ -70,67 +70,81 @@ func (ls *linkState) evaluateAt(pktBytes int, isUDP bool, now time.Time) impairO
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
 
-	p := ls.profile
-	if p.Down {
-		return impairOutcome{dropped: true, dropReason: "down"}
+	// Preserve the draw order for seeded scenarios. Dropped packets do
+	// not consume bandwidth, and a full queue rejects the next arrival.
+	if reason := ls.lossReason(pktBytes, isUDP, now); reason != "" {
+		return impairOutcome{dropped: true, dropReason: reason}
 	}
-	if p.PayloadBlackhole && pktBytes > 40 {
-		return impairOutcome{dropped: true, dropReason: "payload"}
+	queueDelay, ok := ls.enqueue(pktBytes, now)
+	if !ok {
+		return impairOutcome{dropped: true, dropReason: "congestion"}
 	}
-	if p.OutagePeriod > 0 && now.Sub(ls.startTime)%p.OutagePeriod < p.OutageLength {
-		return impairOutcome{dropped: true, dropReason: "outage"}
+	out := impairOutcome{delay: ls.propagationDelay(queueDelay, now)}
+	if prob := ls.profile.DuplicateProb; prob > 0 && ls.rng.Float64() < prob {
+		out.duplicate = true
+		out.dupExtraDelay = time.Duration(2+ls.rng.Intn(8)) * time.Millisecond
 	}
-	if isUDP && p.BlockUDP {
-		return impairOutcome{dropped: true, dropReason: "udp_blocked"}
-	}
+	return out
+}
 
-	// 1. Gilbert-Elliott 2-state burst loss Markov chain.
-	if p.BurstEnterProb > 0 {
-		if ls.inBurst {
-			if ls.rng.Float64() >= p.BurstStayProb {
-				ls.inBurst = false
-			}
-		} else {
-			if ls.rng.Float64() < p.BurstEnterProb {
-				ls.inBurst = true
-			}
-		}
-		if ls.inBurst {
-			blp := p.BurstLossProb
-			if blp <= 0 {
-				blp = 0.95
-			}
-			if ls.rng.Float64() < blp {
-				return impairOutcome{dropped: true, dropReason: "burst"}
-			}
-		}
+func (ls *linkState) lossReason(size int, udp bool, now time.Time) string {
+	p := &ls.profile
+	switch {
+	case p.Down:
+		return "down"
+	case p.PayloadBlackhole && size > 40:
+		return "payload"
+	case p.OutagePeriod > 0 && now.Sub(ls.startTime)%p.OutagePeriod < p.OutageLength:
+		return "outage"
+	case udp && p.BlockUDP:
+		return "udp_blocked"
+	case p.BurstEnterProb > 0 && ls.burstLoss():
+		return "burst"
+	case p.RandomLoss > 0 && ls.rng.Float64() < p.RandomLoss:
+		return "loss"
 	}
+	return ""
+}
 
-	// 2. Random independent packet loss.
-	if p.RandomLoss > 0 && ls.rng.Float64() < p.RandomLoss {
-		return impairOutcome{dropped: true, dropReason: "loss"}
+// Gilbert–Elliott transitions use one draw per packet, followed by a
+// separate loss decision only in the bad state.
+func (ls *linkState) burstLoss() bool {
+	p := &ls.profile
+	prob := p.BurstEnterProb
+	if ls.inBurst {
+		prob = p.BurstStayProb
 	}
-
-	// 3. Bottleneck bandwidth queuing & congestion tail-drop (inflates RTT before dropping!).
-	var queueDelay time.Duration
-	if p.BandwidthBps > 0 {
-		if ls.queueEndTime.Before(now) {
-			ls.queueEndTime = now
-		}
-		txTime := time.Duration(float64(pktBytes) / p.BandwidthBps * float64(time.Second))
-		projectedQueue := ls.queueEndTime.Sub(now) + txTime
-		maxQ := p.MaxQueueDelay
-		if maxQ <= 0 {
-			maxQ = 120 * time.Millisecond
-		}
-		if projectedQueue > maxQ {
-			return impairOutcome{dropped: true, dropReason: "congestion"}
-		}
-		ls.queueEndTime = ls.queueEndTime.Add(txTime)
-		queueDelay = projectedQueue
+	ls.inBurst = ls.rng.Float64() < prob
+	loss := p.BurstLossProb
+	if loss <= 0 {
+		loss = 0.95
 	}
+	return ls.inBurst && ls.rng.Float64() < loss
+}
 
-	// 4. Compute delay: base + sinusoidal wave + jitter + spike + reorder + queue.
+func (ls *linkState) enqueue(size int, now time.Time) (time.Duration, bool) {
+	p := &ls.profile
+	if p.BandwidthBps <= 0 {
+		return 0, true
+	}
+	if ls.queueEndTime.Before(now) {
+		ls.queueEndTime = now
+	}
+	tx := time.Duration(float64(size) / p.BandwidthBps * float64(time.Second))
+	delay := ls.queueEndTime.Sub(now) + tx
+	limit := p.MaxQueueDelay
+	if limit <= 0 {
+		limit = 120 * time.Millisecond
+	}
+	if delay > limit {
+		return 0, false
+	}
+	ls.queueEndTime = ls.queueEndTime.Add(tx)
+	return delay, true
+}
+
+func (ls *linkState) propagationDelay(queueDelay time.Duration, now time.Time) time.Duration {
+	p := &ls.profile
 	delay := p.BaseDelay + queueDelay
 	if p.WaveAmp > 0 && p.WavePeriod > 0 {
 		elapsed := now.Sub(ls.startTime).Seconds()
@@ -154,14 +168,5 @@ func (ls *linkState) evaluateAt(pktBytes int, isUDP bool, now time.Time) impairO
 		}
 		delay += extra
 	}
-	if delay < time.Millisecond {
-		delay = time.Millisecond
-	}
-
-	out := impairOutcome{delay: delay}
-	if p.DuplicateProb > 0 && ls.rng.Float64() < p.DuplicateProb {
-		out.duplicate = true
-		out.dupExtraDelay = time.Duration(2+ls.rng.Intn(8)) * time.Millisecond
-	}
-	return out
+	return max(delay, time.Millisecond)
 }

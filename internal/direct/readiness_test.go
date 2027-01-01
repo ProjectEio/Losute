@@ -21,7 +21,7 @@ func TestSignalReadiness(t *testing.T) {
 	}
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
 	defer other.Close()
-	if signalReady(t.Context(), other.URL, tunnel.ProviderCloudflared) {
+	if signalReady(t.Context(), other.URL, tunnel.ProviderDevTunnel) {
 		t.Fatal("unrelated service reported ready")
 	}
 }

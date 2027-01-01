@@ -92,7 +92,8 @@ func TestObservationMatchesSenderAndTransaction(t *testing.T) {
 		send(server, NewTxID(), 6002)
 		send(server, tx, 6003)
 	}()
-	results, err := Observe(t.Context(), client, []netip.AddrPort{dst, dst}, time.Second, false)
+	alias := netip.AddrPortFrom(netip.AddrFrom16(dst.Addr().As16()), dst.Port())
+	results, err := Observe(t.Context(), client, []netip.AddrPort{alias, alias}, time.Second, false)
 	if err != nil || len(results) != 1 || results[dst].Port() != 6003 {
 		t.Fatal(results, err)
 	}

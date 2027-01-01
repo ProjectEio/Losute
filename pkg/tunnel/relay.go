@@ -101,9 +101,9 @@ func (r *relay) register(token string) error {
 			return err
 		}
 		switch msg[0] {
-		case 2, 4, 7:
+		case msgIgnore, msgDebug, msgExtInfo:
 			continue
-		case 81:
+		case msgRequestOK:
 			return nil
 		default:
 			return errRelay
@@ -127,6 +127,7 @@ func (r *relay) send(payload []byte) error {
 	}
 	return err
 }
+
 func (r *relay) receive() ([]byte, error) {
 	var header [5]byte
 	if _, err := io.ReadFull(r.in, header[:]); err != nil {
@@ -142,6 +143,7 @@ func (r *relay) receive() ([]byte, error) {
 	}
 	return b[:len(b)-pad], nil
 }
+
 func (r *relay) reply(kind byte, fields ...uint32) error {
 	msg := []byte{kind}
 	for _, f := range fields {

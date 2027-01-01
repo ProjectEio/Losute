@@ -74,6 +74,23 @@ func TestCellularAndIncompleteObservation(t *testing.T) {
 	}
 }
 
+func TestRouteSourceMatchesAddressFamily(t *testing.T) {
+	inv := Inventory{Links: []Link{{
+		Name: "dual", Addresses: ips("::ffff:192.168.2.4", "2001:db8::1"),
+		Default6: true, Server6: netip.MustParseAddr("::ffff:192.168.2.1"),
+	}}}
+	inv.supplementRoutes(func(v6 bool) netip.Addr {
+		if v6 {
+			t.Fatal("an existing default route was probed again")
+		}
+		return netip.MustParseAddr("192.168.2.4")
+	})
+	s := summarize(inv)
+	if len(s.links) != 1 || !s.IPv4.DefaultRoute || !s.IPv6.DefaultRoute || s.IPv6.DHCPServers != 0 {
+		t.Fatal(s.Summary)
+	}
+}
+
 func TestSystemSnapshot(t *testing.T) {
 	inv, err := system()
 	if err != nil {

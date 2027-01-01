@@ -19,7 +19,7 @@ import (
 const serviceDomain = ".rel.tunnels.api.visualstudio.com"
 const apiVersion = "api-version=2023-09-27-preview"
 
-var errUnauthorized = errors.New("未获得 Dev Tunnels 授权，请重新登录 GitHub")
+var errUnauthorized = errors.New("未获得 Dev Tunnels 授权，请重新登录")
 
 type devService struct {
 	client  *http.Client
@@ -36,11 +36,18 @@ type devTunnel struct {
 type devEndpoint struct{ HostRelayURI, PortURIFormat string }
 
 func (a *Account) host(ctx context.Context, port int) (string, func() error, error) {
-	token := a.access()
-	if token == "" {
-		return "", nil, errors.New("请先在设置中登录 GitHub")
+	provider, token, refreshed, err := a.credentials(ctx, false)
+	if err != nil {
+		return "", nil, err
 	}
-	public, wait, err := (devService{apiClient, connectRelay}).publish(ctx, token, port)
+	svc := devService{apiClient, connectRelay}
+	public, wait, err := svc.publish(ctx, provider, token, port)
+	if errors.Is(err, errUnauthorized) && !refreshed {
+		if provider2, token2, _, rerr := a.credentials(ctx, true); rerr == nil && token2 != "" {
+			public, wait, err = svc.publish(ctx, provider2, token2, port)
+			token = token2
+		}
+	}
 	if errors.Is(err, errUnauthorized) {
 		a.invalidate(token)
 	}
@@ -88,11 +95,11 @@ func (s devService) request(ctx context.Context, method, uri, auth string, body,
 	return nil
 }
 
-func (s devService) publish(ctx context.Context, token string, port int) (string, func() error, error) {
+func (s devService) publish(ctx context.Context, provider AuthProvider, token string, port int) (string, func() error, error) {
 	id := "losute-" + uuid.NewString()[:13]
 	path := "/tunnels/" + id
 	base := "https://global" + serviceDomain + path
-	auth := "github client_id=" + GitHubClientID + " " + token
+	auth := provider.authHeader(token)
 	// Only this ephemeral HTTP signaling port accepts anonymous connections.
 	data := map[string]any{
 		"tunnelId":      id,

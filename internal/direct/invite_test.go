@@ -164,15 +164,15 @@ func TestBootstrapCodeStaysPrivate(t *testing.T) {
 
 func TestPublicInvitationBoundaries(t *testing.T) {
 	const suffix = "#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	for _, origin := range []string{"https://test-tunnel.trycloudflare.com", "https://losute-demo-2030.use.devtunnels.ms", "https://losute-demo-12345.devtunnels.ms"} {
+	for _, origin := range []string{"https://losute-demo-2030.use.devtunnels.ms", "https://losute-demo-12345.devtunnels.ms"} {
 		if _, err := ParseInvitation(origin+suffix, false); err != nil {
 			t.Error("valid public invitation declined", origin)
 		}
 	}
 	for _, origin := range []string{
 		"http://127.0.0.1:4567", "http://192.168.0.1:1234", "https://192.168.0.1",
-		"https://test.trycloudflare.com:", "https://test.trycloudflare.com:1234",
-		"https://test.trycloudflare.com.other.org", "https://foo@abc.devtunnels.ms",
+		"https://test-tunnel.trycloudflare.com", "https://test.devtunnels.ms:",
+		"https://test.devtunnels.ms:1234", "https://foo@abc.devtunnels.ms",
 		"https://abc.devtunnels.ms/path", "https://abc.devtunnels.ms?", "https://.devtunnels.ms",
 		"https://a..devtunnels.ms", "https://other.org", "https://[::1]",
 	} {

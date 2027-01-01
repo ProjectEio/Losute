@@ -2,9 +2,7 @@ package tunnel
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -37,7 +35,7 @@ func TestGitHubPendingAndTransient404(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
 	defer cancel()
 	var messages []string
-	token, err := pollDevice(ctx, cfg, server.Client(), deviceReply{DeviceCode: "same-code", Interval: 1}, func(s string) { messages = append(messages, s) })
+	token, err := pollDevice(ctx, AuthGitHub, cfg, server.Client(), deviceReply{DeviceCode: "same-code", Interval: 1}, func(s string) { messages = append(messages, s) })
 	if len(messages) != 2 || !strings.Contains(messages[0], "404") || messages[1] != "" {
 		t.Fatal("bad retry messages", messages)
 	}
@@ -46,7 +44,7 @@ func TestGitHubPendingAndTransient404(t *testing.T) {
 	}
 }
 
-func TestGitHubCancelledLoginCannotRestoreSession(t *testing.T) {
+func TestCancelledLoginCannotRestoreSession(t *testing.T) {
 	started := make(chan struct{})
 	allowed := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,12 +57,15 @@ func TestGitHubCancelledLoginCannotRestoreSession(t *testing.T) {
 	cfg.Endpoint.DeviceAuthURL = server.URL
 	var a Account
 	done := make(chan error, 1)
-	go func() { done <- a.login(t.Context(), cfg, server.Client()) }()
+	go func() { done <- a.login(t.Context(), AuthGitHub, cfg, server.Client()) }()
 	<-started
 	a.Logout()
 	close(allowed)
-	if err := <-done; err == nil || a.Status() != (LoginStatus{}) || a.access() != "" {
+	if err := <-done; err == nil || a.Status() != (LoginStatus{}) {
 		t.Fatal("cancelled request restored a login")
+	}
+	if _, tok := a.access(); tok != "" {
+		t.Fatal("cancelled request left access token")
 	}
 }
 
@@ -73,15 +74,12 @@ func TestProviderMessages(t *testing.T) {
 		err      error
 		fragment string
 	}{
-		{deviceError("确认授权", 404, "private"), "确认授权接口返回 HTTP 404"},
-		{deviceError("", 400, "access_denied"), "拒绝"},
-		{deviceError("", 400, "expired_token"), "过期"},
-		{deviceError("", 400, "incorrect_device_code"), "设备码"},
-		{quickError(errors.New("status 429: private")), "HTTP 429"},
-		{quickError(errors.New("status 403: private")), "HTTP 403"},
-		{quickError(&net.DNSError{Name: "private", Err: "private"}), "DNS"},
-		{quickError(fmt.Errorf("private: %w", context.DeadlineExceeded)), "超时"},
-		{quickError(errors.New("Cloudflare edge: private")), "7844"},
+		{deviceError(AuthGitHub, "确认授权", 404, "private"), "确认授权接口返回 HTTP 404"},
+		{deviceError(AuthGitHub, "", 400, "access_denied"), "拒绝"},
+		{deviceError(AuthMicrosoft, "", 400, "authorization_declined"), "微软账号"},
+		{deviceError(AuthMicrosoft, "", 400, "expired_token"), "过期"},
+		{deviceError(AuthGitHub, "", 400, "incorrect_device_code"), "设备码"},
+		{deviceError(AuthMicrosoft, "", 400, "bad_verification_code"), "微软账号"},
 	} {
 		if !strings.Contains(test.err.Error(), test.fragment) || strings.Contains(test.err.Error(), "private") {
 			t.Error("unsafe or misleading message", test.err)
@@ -98,12 +96,12 @@ func TestGitHubPendingLive(t *testing.T) {
 	defer cancel()
 	form := url.Values{"client_id": {github.ClientID}, "scope": {strings.Join(github.Scopes, " ")}}
 	code, status, err := deviceRequest(ctx, apiClient, github.Endpoint.DeviceAuthURL, form)
-	if status != 200 || err != nil || code.DeviceCode == "" || code.UserCode == "" || code.VerificationURI != "https://github.com/login/device" {
+	if status != 200 || err != nil || code.DeviceCode == "" || code.UserCode == "" || code.VerificationURI != GitHubDeviceURL {
 		t.Fatalf("code request: HTTP %d, %T", status, err)
 	}
 	t.Log("code request accepted")
 	pending := 0
-	token, _ := pollDevice(ctx, github, apiClient, code, func(message string) {
+	token, _ := pollDevice(ctx, AuthGitHub, github, apiClient, code, func(message string) {
 		if message == "" {
 			pending++
 			t.Log("authorization pending")

@@ -148,11 +148,13 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (local(uri)) return false;
-                if (request.isForMainFrame() && "https://github.com/login/device".equals(uri.toString())) {
+                String target = uri.toString();
+                if (request.isForMainFrame() && ("https://github.com/login/device".equals(target) || "https://login.microsoft.com/device".equals(target))) {
                     try {
                         startActivity(new Intent(Intent.ACTION_VIEW, uri));
                     } catch (ActivityNotFoundException noBrowser) {
-                        Toast.makeText(MainActivity.this, "请在浏览器打开 github.com/login/device", Toast.LENGTH_LONG).show();
+                        String host = uri.getHost() + uri.getPath();
+                        Toast.makeText(MainActivity.this, "请在浏览器打开 " + host, Toast.LENGTH_LONG).show();
                     }
                 }
                 return true;

@@ -16,18 +16,97 @@ import (
 	"golang.org/x/oauth2"
 )
 
-// GitHubClientID is Microsoft's public GitHub OAuth App client ID used by
-// VS Code Dev Tunnels CLI (cli/src/auth.rs) for device-code authentication.
-// Unlike the Iv1.* GitHub App ID, this classic OAuth App completes GitHub's
-// /login/device confirmation cleanly without 404 redirects and issues durable
-// OAuth tokens that work with Dev Tunnels via `github client_id=<id> <token>`.
-const GitHubClientID = "01ab8ac9400c4e429b23"
+type AuthProvider string
 
-var github = oauth2.Config{
-	ClientID: GitHubClientID,
-	Scopes:   []string{"read:user", "read:org"},
-	Endpoint: oauth2.Endpoint{DeviceAuthURL: "https://github.com/login/device/code", TokenURL: "https://github.com/login/oauth/access_token", AuthStyle: oauth2.AuthStyleInParams},
+const (
+	AuthGitHub    AuthProvider = "github"
+	AuthMicrosoft AuthProvider = "microsoft"
+)
+
+// Public OAuth client IDs used by VS Code Dev Tunnels CLI (cli/src/auth.rs)
+// for device-code authentication.
+const (
+	GitHubClientID     = "01ab8ac9400c4e429b23"
+	MicrosoftClientID  = "aebc6443-996d-45c2-90f0-388ff96faa56"
+	devTunnelsAppID    = "46da2f7e-b5ef-422a-88d4-2a7f9de6a0b2"
+	GitHubDeviceURL    = "https://github.com/login/device"
+	MicrosoftDeviceURL = "https://login.microsoft.com/device"
+)
+
+func (p AuthProvider) Valid() bool {
+	return p == AuthGitHub || p == AuthMicrosoft
 }
+
+func (p AuthProvider) ClientID() string {
+	switch p {
+	case AuthGitHub:
+		return GitHubClientID
+	case AuthMicrosoft:
+		return MicrosoftClientID
+	default:
+		return ""
+	}
+}
+
+func (p AuthProvider) label() string {
+	switch p {
+	case AuthMicrosoft:
+		return "微软账号"
+	default:
+		return "GitHub"
+	}
+}
+
+func (p AuthProvider) oauthConfig() oauth2.Config {
+	switch p {
+	case AuthMicrosoft:
+		return microsoft
+	default:
+		return github
+	}
+}
+
+func (p AuthProvider) authHeader(token string) string {
+	switch p {
+	case AuthMicrosoft:
+		return "bearer " + token
+	default:
+		return "github client_id=" + GitHubClientID + " " + token
+	}
+}
+
+func (p AuthProvider) validVerificationURI(uri string) bool {
+	switch p {
+	case AuthGitHub:
+		return uri == GitHubDeviceURL
+	case AuthMicrosoft:
+		return uri == MicrosoftDeviceURL || uri == "https://microsoft.com/devicelogin"
+	default:
+		return false
+	}
+}
+
+var (
+	github = oauth2.Config{
+		ClientID: GitHubClientID,
+		Scopes:   []string{"read:user", "read:org"},
+		Endpoint: oauth2.Endpoint{
+			DeviceAuthURL: "https://github.com/login/device/code",
+			TokenURL:      "https://github.com/login/oauth/access_token",
+			AuthStyle:     oauth2.AuthStyleInParams,
+		},
+	}
+	microsoft = oauth2.Config{
+		ClientID: MicrosoftClientID,
+		Scopes:   []string{devTunnelsAppID + "/.default", "offline_access", "profile", "openid"},
+		Endpoint: oauth2.Endpoint{
+			DeviceAuthURL: "https://login.microsoftonline.com/common/oauth2/v2.0/devicecode",
+			TokenURL:      "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+			AuthStyle:     oauth2.AuthStyleInParams,
+		},
+	}
+)
+
 var apiClient = &http.Client{
 	Transport:     serviceTransport(),
 	Timeout:       15 * time.Second,
@@ -53,21 +132,32 @@ func serviceTransport() *http.Transport {
 
 type LoginStatus struct {
 	Connected       bool
+	Provider        AuthProvider
 	UserCode, Error string
 	ExpiresAt       int64
 }
 
-// TokenStore persists an authorized OAuth token across app restarts.
+// SavedToken holds persisted OAuth session fields.
+type SavedToken struct {
+	Provider     AuthProvider
+	AccessToken  string
+	RefreshToken string
+	Expiry       time.Time
+}
+
+// TokenStore persists an authorized OAuth session across app restarts.
 type TokenStore interface {
-	Save(accessToken string, expiry time.Time) error
+	Save(token SavedToken) error
 	Clear() error
 }
 
-// Account manages the GitHub device-flow session. Never return device codes
-// or tokens to the browser; only the short user code and connection state are
-// exposed via Status.
+// Account manages the GitHub or Microsoft device-flow session. Never return
+// device codes or tokens to the browser; only the short user code, provider
+// and connection state are exposed via Status.
 type Account struct {
 	mu         sync.Mutex
+	refreshMu  sync.Mutex
+	provider   AuthProvider
 	token      *oauth2.Token
 	status     LoginStatus
 	cancel     context.CancelFunc
@@ -81,12 +171,16 @@ func (a *Account) SetStore(store TokenStore) {
 	a.mu.Unlock()
 }
 
-func (a *Account) Restore(accessToken string, expiry time.Time) {
-	if accessToken == "" {
+func (a *Account) Restore(saved SavedToken) {
+	if !saved.Provider.Valid() || saved.AccessToken == "" {
 		return
 	}
-	token := &oauth2.Token{AccessToken: accessToken, Expiry: expiry}
-	if !token.Valid() {
+	token := &oauth2.Token{
+		AccessToken:  saved.AccessToken,
+		RefreshToken: saved.RefreshToken,
+		Expiry:       saved.Expiry,
+	}
+	if !token.Valid() && token.RefreshToken == "" {
 		return
 	}
 	a.mu.Lock()
@@ -94,14 +188,16 @@ func (a *Account) Restore(accessToken string, expiry time.Time) {
 	if a.token != nil || a.cancel != nil {
 		return
 	}
+	a.provider = saved.Provider
 	a.token = token
-	a.status = LoginStatus{Connected: true}
+	a.status = LoginStatus{Connected: true, Provider: saved.Provider}
 }
 
 func (a *Account) Status() LoginStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.status.Connected && !a.token.Valid() {
+	if a.status.Connected && (a.token == nil || (!a.token.Valid() && a.token.RefreshToken == "")) {
+		a.provider = ""
 		a.token = nil
 		a.status = LoginStatus{Error: "登录已过期"}
 		if a.store != nil {
@@ -111,16 +207,120 @@ func (a *Account) Status() LoginStatus {
 	return a.status
 }
 
-func (a *Account) access() string {
+func (a *Account) access() (AuthProvider, string) {
 	if a == nil {
-		return ""
+		return "", ""
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.token.Valid() {
-		return ""
+		return "", ""
 	}
-	return a.token.AccessToken
+	return a.provider, a.token.AccessToken
+}
+
+// credentials returns a usable access token, refreshing silently with the
+// stored refresh token when needed (e.g. Microsoft's ~1h access tokens).
+func (a *Account) credentials(ctx context.Context, forceRefresh bool) (AuthProvider, string, bool, error) {
+	if a == nil {
+		return "", "", false, errors.New("请先登录微软或 GitHub 账号")
+	}
+	a.mu.Lock()
+	provider := a.provider
+	tok := a.token
+	gen := a.generation
+	a.mu.Unlock()
+	if tok == nil || !provider.Valid() {
+		return "", "", false, errors.New("请先登录微软或 GitHub 账号")
+	}
+	nearExpiry := !tok.Expiry.IsZero() && time.Until(tok.Expiry) < 2*time.Minute
+	if !forceRefresh && tok.Valid() && !nearExpiry {
+		return provider, tok.AccessToken, false, nil
+	}
+	if tok.RefreshToken == "" {
+		if !forceRefresh && tok.Valid() {
+			return provider, tok.AccessToken, false, nil
+		}
+		a.invalidate(tok.AccessToken)
+		return "", "", false, errUnauthorized
+	}
+	refreshed, err := a.refresh(ctx, provider, tok.AccessToken, forceRefresh, gen, provider.oauthConfig(), apiClient)
+	if err != nil {
+		return "", "", false, err
+	}
+	return provider, refreshed, true, nil
+}
+
+func (a *Account) refresh(ctx context.Context, provider AuthProvider, priorAccess string, force bool, gen uint64, config oauth2.Config, client *http.Client) (string, error) {
+	a.refreshMu.Lock()
+	defer a.refreshMu.Unlock()
+
+	a.mu.Lock()
+	if gen != a.generation || a.token == nil || a.provider != provider {
+		a.mu.Unlock()
+		return "", errUnauthorized
+	}
+	if a.token.Valid() && (a.token.AccessToken != priorAccess || (!force && (a.token.Expiry.IsZero() || time.Until(a.token.Expiry) >= 2*time.Minute))) {
+		token := a.token.AccessToken
+		a.mu.Unlock()
+		return token, nil
+	}
+	currentRefresh := a.token.RefreshToken
+	currentAccess := a.token.AccessToken
+	a.mu.Unlock()
+	if currentRefresh == "" {
+		a.invalidate(currentAccess)
+		return "", errUnauthorized
+	}
+
+	form := url.Values{
+		"client_id":     {config.ClientID},
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {currentRefresh},
+	}
+	if len(config.Scopes) > 0 {
+		form.Set("scope", strings.Join(config.Scopes, " "))
+	}
+	reply, status, err := deviceRequest(ctx, client, config.Endpoint.TokenURL, form)
+	if err != nil || status != http.StatusOK || reply.Error != "" || reply.AccessToken == "" {
+		if reply.Error == "invalid_grant" || reply.Error == "expired_token" || status == http.StatusBadRequest || status == http.StatusUnauthorized {
+			a.invalidate(currentAccess)
+			return "", errUnauthorized
+		}
+		return "", fmt.Errorf("刷新%s授权失败，请检查网络或重新登录", provider.label())
+	}
+	nextRefresh := reply.RefreshToken
+	if nextRefresh == "" {
+		nextRefresh = currentRefresh
+	}
+	next := &oauth2.Token{
+		AccessToken:  reply.AccessToken,
+		RefreshToken: nextRefresh,
+	}
+	if reply.ExpiresIn > 0 {
+		next.Expiry = time.Now().Add(time.Duration(reply.ExpiresIn) * time.Second)
+	}
+	if !next.Valid() {
+		a.invalidate(currentAccess)
+		return "", errUnauthorized
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if gen != a.generation {
+		return "", errUnauthorized
+	}
+	a.token = next
+	a.status = LoginStatus{Connected: true, Provider: provider}
+	if a.store != nil {
+		_ = a.store.Save(SavedToken{
+			Provider:     provider,
+			AccessToken:  next.AccessToken,
+			RefreshToken: next.RefreshToken,
+			Expiry:       next.Expiry,
+		})
+	}
+	return next.AccessToken, nil
 }
 
 func (a *Account) invalidate(accessToken string) {
@@ -130,6 +330,7 @@ func (a *Account) invalidate(accessToken string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.token != nil && a.token.AccessToken == accessToken {
+		a.provider = ""
 		a.token = nil
 		a.status = LoginStatus{Error: errUnauthorized.Error()}
 		if a.store != nil {
@@ -160,6 +361,7 @@ func (a *Account) Logout() {
 		a.cancel = nil
 	}
 	a.generation++
+	a.provider = ""
 	a.token = nil
 	a.status = LoginStatus{}
 	if a.store != nil {
@@ -167,10 +369,14 @@ func (a *Account) Logout() {
 	}
 }
 
-func (a *Account) Login(parent context.Context) error {
-	return a.login(parent, github, apiClient)
+func (a *Account) Login(parent context.Context, provider AuthProvider) error {
+	if !provider.Valid() {
+		return errors.New("请选择微软或 GitHub 账号登录")
+	}
+	return a.login(parent, provider, provider.oauthConfig(), apiClient)
 }
-func (a *Account) login(parent context.Context, config oauth2.Config, client *http.Client) error {
+
+func (a *Account) login(parent context.Context, provider AuthProvider, config oauth2.Config, client *http.Client) error {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Minute)
 	a.mu.Lock()
 	if a.cancel != nil {
@@ -179,6 +385,7 @@ func (a *Account) login(parent context.Context, config oauth2.Config, client *ht
 	a.generation++
 	generation := a.generation
 	a.cancel = cancel
+	a.provider = ""
 	a.status = LoginStatus{}
 	a.token = nil
 	a.mu.Unlock()
@@ -188,7 +395,7 @@ func (a *Account) login(parent context.Context, config oauth2.Config, client *ht
 	}
 	code, status, err := deviceRequest(ctx, client, config.Endpoint.DeviceAuthURL, form)
 	if err != nil || status != http.StatusOK || code.Error != "" || code.DeviceCode == "" || code.UserCode == "" ||
-		code.VerificationURI != "https://github.com/login/device" || code.Interval < 0 || code.Interval > 900 || code.ExpiresIn < 1 || code.ExpiresIn > 900 {
+		!provider.validVerificationURI(code.VerificationURI) || code.Interval < 0 || code.Interval > 900 || code.ExpiresIn < 1 || code.ExpiresIn > 900 {
 		cancel()
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -196,7 +403,7 @@ func (a *Account) login(parent context.Context, config oauth2.Config, client *ht
 			return context.Canceled
 		}
 		a.cancel = nil
-		return deviceError("获取验证码", status, code.Error)
+		return deviceError(provider, "获取验证码", status, code.Error)
 	}
 	expires := time.Now().Add(time.Duration(code.ExpiresIn) * time.Second)
 	a.mu.Lock()
@@ -205,13 +412,13 @@ func (a *Account) login(parent context.Context, config oauth2.Config, client *ht
 		cancel()
 		return context.Canceled
 	}
-	a.status = LoginStatus{UserCode: code.UserCode, ExpiresAt: expires.UnixMilli()}
+	a.status = LoginStatus{Provider: provider, UserCode: code.UserCode, ExpiresAt: expires.UnixMilli()}
 	a.mu.Unlock()
 	go func() {
 		defer cancel()
 		poll, stop := context.WithDeadline(ctx, expires)
 		defer stop()
-		token, err := pollDevice(poll, config, client, code, func(message string) {
+		token, err := pollDevice(poll, provider, config, client, code, func(message string) {
 			a.mu.Lock()
 			defer a.mu.Unlock()
 			if generation == a.generation {
@@ -228,10 +435,16 @@ func (a *Account) login(parent context.Context, config oauth2.Config, client *ht
 			a.status = LoginStatus{Error: err.Error()}
 			return
 		}
+		a.provider = provider
 		a.token = token
-		a.status = LoginStatus{Connected: true}
+		a.status = LoginStatus{Connected: true, Provider: provider}
 		if a.store != nil {
-			_ = a.store.Save(token.AccessToken, token.Expiry)
+			_ = a.store.Save(SavedToken{
+				Provider:     provider,
+				AccessToken:  token.AccessToken,
+				RefreshToken: token.RefreshToken,
+				Expiry:       token.Expiry,
+			})
 		}
 	}()
 	return nil
@@ -244,6 +457,7 @@ type deviceReply struct {
 	VerificationURI string `json:"verification_uri"`
 	Interval        int    `json:"interval"`
 	AccessToken     string `json:"access_token"`
+	RefreshToken    string `json:"refresh_token"`
 	ExpiresIn       int    `json:"expires_in"`
 	Error           string `json:"error"`
 }
@@ -268,23 +482,27 @@ func deviceRequest(ctx context.Context, client *http.Client, endpoint string, fo
 
 // Measure the interval from the end of each request. A ticker can poll too
 // soon after a slow response. Retain the same code across temporary outages.
-func pollDevice(ctx context.Context, config oauth2.Config, client *http.Client, code deviceReply, report func(string)) (*oauth2.Token, error) {
-	form := url.Values{"client_id": {config.ClientID}, "device_code": {code.DeviceCode},
-		"grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}}
+func pollDevice(ctx context.Context, provider AuthProvider, config oauth2.Config, client *http.Client, code deviceReply, report func(string)) (*oauth2.Token, error) {
+	form := url.Values{
+		"client_id":   {config.ClientID},
+		"device_code": {code.DeviceCode},
+		"grant_type":  {"urn:ietf:params:oauth:grant-type:device_code"},
+	}
 	interval := code.Interval
 	if interval == 0 {
 		interval = 5
 	}
 	delay := interval
+	name := provider.label()
 	for {
 		select {
 		case <-ctx.Done():
-			return nil, deviceError("", 0, "expired_token")
+			return nil, deviceError(provider, "", 0, "expired_token")
 		case <-time.After(time.Duration(delay)*time.Second + 150*time.Millisecond):
 		}
 		reply, status, err := deviceRequest(ctx, client, config.Endpoint.TokenURL, form)
 		if ctx.Err() != nil {
-			return nil, deviceError("", 0, "expired_token")
+			return nil, deviceError(provider, "", 0, "expired_token")
 		}
 		// A phone can change networks while its browser is in the foreground.
 		// Keep the device grant until expiry and back off without creating
@@ -293,7 +511,7 @@ func pollDevice(ctx context.Context, config oauth2.Config, client *http.Client, 
 		case status == 429 || reply.Error == "slow_down":
 			interval = min(900, max(interval+5, reply.Interval))
 			delay = interval
-			report("GitHub 要求降低查询频率，正在等待授权结果")
+			report(name + " 要求降低查询频率，正在等待授权结果")
 			continue
 		case err == nil && (status == 200 || status == 400) && reply.Error == "authorization_pending":
 			delay = interval
@@ -305,43 +523,47 @@ func pollDevice(ctx context.Context, config oauth2.Config, client *http.Client, 
 			if status != 0 {
 				reason = fmt.Sprintf("收到 HTTP %d", status)
 			}
-			report(fmt.Sprintf("查询 GitHub 授权结果时%s，%d 秒后自动重试。请保留当前验证码。", reason, delay))
+			report(fmt.Sprintf("查询 %s 授权结果时%s，%d 秒后自动重试。请保留当前验证码。", name, reason, delay))
 			continue
 		}
 		if err != nil || status != 200 || reply.Error != "" || reply.AccessToken == "" {
-			return nil, deviceError("确认授权", status, reply.Error)
+			return nil, deviceError(provider, "确认授权", status, reply.Error)
 		}
-		token := &oauth2.Token{AccessToken: reply.AccessToken}
+		token := &oauth2.Token{
+			AccessToken:  reply.AccessToken,
+			RefreshToken: reply.RefreshToken,
+		}
 		if reply.ExpiresIn > 0 {
 			token.Expiry = time.Now().Add(time.Duration(reply.ExpiresIn) * time.Second)
 		}
 		if !token.Valid() {
-			return nil, deviceError("", 0, "expired_token")
+			return nil, deviceError(provider, "", 0, "expired_token")
 		}
 		return token, nil
 	}
 }
 
-func deviceError(stage string, status int, code string) error {
+func deviceError(provider AuthProvider, stage string, status int, code string) error {
+	name := provider.label()
 	switch code {
 	case "expired_token", "token_expired":
-		return errors.New("GitHub 验证码已过期，请重新登录")
-	case "access_denied":
-		return errors.New("GitHub 授权已被拒绝或取消")
-	case "incorrect_device_code":
-		return errors.New("GitHub 未接受本次设备码，请先在浏览器登录 GitHub，再获取新码")
+		return fmt.Errorf("%s 验证码已过期，请重新登录", name)
+	case "access_denied", "authorization_declined":
+		return fmt.Errorf("%s 授权已被拒绝或取消", name)
+	case "incorrect_device_code", "bad_verification_code":
+		return fmt.Errorf("%s 未接受本次设备码，请先在浏览器登录 %s，再获取新码", name, name)
 	case "incorrect_client_credentials", "device_flow_disabled":
-		return errors.New("GitHub 暂不接受 Dev Tunnels 的设备授权")
+		return fmt.Errorf("%s 暂不接受 Dev Tunnels 的设备授权", name)
 	}
 	switch status {
 	case 0:
-		return fmt.Errorf("GitHub %s时连接中断，请检查网络或代理", stage)
+		return fmt.Errorf("%s %s时连接中断，请检查网络或代理", name, stage)
 	case 200:
-		return fmt.Errorf("GitHub %s时未返回有效结果，请重新登录", stage)
+		return fmt.Errorf("%s %s时未返回有效结果，请重新登录", name, stage)
 	case 404:
-		return fmt.Errorf("GitHub %s接口返回 HTTP 404，请先在浏览器登录 GitHub，再获取新码", stage)
+		return fmt.Errorf("%s %s接口返回 HTTP 404，请先在浏览器登录 %s，再获取新码", name, stage, name)
 	case 429:
-		return errors.New("GitHub 请求过于频繁（HTTP 429），请稍后再试")
+		return fmt.Errorf("%s 请求过于频繁（HTTP 429），请稍后再试", name)
 	}
-	return fmt.Errorf("GitHub %s失败（HTTP %d）", stage, status)
+	return fmt.Errorf("%s %s失败（HTTP %d）", name, stage, status)
 }

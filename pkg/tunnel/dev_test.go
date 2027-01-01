@@ -20,70 +20,131 @@ import (
 )
 
 func TestDeviceLogin(t *testing.T) {
+	for _, tc := range []struct {
+		provider AuthProvider
+		baseCfg  oauth2.Config
+		verify   string
+		reply    string
+	}{
+		{
+			provider: AuthGitHub,
+			baseCfg:  github,
+			verify:   GitHubDeviceURL,
+			reply:    `{"access_token":"secret","token_type":"bearer","expires_in":3600}`,
+		},
+		{
+			provider: AuthMicrosoft,
+			baseCfg:  microsoft,
+			verify:   MicrosoftDeviceURL,
+			reply:    `{"access_token":"ms-secret","refresh_token":"ms-refresh","token_type":"Bearer","expires_in":3600}`,
+		},
+	} {
+		t.Run(string(tc.provider), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/code":
+					if r.FormValue("client_id") != tc.baseCfg.ClientID || r.FormValue("scope") != strings.Join(tc.baseCfg.Scopes, " ") {
+						t.Error("wrong client or scope")
+					}
+					fmt.Fprintf(w, `{"device_code":"private","user_code":"ABCD-EFGH","interval":1,"expires_in":60,"verification_uri":%q}`, tc.verify)
+				case "/token":
+					if r.FormValue("device_code") != "private" {
+						t.Error("device code missing")
+					}
+					fmt.Fprint(w, tc.reply)
+				default:
+					t.Error("unexpected URL")
+				}
+			}))
+			defer server.Close()
+			cfg := tc.baseCfg
+			cfg.Endpoint.DeviceAuthURL = server.URL + "/code"
+			cfg.Endpoint.TokenURL = server.URL + "/token"
+			store := &memoryStore{}
+			var a Account
+			a.SetStore(store)
+			if err := a.login(t.Context(), tc.provider, cfg, server.Client()); err != nil {
+				t.Fatal(err)
+			}
+			defer a.Logout()
+			if st := a.Status(); st.UserCode != "ABCD-EFGH" || st.Provider != tc.provider {
+				t.Fatal(st)
+			}
+			for end := time.Now().Add(4 * time.Second); !a.Status().Connected && time.Now().Before(end); {
+				time.Sleep(20 * time.Millisecond)
+			}
+			gotProvider, gotToken := a.access()
+			if gotProvider != tc.provider || gotToken == "" || a.Status().UserCode != "" || a.Status().Provider != tc.provider {
+				t.Fatal(a.Status(), gotProvider, gotToken)
+			}
+			if tc.provider == AuthMicrosoft && store.saved.RefreshToken != "ms-refresh" {
+				t.Fatalf("expected persisted refresh token, got %+v", store.saved)
+			}
+			b, _ := json.Marshal(a.Status())
+			if bytes.Contains(b, []byte("secret")) || bytes.Contains(b, []byte("private")) || bytes.Contains(b, []byte("refresh")) {
+				t.Fatal("secret in status")
+			}
+			a.Logout()
+			if _, tok := a.access(); tok != "" || a.Status().Connected {
+				t.Fatal("logout failed")
+			}
+			a.provider = tc.provider
+			a.token = &oauth2.Token{AccessToken: "stale", Expiry: time.Now().Add(-time.Hour)}
+			if _, tok := a.access(); tok != "" {
+				t.Fatal("expired session")
+			}
+		})
+	}
+}
+
+func TestMicrosoftTokenRefresh(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/code":
-			if r.FormValue("client_id") != github.ClientID || r.FormValue("scope") != strings.Join(github.Scopes, " ") {
-				t.Error("wrong client or scope")
-			}
-			fmt.Fprint(w, `{"device_code":"private","user_code":"ABCD-EFGH","interval":1,"expires_in":60,"verification_uri":"https://github.com/login/device"}`)
-		case "/token":
-			if r.FormValue("device_code") != "private" {
-				t.Error("device code missing")
-			}
-			fmt.Fprint(w, `{"access_token":"secret","token_type":"bearer","expires_in":3600}`)
-		default:
-			t.Error("unexpected URL")
+		if r.FormValue("grant_type") != "refresh_token" || r.FormValue("refresh_token") != "old-refresh" || r.FormValue("client_id") != MicrosoftClientID {
+			t.Errorf("unexpected refresh form: %v", r.Form)
 		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"access_token":"fresh-access","refresh_token":"new-refresh","expires_in":3600}`)
 	}))
 	defer server.Close()
-	cfg := github
-	cfg.Endpoint.DeviceAuthURL = server.URL + "/code"
-	cfg.Endpoint.TokenURL = server.URL + "/token"
+
+	store := &memoryStore{}
 	var a Account
-	if err := a.login(t.Context(), cfg, server.Client()); err != nil {
-		t.Fatal(err)
+	a.SetStore(store)
+	a.Restore(SavedToken{
+		Provider:     AuthMicrosoft,
+		AccessToken:  "expired-access",
+		RefreshToken: "old-refresh",
+		Expiry:       time.Now().Add(-5 * time.Minute),
+	})
+	if !a.Status().Connected || a.Status().Provider != AuthMicrosoft {
+		t.Fatalf("expected connected with refresh token, got %+v", a.Status())
 	}
-	defer a.Logout()
-	if a.Status().UserCode != "ABCD-EFGH" {
-		t.Fatal(a.Status())
+	cfg := microsoft
+	cfg.Endpoint.TokenURL = server.URL
+	tok, err := a.refresh(t.Context(), AuthMicrosoft, "expired-access", false, a.generation, cfg, server.Client())
+	if err != nil || tok != "fresh-access" {
+		t.Fatalf("refresh failed: tok=%q err=%v", tok, err)
 	}
-	for end := time.Now().Add(4 * time.Second); !a.Status().Connected && time.Now().Before(end); {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if a.access() != "secret" || a.Status().UserCode != "" {
-		t.Fatal(a.Status())
-	}
-	b, _ := json.Marshal(a.Status())
-	if bytes.Contains(b, []byte("secret")) || bytes.Contains(b, []byte("private")) {
-		t.Fatal("secret in status")
-	}
-	a.Logout()
-	if a.access() != "" || a.Status().Connected {
-		t.Fatal("logout failed")
-	}
-	a.token = &oauth2.Token{AccessToken: "stale", Expiry: time.Now().Add(-time.Hour)}
-	if a.access() != "" {
-		t.Fatal("expired session")
+	if store.saved.AccessToken != "fresh-access" || store.saved.RefreshToken != "new-refresh" || store.saves != 1 {
+		t.Fatalf("refresh did not persist rotated tokens: %+v", store)
 	}
 }
 
 type memoryStore struct {
-	token  string
-	expiry time.Time
+	saved  SavedToken
 	saves  int
 	clears int
 }
 
-func (s *memoryStore) Save(accessToken string, expiry time.Time) error {
-	s.token, s.expiry = accessToken, expiry
+func (s *memoryStore) Save(token SavedToken) error {
+	s.saved = token
 	s.saves++
 	return nil
 }
 
 func (s *memoryStore) Clear() error {
-	s.token, s.expiry = "", time.Time{}
+	s.saved = SavedToken{}
 	s.clears++
 	return nil
 }
@@ -92,8 +153,8 @@ func TestAccountPersistenceAndInvalidation(t *testing.T) {
 	store := &memoryStore{}
 	var a Account
 	a.SetStore(store)
-	a.Restore("saved-token", time.Time{})
-	if !a.Status().Connected || a.access() != "saved-token" {
+	a.Restore(SavedToken{Provider: AuthGitHub, AccessToken: "saved-token"})
+	if _, tok := a.access(); !a.Status().Connected || tok != "saved-token" {
 		t.Fatalf("restore failed: %+v", a.Status())
 	}
 	// Close keeps saved login intact across restarts.
@@ -103,13 +164,13 @@ func TestAccountPersistenceAndInvalidation(t *testing.T) {
 	}
 	// 401/403 invalidation clears both memory and store.
 	a.invalidate("saved-token")
-	if a.Status().Connected || a.access() != "" || store.clears != 1 {
+	if _, tok := a.access(); a.Status().Connected || tok != "" || store.clears != 1 {
 		t.Fatalf("invalidate failed: status=%+v clears=%d", a.Status(), store.clears)
 	}
 	// Explicit logout clears saved token.
-	a.Restore("next-token", time.Time{})
+	a.Restore(SavedToken{Provider: AuthMicrosoft, AccessToken: "next-token", RefreshToken: "rt"})
 	a.Logout()
-	if a.Status().Connected || a.access() != "" || store.clears != 2 {
+	if _, tok := a.access(); a.Status().Connected || tok != "" || store.clears != 2 {
 		t.Fatalf("logout failed: status=%+v clears=%d", a.Status(), store.clears)
 	}
 }
@@ -119,62 +180,65 @@ type transport func(*http.Request) (*http.Response, error)
 func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestDevProvisioning(t *testing.T) {
-	for _, bad := range []bool{false, true} {
-		var created, deleted, connected bool
-		client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
-			var payload string
-			switch {
-			case r.Method == "DELETE":
-				if !created || !strings.HasPrefix(r.Host, "euw.") {
-					t.Error("bad cleanup")
-				}
-				deleted = true
-			case strings.Contains(r.URL.Path, "/endpoints/"):
-				if r.Header.Get("Authorization") != "tunnel host-token" || r.URL.Query().Get("connectionMode") != "TunnelRelay" {
-					t.Error("bad endpoint request")
-				}
-				payload = `{"hostRelayUri":"wss://euw-data.rel.tunnels.api.visualstudio.com/connect"}`
-				if bad {
-					payload = `{"hostRelayUri":"wss://untrusted.invalid/connect"}`
-				}
-			default:
-				if r.Header.Get("Authorization") != "github client_id="+GitHubClientID+" login-token" || r.Method != "PUT" || r.Header.Get("If-None-Match") != "*" || r.URL.Query().Get("tokenScopes") != "host" {
-					t.Error("bad management credentials")
-				}
-				var req struct {
-					TunnelID string
-					Ports    []struct {
-						PortNumber int
-						Protocol   string
+	for _, provider := range []AuthProvider{AuthGitHub, AuthMicrosoft} {
+		wantAuth := provider.authHeader("login-token")
+		for _, bad := range []bool{false, true} {
+			var created, deleted, connected bool
+			client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+				var payload string
+				switch {
+				case r.Method == "DELETE":
+					if !created || !strings.HasPrefix(r.Host, "euw.") {
+						t.Error("bad cleanup")
 					}
+					deleted = true
+				case strings.Contains(r.URL.Path, "/endpoints/"):
+					if r.Header.Get("Authorization") != "tunnel host-token" || r.URL.Query().Get("connectionMode") != "TunnelRelay" {
+						t.Error("bad endpoint request")
+					}
+					payload = `{"hostRelayUri":"wss://euw-data.rel.tunnels.api.visualstudio.com/connect"}`
+					if bad {
+						payload = `{"hostRelayUri":"wss://untrusted.invalid/connect"}`
+					}
+				default:
+					if r.Header.Get("Authorization") != wantAuth || r.Method != "PUT" || r.Header.Get("If-None-Match") != "*" || r.URL.Query().Get("tokenScopes") != "host" {
+						t.Errorf("bad management credentials: got %q want %q", r.Header.Get("Authorization"), wantAuth)
+					}
+					var req struct {
+						TunnelID string
+						Ports    []struct {
+							PortNumber int
+							Protocol   string
+						}
+					}
+					if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Ports) != 1 || req.Ports[0].PortNumber != 4523 || req.Ports[0].Protocol != "http" {
+						t.Error("wrong port")
+					}
+					created = true
+					payload = fmt.Sprintf(`{"tunnelId":%q,"clusterId":"euw","accessTokens":{"host":"host-token"},"ports":[{"portNumber":4523,"portForwardingUris":["https://%s-4523-inspect.euw.devtunnels.ms/","https://%s-4523.euw.devtunnels.ms/"]}]}`, req.TunnelID, req.TunnelID, req.TunnelID)
 				}
-				if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Ports) != 1 || req.Ports[0].PortNumber != 4523 || req.Ports[0].Protocol != "http" {
-					t.Error("wrong port")
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(payload)), Header: http.Header{}}, nil
+			})}
+			svc := devService{client, func(_ context.Context, uri, host, token string, port int) (func() error, error) {
+				if host == "" || token != "host-token" || port != 4523 {
+					t.Error("bad host request")
 				}
-				created = true
-				payload = fmt.Sprintf(`{"tunnelId":%q,"clusterId":"euw","accessTokens":{"host":"host-token"},"ports":[{"portNumber":4523,"portForwardingUris":["https://%s-4523-inspect.euw.devtunnels.ms/","https://%s-4523.euw.devtunnels.ms/"]}]}`, req.TunnelID, req.TunnelID, req.TunnelID)
+				connected = true
+				return func() error { return nil }, nil
+			}}
+			public, wait, err := svc.publish(t.Context(), provider, "login-token", 4523)
+			if bad {
+				if err == nil || connected || !deleted {
+					t.Fatal("untrusted relay or cleanup")
+				}
+				continue
 			}
-			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(payload)), Header: http.Header{}}, nil
-		})}
-		svc := devService{client, func(_ context.Context, uri, host, token string, port int) (func() error, error) {
-			if host == "" || token != "host-token" || port != 4523 {
-				t.Error("bad host request")
+			if err != nil || deleted || !strings.HasSuffix(public, "-4523.euw.devtunnels.ms") || !connected {
+				t.Fatal(public, err)
 			}
-			connected = true
-			return func() error { return nil }, nil
-		}}
-		public, wait, err := svc.publish(t.Context(), "login-token", 4523)
-		if bad {
-			if err == nil || connected || !deleted {
-				t.Fatal("untrusted relay or cleanup")
+			if wait() != nil || !deleted {
+				t.Fatal("missing cleanup")
 			}
-			continue
-		}
-		if err != nil || deleted || !strings.HasSuffix(public, "-4523.euw.devtunnels.ms") || !connected {
-			t.Fatal(public, err)
-		}
-		if wait() != nil || !deleted {
-			t.Fatal("missing cleanup")
 		}
 	}
 }

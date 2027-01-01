@@ -206,21 +206,27 @@ func TestAuthPersistsAcrossRestartAndClearsOnLogout(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "Losute", "settings.json")
 	store := fileAuthStore{file: authFile(cfg)}
-	if err := store.Save("gho_persisted_token", time.Time{}); err != nil {
+	if err := store.Save(tunnel.SavedToken{
+		Provider:     tunnel.AuthMicrosoft,
+		AccessToken:  "ms_persisted_token",
+		RefreshToken: "ms_refresh_token",
+		Expiry:       time.Now().Add(-time.Minute),
+	}); err != nil {
 		t.Fatal(err)
 	}
 
-	// Start restores saved login state without exposing the token to the UI or settings.json.
+	// Start restores saved login state (including expired Microsoft token with refresh token)
+	// without exposing any secret to the UI or settings.json.
 	d, err := Start(t.Context(), dir, "Tester", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !d.a.account.Status().Connected {
-		t.Fatal("expected restored GitHub login on Start")
+	if st := d.a.account.Status(); !st.Connected || st.Provider != tunnel.AuthMicrosoft {
+		t.Fatalf("expected restored Microsoft login on Start: %+v", st)
 	}
 	snap := httptest.NewRecorder()
 	d.a.state(snap, httptest.NewRequest("GET", "/api/state", nil))
-	if body := snap.Body.String(); strings.Contains(body, "gho_persisted_token") || !strings.Contains(body, `"Connected":true`) {
+	if body := snap.Body.String(); strings.Contains(body, "ms_persisted_token") || strings.Contains(body, "ms_refresh_token") || !strings.Contains(body, `"Connected":true`) || !strings.Contains(body, `"Provider":"microsoft"`) {
 		t.Fatalf("unexpected state snapshot: %s", body)
 	}
 
@@ -242,8 +248,8 @@ func TestAuthPersistsAcrossRestartAndClearsOnLogout(t *testing.T) {
 		d2.a.quit()
 		_ = d2.Wait()
 	}()
-	if !d2.a.account.Status().Connected {
-		t.Fatal("expected login to persist across restart")
+	if st := d2.a.account.Status(); !st.Connected || st.Provider != tunnel.AuthMicrosoft {
+		t.Fatalf("expected login to persist across restart: %+v", st)
 	}
 	d2.a.account.Logout()
 	if d2.a.account.Status().Connected {
@@ -251,5 +257,24 @@ func TestAuthPersistsAcrossRestartAndClearsOnLogout(t *testing.T) {
 	}
 	if _, err := os.Stat(authFile(cfg)); !os.IsNotExist(err) {
 		t.Fatalf("expected auth.json deleted on logout, stat err=%v", err)
+	}
+
+	// Legacy GitHub auth.json without Provider field migrates cleanly.
+	if err := storeJSON(authFile(cfg), map[string]any{
+		"ClientID":    tunnel.GitHubClientID,
+		"AccessToken": "gho_legacy_token",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d3, err := Start(t.Context(), dir, "Tester", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		d3.a.quit()
+		_ = d3.Wait()
+	}()
+	if st := d3.a.account.Status(); !st.Connected || st.Provider != tunnel.AuthGitHub {
+		t.Fatalf("expected legacy GitHub auth migration: %+v", st)
 	}
 }

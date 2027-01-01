@@ -26,10 +26,21 @@ type httpStream struct {
 	done   chan struct{}
 }
 
-func (s *httpStream) close() { _ = s.Close(); close(s.done) }
+func (s *httpStream) close() {
+	_ = s.Close()
+	close(s.done)
+}
+
+func (s *httpStream) addCredit(bytes uint32) {
+	s.credit.Add(bytes)
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
 
 func (r *relay) finishStream(s *httpStream) {
-	s.finish.Do(func() { _ = r.reply(97, s.peer) })
+	s.finish.Do(func() { _ = r.reply(msgChannelClose, s.peer) })
 }
 
 func (r *relay) open(ctx context.Context, b []byte, id uint32, full bool) (*httpStream, error) {
@@ -49,7 +60,7 @@ func (r *relay) open(ctx context.Context, b []byte, id uint32, full bool) (*http
 		Token      string
 		Encrypted  bool
 	}
-	reject := func() (*httpStream, error) { return nil, r.reply(92, request.Peer, 1, 0, 0) }
+	reject := func() (*httpStream, error) { return nil, r.reply(msgOpenFailed, request.Peer, 1, 0, 0) }
 	if full || request.Kind != "forwarded-tcpip" || request.Packet == 0 || ssh.Unmarshal(request.Details, &forward) != nil || forward.Port != r.port || forward.Encrypted {
 		return reject()
 	}
@@ -82,7 +93,7 @@ func (r *relay) respond(s *httpStream) {
 		r.finishStream(s)
 	}()
 	buf := make([]byte, 9+s.packet)
-	buf[0] = 94
+	buf[0] = msgChannelData
 	binary.BigEndian.PutUint32(buf[1:], s.peer)
 	for {
 		for s.window == 0 {
@@ -103,7 +114,7 @@ func (r *relay) respond(s *httpStream) {
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				_ = r.reply(96, s.peer)
+				_ = r.reply(msgChannelEOF, s.peer)
 			}
 			return
 		}

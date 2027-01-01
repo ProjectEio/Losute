@@ -172,124 +172,119 @@ func (w *World) getLink(srcIP, dstIP string) *linkState {
 	return ls
 }
 
-func (w *World) sendFromRouter(srcRouter *natRouter, payload []byte, dstAddr net.Addr) {
+func (w *World) sendFromRouter(src *natRouter, payload []byte, addr net.Addr) {
 	if w.closed.Load() {
 		return
 	}
 	w.sent.Add(1)
 
-	var dstIP net.IP
-	var dstPort int
-	var isUDP bool
-	switch a := dstAddr.(type) {
-	case *net.UDPAddr:
-		dstIP, dstPort, isUDP = a.IP, a.Port, true
-	case *net.TCPAddr:
-		dstIP, dstPort, isUDP = a.IP, a.Port, false
-	default:
-		u, err := net.ResolveUDPAddr("udp", dstAddr.String())
-		if err != nil {
-			w.droppedLinkDown.Add(1)
-			return
-		}
-		dstIP, dstPort, isUDP = u.IP, u.Port, true
+	dst, udp := destination(addr)
+	if !udp {
+		src = src.conn.tcp
 	}
-
-	if !isUDP {
-		srcRouter = srcRouter.conn.tcp
-		if srcRouter == nil {
-			w.droppedLinkDown.Add(1)
-			return
-		}
+	if dst == nil || src == nil {
+		w.droppedLinkDown.Add(1)
+		return
 	}
-	isIPv6 := dstIP.To4() == nil
-	var pubSrcAddr net.Addr
-	if isIPv6 {
-		var ok bool
-		pubSrcAddr, ok = srcRouter.translateOutboundIPv6(dstIP, dstPort, isUDP)
-		if !ok {
-			w.droppedLinkDown.Add(1)
-			return
-		}
-	} else {
-		udpDst := &net.UDPAddr{IP: dstIP, Port: dstPort}
-		pubUDP, ok := srcRouter.translateOutbound(udpDst)
-		if !ok {
-			w.droppedLinkDown.Add(1)
-			return
-		}
-		if isUDP {
-			pubSrcAddr = pubUDP
-		} else {
-			pubSrcAddr = &net.TCPAddr{IP: pubUDP.IP, Port: pubUDP.Port}
-		}
+	from := src.outbound(dst, udp)
+	if from == nil {
+		w.droppedLinkDown.Add(1)
+		return
 	}
-
-	dstKey := dstIP.String()
 	w.mu.RLock()
-	dstRouter := w.routersByIP[dstKey]
+	to := w.routersByIP[dst.IP.String()]
 	w.mu.RUnlock()
-	if !isUDP && dstRouter != nil {
-		dstRouter = dstRouter.conn.tcp
+	if !udp && to != nil {
+		to = to.conn.tcp
 	}
-	if dstRouter == nil {
+	if to == nil {
 		w.droppedLinkDown.Add(1)
 		return
 	}
 
-	// Look up link profile using canonical IPv4 PublicIP of both routers (so IPv4/IPv6 share the same modeled access link).
-	ls := w.getLink(srcRouter.cfg.PublicIP, dstRouter.cfg.PublicIP)
-	outcome := ls.evaluate(len(payload), isUDP)
+	// Both address families share the same modeled access link.
+	link := w.getLink(src.cfg.PublicIP, to.cfg.PublicIP)
+	outcome := link.evaluate(len(payload), udp)
 	if outcome.dropped {
-		switch outcome.dropReason {
-		case "down", "outage":
-			w.droppedLinkDown.Add(1)
-		case "loss", "payload":
-			w.droppedLoss.Add(1)
-		case "burst":
-			w.droppedBurst.Add(1)
-		case "congestion":
-			w.droppedCongest.Add(1)
-		case "udp_blocked":
-			w.droppedUDPBlock.Add(1)
-		}
+		w.recordDrop(outcome.dropReason)
 		return
 	}
 
-	// ReadFrom copies into the caller's buffer. Duplicate events can
-	// safely share one immutable copy of the original write.
-	data := bytes.Clone(payload)
-	deliver := func(delay time.Duration) {
-		time.AfterFunc(delay, func() {
-			if w.closed.Load() {
-				return
-			}
-			// Both transport-specific tables use IP:port endpoint keys.
-			src, udp := pubSrcAddr.(*net.UDPAddr)
-			if !udp {
-				tcp := pubSrcAddr.(*net.TCPAddr)
-				src = &net.UDPAddr{IP: tcp.IP, Port: tcp.Port}
-			}
-			var allowed bool
-			if isIPv6 {
-				allowed = dstRouter.filterInboundIPv6(src, dstPort)
-			} else {
-				allowed = dstRouter.filterInboundIP(src, dstIP, dstPort)
-			}
-			if !allowed {
-				w.droppedNAT.Add(1)
-				return
-			}
-			if dstRouter.conn.enqueue(virtualPacket{data: data, from: pubSrcAddr}) {
-				w.delivered.Add(1)
-			} else {
-				w.droppedReceiver.Add(1)
-			}
-		})
-	}
-
-	deliver(outcome.delay)
+	// ReadFrom copies into the caller's buffer, so duplicate events can
+	// share an immutable packet. Inbound NAT policy runs at delivery time.
+	packet := virtualPacket{data: bytes.Clone(payload), from: from}
+	deliver := func() { w.deliver(to, dst, packet) }
+	time.AfterFunc(outcome.delay, deliver)
 	if outcome.duplicate {
-		deliver(outcome.delay + outcome.dupExtraDelay)
+		time.AfterFunc(outcome.delay+outcome.dupExtraDelay, deliver)
+	}
+}
+
+// Both NAT tables use UDPAddr as an IP/port key, including simulated TCP.
+// Copy the endpoint so the caller may reuse its address after WriteTo.
+func destination(addr net.Addr) (*net.UDPAddr, bool) {
+	switch a := addr.(type) {
+	case *net.UDPAddr:
+		return &net.UDPAddr{IP: bytes.Clone(a.IP), Port: a.Port}, true
+	case *net.TCPAddr:
+		return &net.UDPAddr{IP: bytes.Clone(a.IP), Port: a.Port}, false
+	default:
+		endpoint, _ := net.ResolveUDPAddr("udp", addr.String())
+		return endpoint, true
+	}
+}
+
+func (r *natRouter) outbound(dst *net.UDPAddr, udp bool) net.Addr {
+	if dst.IP.To4() == nil {
+		src, _ := r.translateOutboundIPv6(dst.IP, dst.Port, udp)
+		return src
+	}
+	src, ok := r.translateOutbound(dst)
+	if !ok {
+		return nil
+	}
+	if !udp {
+		return &net.TCPAddr{IP: src.IP, Port: src.Port}
+	}
+	return src
+}
+
+func (w *World) deliver(to *natRouter, dst *net.UDPAddr, packet virtualPacket) {
+	if w.closed.Load() {
+		return
+	}
+	src, udp := packet.from.(*net.UDPAddr)
+	if !udp {
+		tcp := packet.from.(*net.TCPAddr)
+		src = &net.UDPAddr{IP: tcp.IP, Port: tcp.Port}
+	}
+	var allowed bool
+	if dst.IP.To4() == nil {
+		allowed = to.filterInboundIPv6(src, dst.Port)
+	} else {
+		allowed = to.filterInboundIP(src, dst.IP, dst.Port)
+	}
+	switch {
+	case !allowed:
+		w.droppedNAT.Add(1)
+	case to.conn.enqueue(packet):
+		w.delivered.Add(1)
+	default:
+		w.droppedReceiver.Add(1)
+	}
+}
+
+func (w *World) recordDrop(reason string) {
+	switch reason {
+	case "down", "outage":
+		w.droppedLinkDown.Add(1)
+	case "loss", "payload":
+		w.droppedLoss.Add(1)
+	case "burst":
+		w.droppedBurst.Add(1)
+	case "congestion":
+		w.droppedCongest.Add(1)
+	case "udp_blocked":
+		w.droppedUDPBlock.Add(1)
 	}
 }
