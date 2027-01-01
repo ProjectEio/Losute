@@ -56,6 +56,10 @@ linters:
       checks:
         - all
         - -QF1001
+        - -ST1000
+        - -ST1020
+        - -ST1021
+        - -ST1022
     nolintlint:
       require-explanation: true
       require-specific: true
@@ -63,6 +67,8 @@ linters:
     generated: lax
     paths:
       - ^_archive/
+      - ^android/
+      - ^web/node_modules/
     rules:
       - path: _test\.go$
         linters:
@@ -80,3 +86,5 @@ formatters:
   exclusions:
     paths:
       - ^_archive/
+      - ^android/
+      - ^web/node_modules/

@@ -23,9 +23,9 @@ type Sample struct {
 	Reordered             int
 }
 
-func (p Sample) cost(jitterFloor float64) float64 {
-	score := p.RTT + 2*p.Jitter + 300*p.Loss + 3*p.Queue + 5*max(0, p.Jitter-jitterFloor)
-	if isTCP(p.Name) {
+func (v Sample) cost(jitterFloor float64) float64 {
+	score := v.RTT + 2*v.Jitter + 300*v.Loss + 3*v.Queue + 5*max(0, v.Jitter-jitterFloor)
+	if isTCP(v.Name) {
 		score += 32
 	} // account for head-of-line blocking
 	return score
