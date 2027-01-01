@@ -2,6 +2,7 @@ package fec
 
 import (
 	"bytes"
+	"errors"
 	"math"
 	"math/rand"
 	"testing"
@@ -52,13 +53,13 @@ func TestRestoreReusedBuffers(t *testing.T) {
 
 func TestShardBufferErrors(t *testing.T) {
 	for _, v := range [][2]int{{math.MaxInt, 1}, {1, math.MaxInt}, {-1, 2}, {2, -1}, {0, 0}} {
-		if _, err := NewRSCoder(v[0], v[1]); err != ErrInvalidParams {
+		if _, err := NewRSCoder(v[0], v[1]); !errors.Is(err, ErrInvalidParams) {
 			t.Fatal(v, err)
 		}
 	}
 	c, _ := NewRSCoder(2, 1)
 	dst := [][]byte{{1, 2}, {3, 4}}
-	if c.EncodeParityInto(dst, nil) != ErrInvalidParams || c.EncodeParityInto(dst, [][]byte{{0}}) != ErrShardSize {
+	if !errors.Is(c.EncodeParityInto(dst, nil), ErrInvalidParams) || !errors.Is(c.EncodeParityInto(dst, [][]byte{{0}}), ErrShardSize) {
 		t.Fatal("invalid parity destination")
 	}
 	for _, v := range []struct {
@@ -70,7 +71,7 @@ func TestShardBufferErrors(t *testing.T) {
 		{[][]byte{{0}, {1, 2}, nil}, dst, ErrShardSize},
 		{[][]byte{{1, 2}, nil, {3, 4}}, [][]byte{{1, 2}, {0}}, ErrShardSize},
 	} {
-		if err := c.ReconstructInto(v.in, v.out); err != v.want {
+		if err := c.ReconstructInto(v.in, v.out); !errors.Is(err, v.want) {
 			t.Errorf("got %v want %v", err, v.want)
 		}
 	}
