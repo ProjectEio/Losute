@@ -21,6 +21,8 @@ const (
 	punchSpraySockets = 256
 	punchScanTargets  = 1024
 	punchHalfTargets  = 512
+	punchScanWindow   = 1150 * time.Millisecond
+	punchHalfWindow   = 850 * time.Millisecond
 	punchSeqDiagA     = 95
 	punchSeqDiagB     = 160
 	punchConcurrency  = 2
@@ -111,9 +113,9 @@ func (s *Session) runPunchStrategy(p *peer, l *path, gen int, baseSock net.Packe
 		stable := localPunch.Mode == traversal.Stable && remotePunch.Mode == traversal.Stable
 		res, hit = s.retryEndpoint(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, stable)
 	case traversal.UDPBirthdayScan:
-		res, hit = s.runPunchScan(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchScanTargets, 1150*time.Millisecond, false)
+		res, hit = s.runPunchScan(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchScanTargets, punchScanWindow, false)
 	case traversal.UDPBirthdaySpray:
-		res, hit = s.runPunchSpray(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, 1150*time.Millisecond, false)
+		res, hit = s.runPunchSpray(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchScanWindow, false)
 	case traversal.UDPSeqDiagAsc, traversal.UDPSeqDiagDesc:
 		res, hit = s.runPunchSeqDiag(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, strategy == traversal.UDPSeqDiagAsc)
 	case traversal.UDPFallbackBoth:
@@ -121,15 +123,15 @@ func (s *Session) runPunchStrategy(p *peer, l *path, gen int, baseSock net.Packe
 		// then swap roles on the same generation if the first half-round misses.
 		scanFirst := s.id < p.ID
 		if scanFirst {
-			res, hit = s.runPunchScan(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchHalfTargets, 850*time.Millisecond, true)
+			res, hit = s.runPunchScan(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchHalfTargets, punchHalfWindow, true)
 		} else {
-			res, hit = s.runPunchSpray(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, 850*time.Millisecond, true)
+			res, hit = s.runPunchSpray(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchHalfWindow, true)
 		}
 		if !hit && p.ctx.Err() == nil && !s.genSuperseded(l, gen) {
 			if scanFirst {
-				res, hit = s.runPunchSpray(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, 850*time.Millisecond, false)
+				res, hit = s.runPunchSpray(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchHalfWindow, false)
 			} else {
-				res, hit = s.runPunchScan(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchHalfTargets, 850*time.Millisecond, false)
+				res, hit = s.runPunchScan(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchHalfTargets, punchHalfWindow, false)
 			}
 		}
 	}

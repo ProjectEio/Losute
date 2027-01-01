@@ -8,8 +8,14 @@ import (
 	"losute/internal/traversal"
 )
 
-// runPunchScan runs the Cone/Scanner (Nominator) role on baseSock, probing
-// sequential predictions first and then birthday-paradox random ports.
+const (
+	punchBatchSize     = 24
+	punchBatchInterval = 10 * time.Millisecond
+)
+
+// Both passes use the same room peer, socket, generation and candidate list.
+// Keep the first pass fast, then replay it once in the second half of the
+// original budget. Never catch up a delayed batch with a burst.
 func (s *Session) runPunchScan(
 	p *peer, l *path, gen int,
 	baseSock net.PacketConn, remote traversal.Offer,
@@ -22,29 +28,17 @@ func (s *Session) runPunchScan(
 
 	probePkt := sealPunch(p.pair, txAAD, punchProbe, 0)
 	ip := net.IP(remote.Addr.AsSlice())
-	cursor := 0
-	sendBatch := func(n int) {
-		for range n {
-			if cursor >= len(ports) {
-				return
-			}
-			dst := &net.UDPAddr{IP: ip, Port: int(ports[cursor])}
-			cursor++
-			_, _ = baseSock.WriteTo(probePkt, dst)
-		}
-	}
-
+	pending := ports
+	start := time.Now()
+	retryAt := start.Add(budget / 2)
+	end := start.Add(budget)
 	deadline := time.NewTimer(budget)
 	defer deadline.Stop()
-	pace := time.NewTicker(10 * time.Millisecond)
+	pace := time.NewTimer(0)
 	defer pace.Stop()
-	reprobeSeq := time.NewTimer(260 * time.Millisecond)
-	defer reprobeSeq.Stop()
 
 	nom := punchNominator{pool: pool, pair: p.pair, txAAD: txAAD}
 	defer nom.stop()
-
-	sendBatch(24)
 
 	for {
 		select {
@@ -57,14 +51,20 @@ func (s *Session) runPunchScan(
 		case <-deadline.C:
 			return pool.miss(keepBaseOnMiss)
 		case <-pace.C:
-			if !nom.nominated {
-				sendBatch(24)
+			if p.ctx.Err() != nil || s.genSuperseded(l, gen) || !time.Now().Before(end) {
+				return pool.miss(keepBaseOnMiss)
 			}
-		case <-reprobeSeq.C:
-			if !nom.nominated {
-				for _, port := range ports[:seqCount] {
-					_, _ = baseSock.WriteTo(probePkt, &net.UDPAddr{IP: ip, Port: int(port)})
-				}
+			n := min(punchBatchSize, len(pending))
+			for _, port := range pending[:n] {
+				_, _ = baseSock.WriteTo(probePkt, &net.UDPAddr{IP: ip, Port: int(port)})
+			}
+			pending = pending[n:]
+			if len(pending) > 0 {
+				pace.Reset(punchBatchInterval)
+			} else if !retryAt.IsZero() {
+				pending = ports
+				pace.Reset(max(punchBatchInterval, time.Until(retryAt)))
+				retryAt = time.Time{}
 			}
 		case <-nom.nomCh:
 			nom.resend()
@@ -73,6 +73,9 @@ func (s *Session) runPunchScan(
 				continue
 			}
 			result, ok := nom.handle(ev, deadline, 650*time.Millisecond)
+			if nom.nominated {
+				pace.Stop()
+			}
 			if !ok {
 				continue
 			}
