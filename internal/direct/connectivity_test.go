@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"losute/internal/netprobe"
+	"losute/internal/portmap"
 	"losute/pkg/route"
 	"losute/pkg/stun"
 )
@@ -186,5 +187,56 @@ func TestNetworkPendingSetupEndsOnSupersedingOffer(t *testing.T) {
 	defer finish()
 	if stale.Err() == nil {
 		t.Fatal("stale worker could start another dial")
+	}
+}
+
+func TestAutoGatewayDiscoveryAndHandover(t *testing.T) {
+	ip := netip.MustParseAddr
+	var gwIP atomic.Value
+	gwIP.Store("192.168.10.1")
+	var discovered atomic.Int32
+	source := func() (netprobe.Inventory, error) {
+		g := gwIP.Load().(string)
+		local := "192.168.10.22"
+		if g == "10.20.0.1" {
+			local = "10.20.0.88"
+		}
+		return netprobe.Inventory{
+			RoutesKnown: true,
+			Links: []netprobe.Link{{
+				Name:      "wlan",
+				Addresses: []netip.Addr{ip(local)},
+				Gateways:  []netip.Addr{ip(g)},
+				Default4:  true,
+			}},
+		}, nil
+	}
+	discover := func(ctx context.Context, routes []portmap.RouteEntry) (portmap.Target, error) {
+		if len(routes) != 1 {
+			t.Errorf("expected 1 private gateway route, got %+v", routes)
+		}
+		discovered.Add(1)
+		return portmap.Target{
+			IP:     routes[0].Gateway,
+			Local:  routes[0].Local,
+			HasPCP: true,
+		}, nil
+	}
+	s := testSession(t, Options{Name: "auto-gw", NetworkSource: source, discoverGateway: discover})
+	s.startDiscovery()
+	waitFor(t, func() bool { return s.plan.Load().gatewayDone() })
+	target := s.plan.Load().gatewayTarget()
+	if discovered.Load() != 1 || target.IP != ip("192.168.10.1") || target.Local != ip("192.168.10.22") || !target.HasPCP {
+		t.Fatalf("unexpected initial auto gateway: %+v calls=%d", target, discovered.Load())
+	}
+
+	// Simulate switching to a different router/subnet; discovery must re-run automatically.
+	gwIP.Store("10.20.0.1")
+	s.NetworkChanged()
+	waitFor(t, func() bool {
+		return discovered.Load() == 2 && s.plan.Load().gatewayDone() && s.plan.Load().gatewayTarget().IP == ip("10.20.0.1")
+	})
+	if s.plan.Load().gatewayTarget().Local != ip("10.20.0.88") {
+		t.Fatalf("unexpected handover gateway: %+v", s.plan.Load().gatewayTarget())
 	}
 }

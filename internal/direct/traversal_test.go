@@ -163,14 +163,32 @@ func TestFailedChecklistRecovery(t *testing.T) {
 	checkDatagram(t, a, b, []byte("recovered"))
 }
 
-func TestStaticNATWithoutSTUN(t *testing.T) {
-	opts := virtualRoom(t, nil, vnet.NATType{Mode: vnet.NATModeNAT1To1}, vnet.NATType{MappingBehavior: vnet.EndpointAddrPortDependent, FilteringBehavior: vnet.EndpointAddrPortDependent})
-	opts[0].NAT1To1 = "10.1.0.2=198.51.100.1"
-	opts[0].STUN, opts[1].STUN = nil, nil
-	a, b, _ := connectUDP(t, opts)
+func TestAutoNAT1To1Discovery(t *testing.T) {
+	var allowSTUN atomic.Bool
+	allowSTUN.Store(true)
+	opts := virtualRoom(t, func(c vnet.Chunk) bool {
+		return allowSTUN.Load() || (c.SourceAddr().(*net.UDPAddr).Port != 3478 && c.DestinationAddr().(*net.UDPAddr).Port != 3478)
+	}, vnet.NATType{Mode: vnet.NATModeNAT1To1}, vnet.NATType{MappingBehavior: vnet.EndpointAddrPortDependent, FilteringBehavior: vnet.EndpointAddrPortDependent})
+	a := startWithOptions(t, "", opts[0])
+	// Wait for automatic STUN observation to detect the port-preserving 1:1 NAT
+	// without any manual NAT1To1 setting.
+	waitFor(t, func() bool {
+		local, pub := a.plan.Load().autoNAT1To1()
+		return local == netip.MustParseAddr("10.1.0.2") && pub == netip.MustParseAddr("198.51.100.1")
+	})
+	// Block STUN completely before peer B joins so the connection must rely
+	// solely on the automatically discovered 1:1 NAT mapping.
+	allowSTUN.Store(false)
+	opts[1].STUN = nil
+	b := startWithOptions(t, a.Status().Code, opts[1])
+	waitFor(t, func() bool {
+		return a.remote(b).Plan.Primary == "udp4" && b.remote(a).Plan.Primary == "udp4"
+	})
 	if a.remote(b).ICE[0].Local != 2 || b.remote(a).ICE[0].Remote != 2 {
-		t.Fatal("missing static candidate")
+		t.Fatal("missing auto-discovered 1:1 NAT candidate", a.remote(b).ICE, b.remote(a).ICE)
 	}
+	checkDatagram(t, a, b, []byte("auto 1:1"))
+	checkDatagram(t, b, a, []byte("auto 1:1 reply"))
 }
 
 func TestICELoopback(t *testing.T) {
