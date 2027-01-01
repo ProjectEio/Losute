@@ -30,7 +30,7 @@ try {
         'RepeatedProfileStillAcceptsChanges', 'RosterPreservesNewLettersOnly', 'ResumeOnSlowerPath',
         'ChangingPathRanking', 'MeshRankingMatchesExhaustive', 'ConcurrentRoomSelection',
         'LearnedServiceRate', 'SplitDatagramPacing', 'DeviceFairness', 'DeviceQueueBoundAndLease',
-        'DeviceWriterBackpressure', 'TCPStreamCoalescedReads', 'ChecksumLengths'
+        'DeviceWriterBackpressure', 'PacedBurstUsesFeedbackWindow', 'TCPStreamCoalescedReads', 'ChecksumLengths'
     )
     go test -count=1 -v -run ('^Test(' + ($checks -join '|') + ')$') @packages
 

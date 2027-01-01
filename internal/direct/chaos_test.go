@@ -179,10 +179,23 @@ func (r *roomTrace) converge(t *testing.T) time.Duration {
 	return time.Since(start)
 }
 
+// Separate adapter drops and relay admission failures from the network's
+// injected faults. Include both sent and received traffic at each adapter.
+func (r *roomTrace) drops() (adapter, forward uint64) {
+	for _, node := range r.nodes {
+		node.mu.Lock()
+		adapter += node.lan.view.AdapterDrops
+		forward += uint64(node.forwardDrops)
+		node.mu.Unlock()
+	}
+	return
+}
+
 func (r *roomTrace) stress(t *testing.T, w *roomWeather, phase uint32) {
 	t.Helper()
 	const rounds = 40
 	base := len(r.sent)
+	adapter, forward := r.drops()
 	dropped := w.dropped.Load()
 	w.phase.Store(phase)
 	start := time.Now()
@@ -220,8 +233,9 @@ func (r *roomTrace) stress(t *testing.T, w *roomWeather, phase uint32) {
 			}
 			slices.Sort(times)
 			elapsed := time.Since(start)
+			endAdapter, endForward := r.drops()
 			recovered := r.converge(t)
-			t.Logf("stress members=%d phase=%d sent=%d delivered=%d reordered=%d link_drops=%d p50=%v p95=%v elapsed=%v restored=%v", len(r.nodes), phase, len(r.nodes)*rounds, len(times), unordered, w.dropped.Load()-dropped, times[len(times)/2], times[(len(times)*95-1)/100], elapsed, recovered)
+			t.Logf("stress members=%d phase=%d sent=%d delivered=%d reordered=%d link_drops=%d p50=%v p95=%v elapsed=%v restored=%v adapter_drops=%d forward_drops=%d", len(r.nodes), phase, len(r.nodes)*rounds, len(times), unordered, w.dropped.Load()-dropped, times[len(times)/2], times[(len(times)*95-1)/100], elapsed, recovered, endAdapter-adapter, endForward-forward)
 			return
 		}
 	}

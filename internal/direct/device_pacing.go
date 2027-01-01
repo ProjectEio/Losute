@@ -63,7 +63,9 @@ func (s *Session) deferDevice(d *roomDevice, p *peer, slot byte, frame []byte, n
 		s.lan.view.AdapterDrops++
 		return
 	}
-	q.ring[(q.head+q.size)%len(q.ring)] = deviceFrame{bytes.Clone(frame), now.Add(route.MaxQueue)}
+	// Limit the whole adapter backlog to one feedback period. MaxQueue
+	// still bounds the pacer's reservations after each admission.
+	q.ring[(q.head+q.size)%len(q.ring)] = deviceFrame{bytes.Clone(frame), now.Add(interval)}
 	q.size++
 }
 
@@ -86,15 +88,19 @@ func (s *Session) drainDevice(d *roomDevice, p *peer, slot byte, ip [4]byte) {
 // Never carry a deferred packet across a device or address change. A
 // notification is only a hint: the next hop may have changed while waiting.
 func (s *Session) waitForAdmission(d *roomDevice, p *peer, slot byte, ip [4]byte, until time.Time) bool {
+	// Wait once for serialization. Competing relay writes must not restart
+	// this wait forever: the pacer can reassign work or reject it atomically.
+	paced := false
 	for s.ctx.Err() == nil && s.lan.device == d && s.lan.bySlot[slot] == p && ip == s.lan.prefix && d.ep.IP == ip {
 		now := time.Now()
 		if !now.Before(until) {
 			return false
 		}
 		delay, space := s.admission(p, now)
-		if delay <= 0 {
+		if delay <= 0 || paced && space == nil {
 			return true
 		}
+		paced = space == nil
 		s.mu.Unlock()
 		select {
 		case <-s.ctx.Done():

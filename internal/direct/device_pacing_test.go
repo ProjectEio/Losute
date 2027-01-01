@@ -60,6 +60,22 @@ func TestDeviceFairness(t *testing.T) {
 	})
 }
 
+func TestPacedBurstUsesFeedbackWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, links := pacingRoom(t.Context(), 3)
+		slow := links[0]
+		// Five packets serialize over more than one writer reservation
+		// window, but the source burst fits in one feedback interval.
+		for i := range 5 {
+			s.offerPacket(slow, byte(i))
+		}
+		s.workers.Wait()
+		if slow.Sent != 5 || s.lan.view.AdapterDrops != 0 {
+			t.Fatal("discarded a paced burst", slow.Sent, s.lan.view.AdapterDrops)
+		}
+	})
+}
+
 func TestDeviceQueueBoundAndLease(t *testing.T) {
 	for _, reason := range []string{"timeout", "removed", "renumbered", "cancelled"} {
 		t.Run(reason, func(t *testing.T) {
