@@ -57,41 +57,14 @@ func (l *Lab) transmit(e *Edge, src int, at time.Time, data []byte, pt *Point, f
 	var local [18]delivery
 	events := local[:0]
 	for _, pkt := range packets {
-		j := pathIdx(pkt.Path)
-		link := e.paths[j]
-		size := len(pkt.Frame) + route.Overhead
-		pt.WireBytes += size
-		e.tx[j]++
-		e.lastSource[j] = src
-		e.controls[j].Sent(pkt.At, len(pkt.Frame))
-		node.WireBytes += size
-		ready, ok := l.uplinks[src].admit(pkt.At, size, node.UplinkKbps)
-		if !ok {
-			node.SharedDrops++
-			l.Stress.SharedDrops++
+		arrive, duplicateDelay := l.scheduleFrame(e, src, pt, pkt)
+		if arrive.IsZero() {
 			continue
-		}
-		node.QueueMS = max(node.QueueMS, float64(ready.Sub(pkt.At))/float64(ms))
-		out := link.evaluateAt(size, j < 2, ready)
-		if j >= 2 && out.dropped {
-			out = link.evaluateAt(size, false, ready.Add(100*ms))
-			out.delay += 100 * ms
-		}
-		if out.dropped {
-			continue
-		}
-		arrive := ready.Add(out.delay)
-		if j >= 2 {
-			if e.hol[j].After(arrive) {
-				arrive = e.hol[j]
-			}
-			e.hol[j] = arrive
 		}
 		ev := delivery{arrive, pkt.Frame}
 		events = append(events, ev)
-		e.pending = append(e.pending, arrival{arrive, pkt.At, j, size, e.tx[j]})
-		if out.duplicate {
-			ev.at = arrive.Add(out.dupExtraDelay)
+		if duplicateDelay > 0 {
+			ev.at = arrive.Add(duplicateDelay)
 			events = append(events, ev)
 		}
 	}
@@ -103,4 +76,45 @@ func (l *Lab) transmit(e *Edge, src int, at time.Time, data []byte, pt *Point, f
 		}
 	}
 	return time.Time{}, 0
+}
+
+// scheduleFrame accounts for shared uplink drops and per-path retransmission
+// delays before queuing the feedback that the controller will observe.
+func (l *Lab) scheduleFrame(e *Edge, src int, pt *Point, pkt route.Packet) (time.Time, time.Duration) {
+	j := pathIdx(pkt.Path)
+	link := e.paths[j]
+	size := len(pkt.Frame) + route.Overhead
+	pt.WireBytes += size
+	e.tx[j]++
+	e.lastSource[j] = src
+	e.controls[j].Sent(pkt.At, len(pkt.Frame))
+	node := &l.Nodes[src]
+	node.WireBytes += size
+	ready, ok := l.uplinks[src].admit(pkt.At, size, node.UplinkKbps)
+	if !ok {
+		node.SharedDrops++
+		l.Stress.SharedDrops++
+		return time.Time{}, 0
+	}
+	node.QueueMS = max(node.QueueMS, float64(ready.Sub(pkt.At))/float64(ms))
+	out := link.evaluateAt(size, j < 2, ready)
+	if j >= 2 && out.dropped {
+		out = link.evaluateAt(size, false, ready.Add(100*ms))
+		out.delay += 100 * ms
+	}
+	if out.dropped {
+		return time.Time{}, 0
+	}
+	arrive := ready.Add(out.delay)
+	if j >= 2 {
+		if e.hol[j].After(arrive) {
+			arrive = e.hol[j]
+		}
+		e.hol[j] = arrive
+	}
+	e.pending = append(e.pending, arrival{arrive, pkt.At, j, size, e.tx[j]})
+	if out.duplicate {
+		return arrive, out.dupExtraDelay
+	}
+	return arrive, 0
 }

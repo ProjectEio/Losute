@@ -65,47 +65,13 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 		return "exhausted"
 	}
 
-	s.mu.Lock()
-	if s.obsolete(l, gen) {
-		s.mu.Unlock()
-		return "restart"
+	localPunch, state := s.publishUDPObservation(p, l, gen, measurement)
+	if state != "" {
+		return state
 	}
-	localPunch := traversal.FromObservation(measurement.Latest, measurement.View, s.networkView.UDP4)
-	if !localPunch.Valid() {
-		s.mu.Unlock()
-		return "exhausted"
-	}
-	l.local.Complete = true
-	l.local.Punch = localPunch
-	l.ice.State = "punching"
-	p.dirty++
-	s.fastUntil = time.Now().Add(3 * time.Second)
-	s.wake.send()
-	s.mu.Unlock()
-
-	// Wait for remote peer's punch descriptor for the same generation.
-	waitTimer := time.NewTimer(4 * time.Second)
-	defer waitTimer.Stop()
-	var remotePunch traversal.Offer
-	for {
-		s.mu.Lock()
-		if s.obsolete(l, gen) {
-			s.mu.Unlock()
-			return "restart"
-		}
-		if l.remote.Generation == gen && l.remote.Punch.Valid() {
-			remotePunch = l.remote.Punch
-			s.mu.Unlock()
-			break
-		}
-		s.mu.Unlock()
-		select {
-		case <-p.ctx.Done():
-			return "closed"
-		case <-waitTimer.C:
-			return "exhausted"
-		case <-l.changed:
-		}
+	remotePunch, state := s.waitForUDPObservation(p, l, gen)
+	if state != "" {
+		return state
 	}
 
 	strategy := traversal.ChooseUDP(localPunch, remotePunch, s.id < p.ID)
@@ -170,4 +136,49 @@ func (s *Session) genSuperseded(l *path, gen int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.obsolete(l, gen)
+}
+
+func (s *Session) publishUDPObservation(p *peer, l *path, gen int, measurement discovery.Observation) (traversal.Offer, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.obsolete(l, gen) {
+		return traversal.Offer{}, "restart"
+	}
+	localPunch := traversal.FromObservation(measurement.Latest, measurement.View, s.networkView.UDP4)
+	if !localPunch.Valid() {
+		return traversal.Offer{}, "exhausted"
+	}
+	l.local.Complete = true
+	l.local.Punch = localPunch
+	l.ice.State = "punching"
+	p.dirty++
+	s.fastUntil = time.Now().Add(3 * time.Second)
+	s.wake.send()
+	return localPunch, ""
+}
+
+// A notification can belong to a different generation. Recheck under the lock.
+func (s *Session) waitForUDPObservation(p *peer, l *path, gen int) (traversal.Offer, string) {
+	waitTimer := time.NewTimer(4 * time.Second)
+	defer waitTimer.Stop()
+	for {
+		s.mu.Lock()
+		if s.obsolete(l, gen) {
+			s.mu.Unlock()
+			return traversal.Offer{}, "restart"
+		}
+		if l.remote.Generation == gen && l.remote.Punch.Valid() {
+			remotePunch := l.remote.Punch
+			s.mu.Unlock()
+			return remotePunch, ""
+		}
+		s.mu.Unlock()
+		select {
+		case <-p.ctx.Done():
+			return traversal.Offer{}, "closed"
+		case <-waitTimer.C:
+			return traversal.Offer{}, "exhausted"
+		case <-l.changed:
+		}
+	}
 }

@@ -87,6 +87,12 @@ func (pl *punchPool) readLoop(idx int, conn net.PacketConn) {
 	}
 }
 
+// miss releases all readers before another attempt can reuse the base socket.
+func (pl *punchPool) miss(keepBase bool) (punchResult, bool) {
+	pl.detach(-1, keepBase)
+	return punchResult{}, false
+}
+
 // detach stops all reader goroutines, closes non-kept sockets, and restores
 // blocking reads on any kept socket (winIdx >= 0 or socket 0 if keepBase).
 func (pl *punchPool) detach(winIdx int, keepBase bool) net.PacketConn {

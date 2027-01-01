@@ -52,16 +52,13 @@ func (s *Session) runPunchSpray(
 	for {
 		select {
 		case <-p.ctx.Done():
-			pool.detach(-1, keepBaseOnMiss)
-			return punchResult{}, false
+			return pool.miss(keepBaseOnMiss)
 		case <-l.changed:
 			if s.genSuperseded(l, gen) {
-				pool.detach(-1, keepBaseOnMiss)
-				return punchResult{}, false
+				return pool.miss(keepBaseOnMiss)
 			}
 		case <-deadline.C:
-			pool.detach(-1, keepBaseOnMiss)
-			return punchResult{}, false
+			return pool.miss(keepBaseOnMiss)
 		case <-wave2.C:
 			waveCursor = 0
 		case <-wave3.C:
@@ -83,7 +80,7 @@ func (s *Session) runPunchSpray(
 			if ev.from.Addr() != remote.Addr {
 				continue
 			}
-			if res, ok := punchRespond(pool, p.pair, txAAD, rxAAD, ev, "birthday", "srflx"); ok {
+			if res, ok := pool.respond(txAAD, ev, "birthday", "srflx"); ok {
 				return res, true
 			}
 		}

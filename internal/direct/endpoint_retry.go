@@ -35,19 +35,15 @@ func (s *Session) retryEndpoint(p *peer, l *path, gen int, base net.PacketConn, 
 	for {
 		select {
 		case <-p.ctx.Done():
-			pool.detach(-1, false)
-			return punchResult{}, false
+			return pool.miss(false)
 		case <-plan.ctx.Done():
-			pool.detach(-1, false)
-			return punchResult{}, false
+			return pool.miss(false)
 		case <-l.changed:
 			if s.genSuperseded(l, gen) {
-				pool.detach(-1, false)
-				return punchResult{}, false
+				return pool.miss(false)
 			}
 		case <-timer.C:
-			pool.detach(-1, false)
-			return punchResult{}, false
+			return pool.miss(false)
 		case <-pace.C:
 			if nom.nominated {
 				continue
@@ -70,11 +66,7 @@ func (s *Session) retryEndpoint(p *peer, l *path, gen int, base net.PacketConn, 
 			if ev.from.Addr() != remote.Addr {
 				continue
 			}
-			if nominate {
-				if c, ep, addr, rtt, ok := nom.handle(ev, timer, 650*time.Millisecond); ok {
-					return punchResult{conn: &directUDPConn{conn: c, remote: ep, remoteUA: addr}, rttMS: rtt, localType: "paired", remoteType: "paired"}, true
-				}
-			} else if res, ok := punchRespond(pool, p.pair, tx, rx, ev, "paired", "paired"); ok {
+			if res, ok := nom.paired(ev, nominate, timer, 650*time.Millisecond, "paired"); ok {
 				return res, true
 			}
 		}

@@ -55,10 +55,10 @@ func (n *punchNominator) resend() {
 	}
 }
 
-func (n *punchNominator) handle(ev punchEvent, deadline *time.Timer, nomTimeout time.Duration) (net.PacketConn, netip.AddrPort, *net.UDPAddr, float64, bool) {
+func (n *punchNominator) handle(ev punchEvent, deadline *time.Timer, nomTimeout time.Duration) (punchResult, bool) {
 	if !n.nominated {
 		if ev.kind != punchProbe && ev.kind != punchAck {
-			return nil, netip.AddrPort{}, nil, 0, false
+			return punchResult{}, false
 		}
 		n.nominated = true
 		n.winSock = ev.sock
@@ -71,26 +71,39 @@ func (n *punchNominator) handle(ev punchEvent, deadline *time.Timer, nomTimeout 
 		n.nomTick = time.NewTicker(45 * time.Millisecond)
 		n.nomCh = n.nomTick.C
 		deadline.Reset(nomTimeout)
-		return nil, netip.AddrPort{}, nil, 0, false
+		return punchResult{}, false
 	}
 	if ev.kind == punchConfirm && ev.sock == n.winSock && ev.from == n.winAddr && ev.cookie == n.cookie {
 		rtt := float64(max(time.Millisecond, time.Since(n.nomSentAt))) / float64(time.Millisecond)
 		winner := n.pool.detach(n.winSock, false)
-		return winner, n.winAddr, n.winUA, rtt, true
+		return punchResult{
+			conn:  &directUDPConn{conn: winner, remote: n.winAddr, remoteUA: n.winUA},
+			rttMS: rtt,
+		}, true
 	}
-	return nil, netip.AddrPort{}, nil, 0, false
+	return punchResult{}, false
 }
 
-// punchRespond handles the controlled/responder side shared verbatim by
-// runPunchSpray and descending runPunchSeqDiag.
-func punchRespond(pool *punchPool, pair cipher.AEAD, txAAD, rxAAD []byte, ev punchEvent, localType, remoteType string) (punchResult, bool) {
+// Paired attempts report the same transport type at both ends.
+func (n *punchNominator) paired(ev punchEvent, nominate bool, deadline *time.Timer, timeout time.Duration, label string) (punchResult, bool) {
+	if !nominate {
+		return n.pool.respond(n.txAAD, ev, label, label)
+	}
+	result, ok := n.handle(ev, deadline, timeout)
+	if ok {
+		result.localType, result.remoteType = label, label
+	}
+	return result, ok
+}
+
+func (pool *punchPool) respond(txAAD []byte, ev punchEvent, localType, remoteType string) (punchResult, bool) {
 	sock := pool.socks[ev.sock]
 	fromUA := net.UDPAddrFromAddrPort(ev.from)
 	switch ev.kind {
 	case punchProbe:
-		_, _ = sock.WriteTo(sealPunch(pair, txAAD, punchAck, 0), fromUA)
+		_, _ = sock.WriteTo(sealPunch(pool.pair, txAAD, punchAck, 0), fromUA)
 	case punchNominate:
-		confirmPkt := sealPunch(pair, txAAD, punchConfirm, ev.cookie)
+		confirmPkt := sealPunch(pool.pair, txAAD, punchConfirm, ev.cookie)
 		_, _ = sock.WriteTo(confirmPkt, fromUA)
 		winner := pool.detach(ev.sock, false)
 		return punchResult{
@@ -98,8 +111,8 @@ func punchRespond(pool *punchPool, pair cipher.AEAD, txAAD, rxAAD []byte, ev pun
 				conn:          winner,
 				remote:        ev.from,
 				remoteUA:      fromUA,
-				pair:          pair,
-				rxAAD:         rxAAD,
+				pair:          pool.pair,
+				rxAAD:         pool.rxAAD,
 				confirmCookie: ev.cookie,
 				confirmPacket: confirmPkt,
 				confirmUntil:  time.Now().Add(2 * time.Second),

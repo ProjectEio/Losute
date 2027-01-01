@@ -74,16 +74,13 @@ func (s *Session) runPunchSeqDiag(
 	for {
 		select {
 		case <-p.ctx.Done():
-			pool.detach(-1, false)
-			return punchResult{}, false
+			return pool.miss(false)
 		case <-l.changed:
 			if s.genSuperseded(l, gen) {
-				pool.detach(-1, false)
-				return punchResult{}, false
+				return pool.miss(false)
 			}
 		case <-deadline.C:
-			pool.detach(-1, false)
-			return punchResult{}, false
+			return pool.miss(false)
 		case <-resend.C:
 			if !nom.nominated {
 				cursor = 0
@@ -98,16 +95,7 @@ func (s *Session) runPunchSeqDiag(
 			if ev.from.Addr() != remote.Addr {
 				continue
 			}
-			if ascending {
-				if winner, winAddr, winUA, rtt, ok := nom.handle(ev, deadline, 600*time.Millisecond); ok {
-					return punchResult{
-						conn:       &directUDPConn{conn: winner, remote: winAddr, remoteUA: winUA},
-						rttMS:      rtt,
-						localType:  "predicted",
-						remoteType: "predicted",
-					}, true
-				}
-			} else if res, ok := punchRespond(pool, p.pair, txAAD, rxAAD, ev, "predicted", "predicted"); ok {
+			if res, ok := nom.paired(ev, ascending, deadline, 600*time.Millisecond, "predicted"); ok {
 				return res, true
 			}
 		}

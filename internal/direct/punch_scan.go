@@ -49,16 +49,13 @@ func (s *Session) runPunchScan(
 	for {
 		select {
 		case <-p.ctx.Done():
-			pool.detach(-1, keepBaseOnMiss)
-			return punchResult{}, false
+			return pool.miss(keepBaseOnMiss)
 		case <-l.changed:
 			if s.genSuperseded(l, gen) {
-				pool.detach(-1, keepBaseOnMiss)
-				return punchResult{}, false
+				return pool.miss(keepBaseOnMiss)
 			}
 		case <-deadline.C:
-			pool.detach(-1, keepBaseOnMiss)
-			return punchResult{}, false
+			return pool.miss(keepBaseOnMiss)
 		case <-pace.C:
 			if !nom.nominated {
 				sendBatch(24)
@@ -75,18 +72,15 @@ func (s *Session) runPunchScan(
 			if ev.from.Addr() != remote.Addr {
 				continue
 			}
-			if winner, winAddr, winUA, rtt, ok := nom.handle(ev, deadline, 650*time.Millisecond); ok {
-				remoteType := "birthday"
-				if slices.Contains(ports[:seqCount], winAddr.Port()) {
-					remoteType = "predicted"
-				}
-				return punchResult{
-					conn:       &directUDPConn{conn: winner, remote: winAddr, remoteUA: winUA},
-					rttMS:      rtt,
-					localType:  "srflx",
-					remoteType: remoteType,
-				}, true
+			result, ok := nom.handle(ev, deadline, 650*time.Millisecond)
+			if !ok {
+				continue
 			}
+			result.localType, result.remoteType = "srflx", "birthday"
+			if slices.Contains(ports[:seqCount], result.conn.remote.Port()) {
+				result.remoteType = "predicted"
+			}
+			return result, true
 		}
 	}
 }
