@@ -88,7 +88,7 @@ func (g *localCandidates) startMapping(ctx context.Context, target portmap.Targe
 	done := make(chan struct{})
 	g.mapped = done
 	g.session.workers.Go(func() {
-		g.session.gatewayCandidate(ctx, g.peer, g.path, g.user, g.network, target, ep, done)
+		g.gatewayCandidate(ctx, target, ep, done)
 	})
 }
 

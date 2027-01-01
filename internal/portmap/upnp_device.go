@@ -115,28 +115,10 @@ func parseDeviceDescription(location string, gatewayIP netip.Addr, data []byte, 
 	var found []UPnPService
 	var walk func(d upnpDeviceXML)
 	walk = func(d upnpDeviceXML) {
-		for _, s := range d.Services {
-			st := strings.TrimSpace(s.ServiceType)
-			if upnpServiceRank(st) == 0 {
-				continue
+		for _, service := range d.Services {
+			if endpoint, ok := service.resolve(base, gatewayIP, allowLoopback); ok {
+				found = append(found, endpoint)
 			}
-			rawCtrl := strings.TrimSpace(s.ControlURL)
-			if rawCtrl == "" {
-				continue
-			}
-			ref, err := url.Parse(rawCtrl)
-			if err != nil {
-				continue
-			}
-			resolved := base.ResolveReference(ref)
-			// Re-validate the resolved control URL against the exact same gateway IP.
-			if !validDeviceURL(resolved.String(), gatewayIP, allowLoopback, true) {
-				continue
-			}
-			found = append(found, UPnPService{
-				ControlURL:  resolved.String(),
-				ServiceType: st,
-			})
 		}
 		for _, sub := range d.Devices {
 			walk(sub)
@@ -144,6 +126,25 @@ func parseDeviceDescription(location string, gatewayIP netip.Addr, data []byte, 
 	}
 	walk(root.Device)
 	return mergeUPnPServices(nil, found), nil
+}
+
+// Control URLs may be absolute or relative. In either case the resolved
+// destination must still be the gateway that supplied the description.
+func (s upnpServiceXML) resolve(base *url.URL, gateway netip.Addr, allowLoopback bool) (UPnPService, bool) {
+	kind := strings.TrimSpace(s.ServiceType)
+	raw := strings.TrimSpace(s.ControlURL)
+	if upnpServiceRank(kind) == 0 || raw == "" {
+		return UPnPService{}, false
+	}
+	ref, err := url.Parse(raw)
+	if err != nil {
+		return UPnPService{}, false
+	}
+	control := base.ResolveReference(ref).String()
+	if !validDeviceURL(control, gateway, allowLoopback, true) {
+		return UPnPService{}, false
+	}
+	return UPnPService{ServiceType: kind, ControlURL: control}, true
 }
 
 func mergeUPnPServices(existing, incoming []UPnPService) []UPnPService {

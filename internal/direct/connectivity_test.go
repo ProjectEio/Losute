@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"losute/internal/netprobe"
 	"losute/internal/portmap"
 	"losute/pkg/route"
@@ -187,6 +188,33 @@ func TestNetworkPendingSetupEndsOnSupersedingOffer(t *testing.T) {
 	defer finish()
 	if stale.Err() == nil {
 		t.Fatal("stale worker could start another dial")
+	}
+}
+
+func TestGatewayHostFallbackRequiresSingleInterface(t *testing.T) {
+	one := netip.MustParseAddrPort("192.168.0.10:5000")
+	two := netip.MustParseAddrPort("10.0.0.10:6000")
+	other := netip.MustParseAddr("172.16.0.10")
+	g := localCandidates{hosts: map[netip.Addr]netip.AddrPort{one.Addr(): one}}
+	if ep, ok := g.gatewayHost(other); !ok || ep != one {
+		t.Fatal("single-interface fallback lost")
+	}
+	g.hosts[two.Addr()] = two
+	if _, ok := g.gatewayHost(other); ok {
+		t.Fatal("ambiguous gateway matched a different interface")
+	}
+	if ep, ok := g.gatewayHost(two.Addr()); !ok || ep != two {
+		t.Fatal("exact match lost on a multi-interface host")
+	}
+}
+
+func TestOldGatewayLeaseCannotOverwriteNewGeneration(t *testing.T) {
+	l := &path{local: offer{User: "current"}}
+	l.ice.Gateway = "current mapping"
+	g := localCandidates{session: &Session{}, path: l, user: "previous", network: ice.NetworkTypeUDP4}
+	lease := portmap.Lease{External: netip.MustParseAddrPort("192.0.2.1:5432")}
+	if g.publishLease(t.Context(), &lease) || l.ice.Gateway != "current mapping" || len(l.local.Candidates) != 0 {
+		t.Fatal("late gateway lease changed the current generation")
 	}
 }
 
