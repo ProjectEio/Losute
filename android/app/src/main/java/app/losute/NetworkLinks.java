@@ -41,6 +41,15 @@ final class NetworkLinks {
         for (LinkAddress address : link.getLinkAddresses()) {
             addresses.put(address.getAddress().getHostAddress());
         }
+        addDefaultRoutes(link, item);
+        if (Build.VERSION.SDK_INT >= 30) {
+            Inet4Address server = link.getDhcpServerAddress();
+            if (server != null) item.put("Server4", server.getHostAddress());
+        }
+        return item.put("Addresses", addresses);
+    }
+
+    private static void addDefaultRoutes(LinkProperties link, JSONObject item) throws JSONException {
         JSONArray gateways = new JSONArray();
         for (RouteInfo route : link.getRoutes()) {
             if (!route.isDefaultRoute()) continue;
@@ -51,10 +60,6 @@ final class NetworkLinks {
                 gateways.put(gateway.getHostAddress());
             }
         }
-        if (Build.VERSION.SDK_INT >= 30) {
-            Inet4Address server = link.getDhcpServerAddress();
-            if (server != null) item.put("Server4", server.getHostAddress());
-        }
-        return item.put("Addresses", addresses).put("Gateways", gateways);
+        item.put("Gateways", gateways);
     }
 }

@@ -152,7 +152,10 @@ test('Keyboard selection follows the member ID when peers reorder or leave', asy
   await select.press('ArrowDown')
   room.Peers.reverse()
   await refresh()
-  await page.locator('.selectOption.active').getByText(/10\.0\.255\.2/).waitFor()
+  await page
+    .locator('.selectOption.active')
+    .getByText(/10\.0\.255\.2/)
+    .waitFor()
   await select.press('Enter')
   await select.getByText(/10\.0\.255\.2/).waitFor()
   room.Peers = room.Peers.filter((peer) => peer.ID !== '2')

@@ -47,35 +47,9 @@ public final class MainActivity extends Activity {
         content.setBackgroundColor(PAPER);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
-            content.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars()
-                        | WindowInsets.Type.displayCutout());
-                android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
-                keyboard = insets.isVisible(WindowInsets.Type.ime());
-                v.setPadding(0, 0, 0, keyboard ? ime.bottom : 0);
-                float density = getResources().getDisplayMetrics().density;
-                int top = Math.round(bars.top / density);
-                int right = Math.round(bars.right / density);
-                int bottom = keyboard ? 0 : Math.round(bars.bottom / density);
-                int left = Math.round(bars.left / density);
-                safeInsets = top + "," + right + "," + bottom + "," + left;
-                if (bridge != null) {
-                    bridge.insets(safeInsets);
-                    bridge.keyboard(keyboard);
-                }
-                return WindowInsets.CONSUMED;
-            });
+            content.setOnApplyWindowInsetsListener(this::applyInsets);
         }
-        TextView startup = new TextView(this);
-        startup.setGravity(Gravity.CENTER);
-        startup.setText("Losute");
-        startup.setTextSize(26);
-        startup.setTextColor(Color.rgb(74, 61, 71));
-        android.graphics.drawable.Drawable logo = getDrawable(R.drawable.losute);
-        int size = Math.round(80 * getResources().getDisplayMetrics().density);
-        logo.setBounds(0, 0, size, size);
-        startup.setCompoundDrawables(null, logo, null, null);
-        startup.setCompoundDrawablePadding(size / 6);
+        TextView startup = startupView();
         content.addView(startup, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
         setContentView(content);
@@ -90,18 +64,54 @@ public final class MainActivity extends Activity {
         Core.activity = new WeakReference<>(this);
         new Thread(() -> {
             String url = Core.start(getFilesDir().getAbsolutePath(), deviceName());
-            runOnUiThread(() -> {
-                if (isDestroyed() || isFinishing()) return;
-                if (url == null) {
-                    startup.setText("启动失败，请重新打开 Losute");
-                    return;
-                }
-                web = dashboard(Uri.parse(url), startup);
-                content.addView(web, 0);
-                web.setVisibility(View.INVISIBLE);
-                web.loadUrl(url);
-            });
+            runOnUiThread(() -> showDashboard(content, startup, url));
         }, "Losute-start").start();
+    }
+
+    @android.annotation.TargetApi(30)
+    private WindowInsets applyInsets(View v, WindowInsets insets) {
+        android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars()
+                | WindowInsets.Type.displayCutout());
+        android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+        keyboard = insets.isVisible(WindowInsets.Type.ime());
+        v.setPadding(0, 0, 0, keyboard ? ime.bottom : 0);
+        float density = getResources().getDisplayMetrics().density;
+        int top = Math.round(bars.top / density);
+        int right = Math.round(bars.right / density);
+        int bottom = keyboard ? 0 : Math.round(bars.bottom / density);
+        int left = Math.round(bars.left / density);
+        safeInsets = top + "," + right + "," + bottom + "," + left;
+        if (bridge != null) {
+            bridge.insets(safeInsets);
+            bridge.keyboard(keyboard);
+        }
+        return WindowInsets.CONSUMED;
+    }
+
+    private TextView startupView() {
+        TextView startup = new TextView(this);
+        startup.setGravity(Gravity.CENTER);
+        startup.setText("Losute");
+        startup.setTextSize(26);
+        startup.setTextColor(Color.rgb(74, 61, 71));
+        android.graphics.drawable.Drawable logo = getDrawable(R.drawable.losute);
+        int size = Math.round(80 * getResources().getDisplayMetrics().density);
+        logo.setBounds(0, 0, size, size);
+        startup.setCompoundDrawables(null, logo, null, null);
+        startup.setCompoundDrawablePadding(size / 6);
+        return startup;
+    }
+
+    private void showDashboard(FrameLayout content, TextView startup, String url) {
+        if (isDestroyed() || isFinishing()) return;
+        if (url == null) {
+            startup.setText("启动失败，请重新打开 Losute");
+            return;
+        }
+        web = dashboard(Uri.parse(url), startup);
+        content.addView(web, 0);
+        web.setVisibility(View.INVISIBLE);
+        web.loadUrl(url);
     }
 
     private String deviceName() {
@@ -223,10 +233,17 @@ public final class MainActivity extends Activity {
             else request.complete(1);
         }
         if (code == PHOTO && picker != null) {
-            Uri image = result == RESULT_OK && data != null ? data.getData() : null;
-            picker.onReceiveValue(image != null && "content".equals(image.getScheme()) ? new Uri[]{image} : null);
+            ValueCallback<Uri[]> callback = picker;
             picker = null;
+            callback.onReceiveValue(selectedPhoto(result, data));
         }
+    }
+
+    private static Uri[] selectedPhoto(int result, Intent data) {
+        if (result != RESULT_OK || data == null) return null;
+        Uri image = data.getData();
+        if (image == null || !"content".equals(image.getScheme())) return null;
+        return new Uri[]{image};
     }
 
     // API 33+ uses OnBackInvokedCallback registered in DashboardBridge.

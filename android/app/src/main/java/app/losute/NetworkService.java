@@ -27,12 +27,13 @@ public final class NetworkService extends VpnService {
     private final Runnable notifyNetwork = Core::networkChanged;
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && LEAVE.equals(intent.getAction())) {
+        String action = intent == null ? null : intent.getAction();
+        if (LEAVE.equals(action)) {
             Core.disconnect();
             return START_NOT_STICKY;
         }
         Core.Pending request = Core.pending;
-        if (intent == null || !START.equals(intent.getAction()) || request == null) {
+        if (!START.equals(action) || request == null) {
             if (Core.service != this) stopSelf();
             return START_NOT_STICKY;
         }

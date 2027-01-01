@@ -124,35 +124,51 @@ final class DashboardBridge {
         }
         try {
             JSONObject request = new JSONObject(raw);
-            String op = request.getString("action");
-            String text = request.optString("text");
             JSONObject response = new JSONObject().put("id", request.getInt("id"));
-            if (activity.hasWindowFocus()) {
-                try {
-                    if ("paste".equals(op)) {
-                        response.put("value", readInvitation());
-                    } else if ("copy".equals(op) && !text.isEmpty() && text.length() <= 512) {
-                        ClipData clip = ClipData.newPlainText("Losute", text);
-                        if (request.optBoolean("sensitive")) {
-                            PersistableBundle extras = new PersistableBundle();
-                            setSensitiveClipExtra(extras);
-                            clip.getDescription().setExtras(extras);
-                        }
-                        activity.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
-                        response.put("value", "ok");
-                    } else if ("share".equals(op) && Core.isInvitation(text)) {
-                        Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain")
-                                .putExtra(Intent.EXTRA_TEXT, text);
-                        activity.startActivity(Intent.createChooser(share, "分享邀请码"));
-                        response.put("value", "ok");
-                    }
-                } catch (RuntimeException ignored) {
-                    // No clipboard / share target. The UI offers manual selection.
-                }
-            }
+            if (activity.hasWindowFocus()) applyRequest(request, response);
             send(response.toString());
         } catch (JSONException ignored) {
             // An incomplete request has no effect.
         }
+    }
+
+    private void applyRequest(JSONObject request, JSONObject response) throws JSONException {
+        try {
+            String result = dispatch(request);
+            if (result != null) response.put("value", result);
+        } catch (RuntimeException ignored) {
+            // No clipboard / share target. The UI offers manual selection.
+        }
+    }
+
+    // A reply with only the request ID tells the page the operation failed.
+    private String dispatch(JSONObject request) throws JSONException {
+        String text = request.optString("text");
+        switch (request.getString("action")) {
+            case "paste":
+                return readInvitation();
+            case "copy":
+                if (text.isEmpty() || text.length() > 512) return null;
+                copy(text, request.optBoolean("sensitive"));
+                return "ok";
+            case "share":
+                if (!Core.isInvitation(text)) return null;
+                Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, text);
+                activity.startActivity(Intent.createChooser(share, "分享邀请码"));
+                return "ok";
+            default:
+                return null;
+        }
+    }
+
+    private void copy(String text, boolean sensitive) {
+        ClipData clip = ClipData.newPlainText("Losute", text);
+        if (sensitive) {
+            PersistableBundle extras = new PersistableBundle();
+            setSensitiveClipExtra(extras);
+            clip.getDescription().setExtras(extras);
+        }
+        activity.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
     }
 }

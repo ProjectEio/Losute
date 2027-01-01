@@ -16,13 +16,28 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *jvm, void *reserved) {
     if (!cls) return JNI_ERR;
     core = (*env)->NewGlobalRef(env, cls);
     if (!core) return JNI_ERR;
-    prepare = (*env)->GetStaticMethodID(env, core, "prepare", "(I)I");
-    establish = (*env)->GetStaticMethodID(env, core, "establish", "(III)I");
-    release = (*env)->GetStaticMethodID(env, core, "release", "()V");
-    finish = (*env)->GetStaticMethodID(env, core, "finish", "()V");
-    links = (*env)->GetStaticMethodID(env, core, "networkLinks", "()Ljava/lang/String;");
-    notifyPeer = (*env)->GetStaticMethodID(env, core, "notifyPeer", "(Ljava/lang/String;Ljava/lang/String;)V");
-    if (!prepare || !establish || !release || !finish || !links || !notifyPeer) return JNI_ERR;
+    static const struct {
+        jmethodID *id;
+        const char *name;
+        const char *signature;
+    } methods[] = {
+        {&prepare, "prepare", "(I)I"},
+        {&establish, "establish", "(III)I"},
+        {&release, "release", "()V"},
+        {&finish, "finish", "()V"},
+        {&links, "networkLinks", "()Ljava/lang/String;"},
+        {&notifyPeer, "notifyPeer", "(Ljava/lang/String;Ljava/lang/String;)V"},
+    };
+    for (size_t i = 0; i < sizeof(methods) / sizeof(methods[0]); ++i) {
+        jmethodID id = (*env)->GetStaticMethodID(env, core, methods[i].name, methods[i].signature);
+        // A failed lookup leaves a pending Java exception. Stop before the next lookup.
+        if (!id) {
+            (*env)->DeleteGlobalRef(env, core);
+            core = NULL;
+            return JNI_ERR;
+        }
+        *methods[i].id = id;
+    }
     vm = jvm;
     return JNI_VERSION_1_6;
 }
