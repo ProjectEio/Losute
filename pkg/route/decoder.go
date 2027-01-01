@@ -28,7 +28,8 @@ func (d *Decoder) Push(frame []byte) ([]byte, int) {
 	seq := binary.BigEndian.Uint64(frame)
 	layout := shardLayout{
 		size: int(binary.BigEndian.Uint16(frame[8:])),
-		k:    int(frame[10]), m: int(frame[11]),
+		k:    int(frame[10]),
+		m:    int(frame[11]),
 	}
 	index := int(frame[12])
 	shard := frame[header:len(frame):len(frame)]

@@ -159,66 +159,52 @@ type GatewayRoute struct {
 	Default bool
 }
 
-// PrivateIPv4Gateways returns local private IPv4 gateway routes, preferring links
-// carrying the IPv4 default route.
+// Keep the same interface order for gateway selection and address fallback.
+func (s Snapshot) ipv4Links(yield func(Link) bool) {
+	for _, primary := range []bool{true, false} {
+		for _, link := range s.links {
+			if link.Default4 == primary && !yield(link) {
+				return
+			}
+		}
+	}
+}
+
+func privateIPv4(ip netip.Addr) bool { return ip.Is4() && ip.IsPrivate() }
+
+// PrivateIPv4Gateways pairs addresses only within a link, default routes first.
 func (s Snapshot) PrivateIPv4Gateways() []GatewayRoute {
 	var out []GatewayRoute
 	seen := make(map[GatewayRoute]bool)
-	appendLinks := func(wantDefault bool) {
-		for _, link := range s.links {
-			if link.Default4 != wantDefault {
+	for link := range s.ipv4Links {
+		for _, gw := range link.Gateways {
+			if !privateIPv4(gw) {
 				continue
 			}
-			var locals []netip.Addr
-			for _, ip := range link.Addresses {
-				if ip.Is4() && ip.IsPrivate() {
-					locals = append(locals, ip)
-				}
-			}
-			if len(locals) == 0 {
-				continue
-			}
-			for _, gw := range link.Gateways {
-				if !gw.Is4() || !gw.IsPrivate() {
+			for _, local := range link.Addresses {
+				entry := GatewayRoute{Local: local, Gateway: gw, Default: link.Default4}
+				if !privateIPv4(local) || local == gw || seen[entry] {
 					continue
 				}
-				for _, local := range locals {
-					if local == gw {
-						continue
-					}
-					entry := GatewayRoute{Local: local, Gateway: gw, Default: link.Default4}
-					if !seen[entry] {
-						seen[entry] = true
-						out = append(out, entry)
-					}
-				}
+				seen[entry] = true
+				out = append(out, entry)
 			}
 		}
 	}
-	appendLinks(true)
-	appendLinks(false)
 	return out
 }
 
-// PrivateIPv4Addrs returns local private IPv4 addresses, preferring links
-// carrying the IPv4 default route.
+// PrivateIPv4Addrs lists distinct local addresses, default routes first.
 func (s Snapshot) PrivateIPv4Addrs() []netip.Addr {
 	var out []netip.Addr
 	seen := make(map[netip.Addr]bool)
-	appendLinks := func(wantDefault bool) {
-		for _, link := range s.links {
-			if link.Default4 != wantDefault {
-				continue
-			}
-			for _, ip := range link.Addresses {
-				if ip.Is4() && ip.IsPrivate() && !seen[ip] {
-					seen[ip] = true
-					out = append(out, ip)
-				}
+	for link := range s.ipv4Links {
+		for _, ip := range link.Addresses {
+			if privateIPv4(ip) && !seen[ip] {
+				seen[ip] = true
+				out = append(out, ip)
 			}
 		}
 	}
-	appendLinks(true)
-	appendLinks(false)
 	return out
 }

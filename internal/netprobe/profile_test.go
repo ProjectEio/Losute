@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -50,6 +51,23 @@ func TestCapabilitiesAndPrivacy(t *testing.T) {
 	addrs := s.PrivateIPv4Addrs()
 	if len(addrs) != 1 || addrs[0] != netip.MustParseAddr("192.168.10.44") {
 		t.Fatalf("unexpected private addrs: %+v", addrs)
+	}
+}
+
+func TestPrivateIPv4PrefersDefaultLinkAndKeepsGatewaysLocal(t *testing.T) {
+	secondary := Link{Name: "a", Addresses: ips("10.1.1.2"), Gateways: ips("10.1.1.1")}
+	primary := Link{Name: "z", Default4: true, Addresses: ips("192.168.1.2", "fd00::2"),
+		Gateways: ips("192.168.1.1", "192.168.1.2", "fd00::1")}
+	s := summarize(Inventory{Links: []Link{secondary, primary, secondary}})
+	if got := s.PrivateIPv4Addrs(); !slices.Equal(got, ips("192.168.1.2", "10.1.1.2")) {
+		t.Fatalf("unexpected local address order %v", got)
+	}
+	want := []GatewayRoute{
+		{Local: netip.MustParseAddr("192.168.1.2"), Gateway: netip.MustParseAddr("192.168.1.1"), Default: true},
+		{Local: netip.MustParseAddr("10.1.1.2"), Gateway: netip.MustParseAddr("10.1.1.1")},
+	}
+	if got := s.PrivateIPv4Gateways(); !slices.Equal(got, want) {
+		t.Fatalf("got routes %v, want %v", got, want)
 	}
 }
 

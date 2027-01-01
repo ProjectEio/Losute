@@ -49,10 +49,10 @@ func (p *profilePhoto) UnmarshalJSON(data []byte) error {
 
 // Persist user preferences only. Room keys and login credentials stay in memory.
 type preferences struct {
-	Nickname                      string       `json:",omitempty"`
-	Photo                         profilePhoto `json:",omitempty"`
-	AutoOpen, HideAvatar          bool
-	Port                          int
+	Nickname               string       `json:",omitempty"`
+	Photo                  profilePhoto `json:",omitempty"`
+	AutoOpen, HideAvatar   bool
+	Port                   int
 	STUNInterfaces, Wintun bool
 	LoopbackOnly           bool       `json:"-"` // Internal test fixture, never read from settings.
 	STUN                   serverList `json:",omitzero"`

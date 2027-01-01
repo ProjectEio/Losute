@@ -94,17 +94,24 @@ func (s *Session) recordAutoNAT1To1(plan *networkPlan, isUDP bool, view stun.Map
 	if !plan.setAutoNAT1To1(localIP, latest.Addr()) {
 		return
 	}
+	s.wakeUnconnectedIPv4(plan)
+}
+
+// Both a gateway lease target and a newly observed 1:1 mapping change the
+// candidates available to idle IPv4 paths. Ignore results from old plans.
+func (s *Session) wakeUnconnectedIPv4(plan *networkPlan) {
 	s.mu.Lock()
-	if s.plan.Load() == plan {
-		for _, p := range s.peers {
-			for _, name := range []string{"udp4", "tcp4"} {
-				if l := p.paths[name]; l != nil && l.out == nil {
-					l.changed.send()
-				}
+	defer s.mu.Unlock()
+	if s.plan.Load() != plan {
+		return
+	}
+	for _, p := range s.peers {
+		for _, name := range []string{"udp4", "tcp4"} {
+			if l := p.paths[name]; l != nil && l.out == nil {
+				l.changed.send()
 			}
 		}
 	}
-	s.mu.Unlock()
 }
 
 func (s *Session) resolvePrivateIPv4(plan *networkPlan, observed, remote netip.Addr) netip.Addr {
@@ -118,25 +125,7 @@ func (s *Session) resolvePrivateIPv4(plan *networkPlan, observed, remote netip.A
 		return addrs[0]
 	}
 	if s.opts.iceNet != nil {
-		if ifaces, err := s.opts.iceNet.Interfaces(); err == nil {
-			for _, iface := range ifaces {
-				addrs, err := iface.Addrs()
-				if err != nil {
-					continue
-				}
-				for _, a := range addrs {
-					ipNet, ok := a.(*net.IPNet)
-					if !ok {
-						continue
-					}
-					ip, ok := netip.AddrFromSlice(ipNet.IP)
-					if ok && ip.Unmap().Is4() && ip.Unmap().IsPrivate() {
-						return ip.Unmap()
-					}
-				}
-			}
-		}
-		return netip.Addr{}
+		return s.privateInterfaceIPv4()
 	}
 	// Dialing UDP queries the OS routing table without sending any datagram.
 	c, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(remote, 3478)))
@@ -147,6 +136,31 @@ func (s *Session) resolvePrivateIPv4(plan *networkPlan, observed, remote netip.A
 	ip := c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
 	if ip.Is4() && ip.IsPrivate() {
 		return ip
+	}
+	return netip.Addr{}
+}
+
+// An injected network owns its interfaces. Never fall back to a host route.
+func (s *Session) privateInterfaceIPv4() netip.Addr {
+	ifaces, err := s.opts.iceNet.Interfaces()
+	if err != nil {
+		return netip.Addr{}
+	}
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			network, ok := addr.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip, ok := netip.AddrFromSlice(network.IP.To4())
+			if ok && ip.IsPrivate() {
+				return ip
+			}
+		}
 	}
 	return netip.Addr{}
 }

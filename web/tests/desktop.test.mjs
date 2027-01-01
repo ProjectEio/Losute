@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { desktop } from './support/dashboard.mjs'
-import { network, withDiscovery } from './support/fixtures.mjs'
+import { invite, network, withDiscovery } from './support/fixtures.mjs'
 
 test('Windows keeps the desktop UI even in a narrow browser', async (t) => {
   const { page } = await desktop(t, null, { viewport: { width: 384, height: 788 } })
@@ -241,6 +241,25 @@ test('Keyboard navigation selects the correct member and Escape dismisses only t
   assert.equal(await page.getByRole('dialog').count(), 1)
   await page.keyboard.press('Escape')
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.deepEqual(posts, [])
+})
+
+test('Network settings follow an invitation issued while the dialog is open', async (t) => {
+  const room = network()
+  room.PublicSignal = 'opening'
+  const { page, button, posts, refresh } = await desktop(t, room)
+  await button('网络设置').click()
+  const dialog = page.getByRole('dialog', { name: '网络设置' })
+  assert.ok(await dialog.getByRole('button', { name: '正在申请入口…' }).isDisabled())
+
+  room.PublicSignal = 'ready'
+  room.Code = invite
+  await refresh()
+  const done = dialog.getByRole('button', { name: '完成' })
+  await done.waitFor()
+  assert.equal(await dialog.getByLabel('当前邀请码').inputValue(), invite)
+  await done.click()
+  await dialog.waitFor({ state: 'hidden' })
   assert.deepEqual(posts, [])
 })
 

@@ -67,6 +67,47 @@ func TestCompactTTL(t *testing.T) {
 	}
 }
 
+func TestIdenticalSnapshotAdvancesRevisionWithoutRebuilding(t *testing.T) {
+	now := time.Unix(100, 0)
+	var s Session
+	p := &peer{slot: 2, fullAt: now}
+	var tree route.Tree
+	snapshot := func(seq uint64, flags byte) []byte {
+		header := append(binary.BigEndian.AppendUint64(nil, seq), compactFlag|flags)
+		return tree.AppendTo(header)
+	}
+	s.readLinks(p, snapshot(1, 0), now)
+	if !s.routes.pending || p.advert.tableSeq != 1 {
+		t.Fatal("missing initial table")
+	}
+
+	s.routes.pending = false
+	next := now.Add(interval)
+	s.readLinks(p, snapshot(2, 0), next)
+	s.readLinks(p, snapshot(1, refreshFlag), next)
+	if s.routes.pending || p.advert.tableSeq != 2 || p.advert.tableAt != next {
+		t.Fatal("an unchanged table should only advance revision and freshness")
+	}
+	if p.fullAt != now {
+		t.Fatal("an old refresh request invalidated the last full reply")
+	}
+}
+
+func TestDecodeLinksRequiresExactFrame(t *testing.T) {
+	header := append(binary.BigEndian.AppendUint64(nil, 9), retainFlag|refreshFlag)
+	frame := binary.BigEndian.AppendUint64(header, 7)
+	update, ok := decodeLinks(frame)
+	if !ok || update.kind != retainFlag || !update.refresh || update.seq != 9 || update.base != 7 || len(update.payload) != 0 {
+		t.Fatalf("unexpected retained table %+v", update)
+	}
+	unknown := append(binary.BigEndian.AppendUint64(nil, 9), retainFlag|1)
+	for _, bad := range [][]byte{nil, frame[:len(frame)-1], append(frame, 0), binary.BigEndian.AppendUint64(unknown, 7)} {
+		if _, ok := decodeLinks(bad); ok {
+			t.Fatalf("accepted malformed announcement %x", bad)
+		}
+	}
+}
+
 func TestStableRouteUpdates(t *testing.T) {
 	start := time.Unix(1000, 0)
 	s := fullRoom(start)

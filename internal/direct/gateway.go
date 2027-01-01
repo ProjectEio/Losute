@@ -35,17 +35,7 @@ func (s *Session) discoverGateway(plan *networkPlan) {
 		return
 	}
 	plan.setGateway(target)
-	s.mu.Lock()
-	if s.plan.Load() == plan {
-		for _, p := range s.peers {
-			for _, name := range []string{"udp4", "tcp4"} {
-				if l := p.paths[name]; l != nil && l.out == nil {
-					l.changed.send()
-				}
-			}
-		}
-	}
-	s.mu.Unlock()
+	s.wakeUnconnectedIPv4(plan)
 }
 
 // An external address is another way to reach the same socket. Only

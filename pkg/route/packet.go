@@ -16,10 +16,9 @@ const maxWirePayload = MaxPayload + maxRelayOverhead
 const header = 13 // sequence, original size, K, M, shard index
 var ErrFrame = errors.New("invalid datagram or no direct path")
 
-// Matrices are read-only after construction. The wire format bounds the
-// dimensions and does not accept arbitrary dimensions.
-const maxShards = 6
+const maxShards = 6 // Up to six data shards and six parity shards per packet.
 
+// The encoder and decoder share these read-only matrices.
 var coders = func() [maxShards + 1][maxShards + 1]*fec.RSCoder {
 	var table [maxShards + 1][maxShards + 1]*fec.RSCoder
 	for k := 1; k <= maxShards; k++ {
