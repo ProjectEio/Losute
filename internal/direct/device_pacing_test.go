@@ -10,6 +10,27 @@ import (
 	"losute/pkg/route"
 )
 
+func TestAdmissionTimerReuse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var w admissionTimer
+		signal := make(notice, 1)
+		signal.send()
+		start := time.Now()
+		w.wait(interval, signal, t.Context().Done())
+		timer := w.timer
+		w.wait(2*interval, signal, t.Context().Done())
+		if w.timer != timer || time.Since(start) != 2*interval {
+			t.Fatal("stale timer wake or second allocation")
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		w.wait(interval, nil, ctx.Done())
+		if time.Since(start) != 2*interval {
+			t.Fatal("blocked on cancelled timer")
+		}
+	})
+}
+
 func pacingRoom(ctx context.Context, members int) (*Session, []*peer) {
 	s, links := benchmarkRoom(members, true, time.Now())
 	s.ctx = ctx

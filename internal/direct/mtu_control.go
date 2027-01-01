@@ -15,13 +15,13 @@ func (l *livePath) writeControl(data []byte) error {
 	if l.mtu.envelope == 0 {
 		return l.write(data)
 	}
-	if len(data) <= l.mtu.limit()+route.ShardHeader+wire.DataHeader {
+	if len(data) <= l.mtu.plainLimit() {
 		err := l.write(data)
 		if !errors.Is(err, errDatagramSize) {
 			return err
 		}
 		l.reduceMTU(len(data), time.Now())
-		if len(data) <= l.mtu.limit()+route.ShardHeader+wire.DataHeader {
+		if len(data) <= l.mtu.plainLimit() {
 			return nil // next heartbeat or mesh retry
 		}
 	}

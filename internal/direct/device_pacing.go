@@ -41,7 +41,7 @@ func (s *Session) dispatchDevice(d *roomDevice, slot byte, frame []byte) {
 			s.deferDevice(d, p, slot, frame, now)
 			return
 		}
-		if delay > 0 && !s.waitForAdmission(d, p, slot, d.ep.IP, now.Add(route.MaxQueue)) {
+		if delay > 0 && !s.waitForAdmission(d, p, slot, d.ep.IP, now.Add(route.MaxQueue), &d.wait) {
 			s.lan.view.AdapterDrops++
 			return
 		}
@@ -73,9 +73,10 @@ func (s *Session) drainDevice(d *roomDevice, p *peer, slot byte, ip [4]byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	q := p.pending
+	var wait admissionTimer
 	for q.size > 0 {
 		pkt := q.ring[q.head]
-		if !s.waitForAdmission(d, p, slot, ip, pkt.expires) || s.unicast(p, pkt.data) != nil {
+		if !s.waitForAdmission(d, p, slot, ip, pkt.expires, &wait) || s.unicast(p, pkt.data) != nil {
 			s.lan.view.AdapterDrops++
 		}
 		q.ring[q.head] = deviceFrame{}
@@ -85,9 +86,28 @@ func (s *Session) drainDevice(d *roomDevice, p *peer, slot byte, ip [4]byte) {
 	p.pending = nil
 }
 
+// A device reader and each independent drain own their timer. No timer is
+// allocated until a packet actually has to wait for serialization or space.
+type admissionTimer struct{ timer *time.Timer }
+
+func (w *admissionTimer) wait(delay time.Duration, space notice, done <-chan struct{}) {
+	if w.timer == nil {
+		w.timer = time.NewTimer(delay)
+	} else {
+		w.timer.Reset(delay)
+	}
+	select {
+	case <-w.timer.C:
+		return
+	case <-space:
+	case <-done:
+	}
+	w.timer.Stop()
+}
+
 // Never carry a deferred packet across a device or address change. A
 // notification is only a hint: the next hop may have changed while waiting.
-func (s *Session) waitForAdmission(d *roomDevice, p *peer, slot byte, ip [4]byte, until time.Time) bool {
+func (s *Session) waitForAdmission(d *roomDevice, p *peer, slot byte, ip [4]byte, until time.Time, wait *admissionTimer) bool {
 	// Wait once for serialization. Competing relay writes must not restart
 	// this wait forever: the pacer can reassign work or reject it atomically.
 	paced := false
@@ -102,11 +122,7 @@ func (s *Session) waitForAdmission(d *roomDevice, p *peer, slot byte, ip [4]byte
 		}
 		paced = space == nil
 		s.mu.Unlock()
-		select {
-		case <-s.ctx.Done():
-		case <-space:
-		case <-time.After(min(delay, until.Sub(now))):
-		}
+		wait.wait(min(delay, until.Sub(now)), space, s.ctx.Done())
 		s.mu.Lock()
 	}
 	return false

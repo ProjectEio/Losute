@@ -2,6 +2,7 @@ package direct
 
 import (
 	"encoding/binary"
+	"errors"
 	"time"
 
 	"losute/internal/direct/wire"
@@ -13,14 +14,8 @@ func (l *livePath) heartbeat(tick *time.Ticker) error {
 	now := time.Now()
 	l.syncMTU()
 	frameBytes := l.controller.CheckSize(now)
-	if l.mtu.envelope != 0 {
-		frameBytes = min(frameBytes, l.mtu.limit()+route.ShardHeader)
-	}
 	wasUp := l.beats.Sample.Up
 	seq := l.beats.Ping(now, frameBytes > 0)
-	if frameBytes > 0 {
-		l.checkSeq = seq
-	}
 	if wasUp && !l.beats.Sample.Up {
 		l.path.mtuEpoch.Add(1)
 		l.syncMTU()
@@ -49,8 +44,7 @@ func (l *livePath) heartbeat(tick *time.Ticker) error {
 	s.mu.Unlock()
 
 	// Keep feedback ahead of bulk profile updates on the writer.
-	l.packet = wire.PadPing(b, frameBytes)
-	if err := l.writeControl(l.packet); err != nil {
+	if err := l.writePing(b, seq, frameBytes, now); err != nil {
 		return err
 	}
 	if err := l.probeMTU(now); err != nil {
@@ -65,6 +59,33 @@ func (l *livePath) heartbeat(tick *time.Ticker) error {
 		}
 	}
 	return nil
+}
+
+// An ordinary pong must never clear a payload stall. Only arm checkSeq
+// after the full check was accepted by the socket.
+func (l *livePath) writePing(b []byte, seq uint64, frameBytes int, now time.Time) error {
+	l.packet = b
+	if frameBytes == 0 {
+		return l.writeControl(b)
+	}
+	if l.mtu.envelope != 0 {
+		frameBytes = min(frameBytes, l.mtu.limit()+route.ShardHeader)
+	}
+	if l.mtu.envelope == 0 || len(b) <= l.mtu.plainLimit() {
+		l.packet = wire.PadPing(b, frameBytes)
+		err := l.write(l.packet)
+		if err == nil {
+			l.checkSeq = seq
+			return nil
+		}
+		if !errors.Is(err, errDatagramSize) {
+			return err
+		}
+		l.reduceMTU(len(l.packet), now)
+	}
+	l.beats.Unpad()
+	l.checkSeq = 0
+	return l.writeControl(b)
 }
 
 // Allow short outages to heal. Never discard the last authenticated

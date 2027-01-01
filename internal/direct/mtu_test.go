@@ -2,6 +2,7 @@ package direct
 
 import (
 	"bytes"
+	"encoding/binary"
 	"slices"
 	"testing"
 	"time"
@@ -18,7 +19,11 @@ func convergeMTU(t *testing.T, m *pathMTU, capacity int, now time.Time) time.Tim
 	for range 64 {
 		n := m.probe(now, interval)
 		if n == 0 {
-			if m.low != min(capacity, m.maximum()) || m.token != 0 || m.high != m.low {
+			want := min(capacity, m.maximum())
+			if capacity >= ethernetMTU && capacity < m.maximum() {
+				want = ethernetMTU
+			}
+			if m.low != want || m.token != 0 || m.high != m.low {
 				t.Fatalf("capacity %d: %+v", capacity, m)
 			}
 			if m.limit()+route.ShardHeader+wire.DataHeader+m.envelope != m.low {
@@ -60,6 +65,31 @@ func TestMTURevalidate(t *testing.T) {
 		t.Fatalf("local size error: %+v", m)
 	}
 	convergeMTU(t, &m, 1242, time.Unix(1200, 0))
+}
+
+func TestMTUEthernetStopsAfterFullFrame(t *testing.T) {
+	m := newPathMTU(false, 28, 0)
+	now := time.Unix(20, 0)
+	for _, size := range []int{ipv6Floor, ethernetMTU} {
+		n := m.probe(now, interval)
+		if n+m.envelope != size || !m.confirm(n, m.token, now) {
+			t.Fatal("unexpected search target", size)
+		}
+	}
+	for range mtuAttempts {
+		if m.probe(now, interval)+m.envelope != m.maximum() {
+			t.Fatal("unexpected jumbo target")
+		}
+		now = m.deadline
+	}
+	if m.probe(now, interval) != 0 || m.low != ethernetMTU || m.due.IsZero() {
+		t.Fatal("kept probing above Ethernet MTU")
+	}
+	now = m.due
+	n := m.probe(now, interval)
+	if m.token == 0 || !m.confirm(n, m.token, now) || m.confirm(n, 0, now) {
+		t.Fatal("idle token acknowledged a completed probe")
+	}
 }
 
 func TestMTUAcks(t *testing.T) {
@@ -112,7 +142,8 @@ func (c *mtuSocket) Write(payload []byte) (int, error) {
 
 func (c *mtuSocket) Close() error { return nil }
 
-func TestMTUShortWriteAndMigration(t *testing.T) {
+func limitedMTULink(t *testing.T) (*livePath, *mtuSocket) {
+	t.Helper()
 	opts := Options{Name: "a", LoopbackOnly: true, Networks: []ice.NetworkType{ice.NetworkTypeUDP4}}
 	s := testSession(t, opts)
 	opts.Name = "b"
@@ -123,6 +154,34 @@ func TestMTUShortWriteAndMigration(t *testing.T) {
 	path4.sample = route.Sample{Name: "udp4", Up: true, ShardBytes: m.limit()}
 	c := &mtuSocket{maxBytes: ipv4Floor - ipv4Header - udpHeader}
 	link := livePath{room: s, peer: p, path: path4, network: "udp4", conn: c, mtu: m, beats: heartbeat.New(time.Now(), path4.sample)}
+	return &link, c
+}
+
+func TestMTUPaddedPingLocalRefusal(t *testing.T) {
+	link, c := limitedMTULink(t)
+	now := time.Now()
+	seq := link.beats.Ping(now, true)
+	plain := binary.BigEndian.AppendUint64([]byte{wire.Ping}, seq)
+	plain = append(plain, make([]byte, wire.ReportSize)...)
+	if err := link.writePing(plain, seq, link.mtu.limit(), now); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.frames) != 1 || link.checkSeq != 0 {
+		t.Fatal("missed heartbeat or armed payload recovery")
+	}
+	got, err := link.peer.pair.Open(nil, nil, c.frames[0], nil)
+	if err != nil || !bytes.Equal(got, plain) {
+		t.Fatal("ordinary heartbeat did not keep its original report and sequence")
+	}
+	link.beats.Ping(now.Add(2*time.Second), false)
+	if link.beats.Sample.Loss == 0 {
+		t.Fatal("ordinary ping still marked as padded")
+	}
+}
+
+func TestMTUShortWriteAndMigration(t *testing.T) {
+	link, c := limitedMTULink(t)
+	p, path4, m := link.peer, link.path, link.mtu
 	data := make([]byte, meshChunk+13)
 	data[0] = wire.Sync
 	if err := link.writeControl(data); err != nil {

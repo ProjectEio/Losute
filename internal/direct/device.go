@@ -16,6 +16,7 @@ type roomDevice struct {
 	mapper  *loopback.Device
 	inject  chan injection
 	changed notice
+	wait    admissionTimer // owned by readDevice
 }
 
 type injection struct {

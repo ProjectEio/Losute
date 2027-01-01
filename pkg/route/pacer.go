@@ -88,39 +88,33 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	}
 	size := len(data) + FrameOverhead
 	s.observe(now, size)
-	slots, available := p.writerSlots(freeSlots)
-	minData, fallback := p.shardCounts(len(data), slots, available)
+	p.limitDrainRate(s.demand)
+	capacity, spare := p.capacity()
+	admission := now.Add(s.admissionWindow(size, capacity, p.draining))
+	slots, available := s.writerSlots(p.Paths, freeSlots, admission)
+	minData, protected := p.shardCounts(len(data), slots, available)
 	if available < minData {
 		return nil, ErrBusy
 	}
 	if p.M > 0 || p.Duplicate {
-		p.K = max(p.K, fallback)
+		p.K = max(p.K, protected)
 	}
 	if available < p.K {
 		p.dropRedundancy()
 	}
 	p.K = max(p.K, minData)
-	p.limitDrainRate(s.demand)
-	capacity, spare := p.capacity()
 	if (p.K > minData || p.M != 0 || p.Duplicate) && p.shedRepairs(seq, len(data), s.demand, spare) {
 		p.dropRedundancy()
 		p.K = minData
 	}
-	admission := now.Add(s.admissionWindow(size, capacity, p.draining))
 	if len(p.Paths) == 1 && p.K == minData && p.M == 0 && p.Ceiling == 0 && p.Paths[0].Name == p.Primary {
 		return s.singleWriter(batch, &p, now, admission, seq, data)
 	}
 	packets, err := s.schedule(batch, &p, now, admission, seq, data, slots)
+	// Only optional protection can be discarded after admission.
 	if errors.Is(err, ErrBusy) && p.K > minData {
 		p.dropRedundancy()
 		p.K = minData
-		packets, err = s.schedule(batch, &p, now, admission, seq, data, slots)
-	}
-	// Failed drafts commit no reservations. A busy wide path can still
-	// hand the whole datagram to a smaller path before encoding it.
-	if errors.Is(err, ErrBusy) && fallback > minData && available >= fallback {
-		p.dropRedundancy()
-		p.K = fallback
 		return s.schedule(batch, &p, now, admission, seq, data, slots)
 	}
 	return packets, err
@@ -149,13 +143,21 @@ func (p *Plan) shardCounts(size int, slots [maxPaths]int, available int) (int, i
 	return (size + limit - 1) / limit, (size + common - 1) / common
 }
 
-// Snapshot each writer only once. The fallback uses the same slots as
-// the initial reservation, even if a transport drains in the meantime.
-func (p *Plan) writerSlots(free func(string) int) (slots [maxPaths]int, available int) {
-	for i := range p.Paths {
+// Decide which writers can start in time before picking the shard width.
+// A wide but busy primary must not force a second MTU layout attempt.
+func (s *Pacer) writerSlots(paths []Sample, free func(string) int, admission time.Time) (slots [maxPaths]int, available int) {
+	for i := range paths {
 		n := len(Batch{})
 		if free != nil {
-			n = free(p.Paths[i].Name)
+			n = free(paths[i].Name)
+		}
+		if len(paths) > 1 {
+			for _, r := range s.paths {
+				if r.name == paths[i].Name && r.next.After(admission) {
+					n = 0
+					break
+				}
+			}
 		}
 		slots[i] = n
 		available += max(0, n)

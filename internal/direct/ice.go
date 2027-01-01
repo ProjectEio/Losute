@@ -114,7 +114,8 @@ func (l *livePath) read(incoming chan<- []byte, done <-chan struct{}) {
 func (l *livePath) run(out <-chan route.Packet) {
 	done := make(chan struct{})
 	defer close(done)
-	incoming := make(chan []byte, 64)
+	// Absorb a full writer burst before backpressuring the socket reader.
+	incoming := make(chan []byte, writerSlots)
 	l.room.workers.Go(func() { l.read(incoming, done) })
 	l.period = interval
 	tick := time.NewTicker(l.period)

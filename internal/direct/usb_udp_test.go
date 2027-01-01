@@ -20,6 +20,13 @@ import (
 	"losute/pkg/tunnel"
 )
 
+// A late connection still gets the full message and MTU verification period.
+const (
+	usbUDPSetup    = 56 * time.Second
+	usbUDPTransfer = 20 * time.Second
+	usbUDPCleanup  = 4 * time.Second
+)
+
 // Only the initial directory crosses USB. No data socket or ICE candidate
 // is forwarded. Leave the user's dashboard and existing room untouched.
 func TestUSBNativeUDP4(t *testing.T) {
@@ -38,9 +45,9 @@ func testUSBNativeUDP(t *testing.T, network ice.NetworkType) {
 		t.Skip("opt in to native phone test")
 	}
 	opts := Options{Name: "desktop", Networks: []ice.NetworkType{network}, STUN: stun.DefaultUDPServers, STUNInterfaces: true}
-	timeout := 60 * time.Second
-	if phone {
-		timeout -= 4 * time.Second
+	timeout := usbUDPSetup + usbUDPTransfer + usbUDPCleanup
+	if !phone {
+		timeout += usbUDPCleanup
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
@@ -72,7 +79,7 @@ func testUSBNativeUDP(t *testing.T, network ice.NetworkType) {
 			t.Error("remove reverse")
 		}
 	}()
-	cmd := exec.CommandContext(ctx, adb, "-d", "shell", "-T", bin, "-test.run", "^"+t.Name()+"$", "-test.timeout", "59s", "-test.v")
+	cmd := exec.CommandContext(ctx, adb, "-d", "shell", "-T", bin, "-test.run", "^"+t.Name()+"$", "-test.timeout", (timeout - time.Second).String(), "-test.v")
 	cmd.Stdin = strings.NewReader(s.Status().Code + "\n")
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
@@ -101,6 +108,8 @@ func usbMessage(network string, phone bool, seq int) string {
 
 func watchUDP(t *testing.T, s *Session, phone bool, network string) {
 	start := time.Now()
+	phase := time.NewTimer(usbUDPSetup)
+	defer phase.Stop()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	var last string
@@ -120,7 +129,12 @@ func watchUDP(t *testing.T, s *Session, phone bool, network string) {
 	for {
 		select {
 		case <-s.ctx.Done():
-			t.Fatalf("udp-test timed out sent=%d received=%d", sent, total-len(pending))
+			t.Fatal("udp-test session stopped", s.ctx.Err())
+		case <-phase.C:
+			if since.IsZero() {
+				t.Fatal("udp-test setup timed out")
+			}
+			t.Fatalf("udp-test transfer timed out sent=%d received=%d", sent, total-len(pending))
 		case now := <-tick.C:
 			v := s.Status()
 			if len(v.Peers) != 1 || len(v.Peers[0].ICE) != 1 {
@@ -144,6 +158,7 @@ func watchUDP(t *testing.T, s *Session, phone bool, network string) {
 			}
 			if since.IsZero() {
 				since = now
+				phase.Reset(usbUDPTransfer)
 			}
 			if sent < total && now.Sub(lastSent) >= 250*time.Millisecond {
 				if s.SendMessage(p.ID, usbMessage(network, phone, sent)) == nil {

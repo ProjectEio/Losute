@@ -48,11 +48,15 @@ func (m *pathMTU) limit() int {
 	if m.envelope == 0 {
 		return 0
 	}
+	return m.plainLimit() - wire.DataHeader - route.ShardHeader
+}
+
+func (m *pathMTU) plainLimit() int {
 	size := m.low
 	if size == 0 {
 		size = min(ipv6Floor, m.target)
 	}
-	return size - m.envelope - wire.DataHeader - route.ShardHeader
+	return size - m.envelope
 }
 
 // The ordinary heartbeat has its own sequence, loss accounting and timeout.
@@ -106,6 +110,11 @@ func (m *pathMTU) reject(now time.Time) {
 	}
 	m.token, m.attempts = 0, 0
 	m.high = m.target - 1
+	// Above Ethernet MTU only a full virtual packet eliminates another
+	// shard for maximum-sized traffic. Skip the intermediate probes.
+	if m.low >= ethernetMTU {
+		m.high = m.low
+	}
 	m.selectTarget(now)
 }
 

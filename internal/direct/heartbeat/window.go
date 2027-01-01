@@ -157,3 +157,9 @@ func (m *Window) Ping(now time.Time, padded bool) uint64 {
 	m.pending[m.seq%flightSlots] = flight{sent: elapsed, padded: padded, waiting: true}
 	return m.seq
 }
+
+// Unpad records that the writer sent the current ping without the refused
+// payload check. Its reply and timeout count as normal heartbeat feedback.
+func (m *Window) Unpad() {
+	m.pending[m.seq%flightSlots].padded = false
+}

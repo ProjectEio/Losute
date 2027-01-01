@@ -52,11 +52,11 @@ function Test-LosuteUsb([string]$Package, [string]$Filter) {
             go test -tags usbtest -count=1 -timeout=60s -run '^TestUSBNetwork$' -v ./internal/direct
             if ($NativeUDP4) {
                 $env:LOSUTE_USB_UDP4 = '1'
-                go test -tags usbtest -count=1 -timeout=75s -run '^TestUSBNativeUDP4$' -v ./internal/direct
+                go test -tags usbtest -count=1 -timeout=90s -run '^TestUSBNativeUDP4$' -v ./internal/direct
             }
             if ($NativeUDP6) {
                 $env:LOSUTE_USB_UDP6 = '1'
-                go test -tags usbtest -count=1 -timeout=75s -run '^TestUSBNativeUDP6$' -v ./internal/direct
+                go test -tags usbtest -count=1 -timeout=90s -run '^TestUSBNativeUDP6$' -v ./internal/direct
             }
             if ($NativeTCP6) {
                 $env:LOSUTE_USB_NATIVE6 = '1'
