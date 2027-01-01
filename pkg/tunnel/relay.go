@@ -37,22 +37,25 @@ func connectRelay(ctx context.Context, endpoint, host, token string, port int) (
 	headers := http.Header{}
 	headers.Set("Authorization", "tunnel "+token)
 	headers.Set("X-Tunnels-Host-Process-Id", host)
-	ws, _, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: apiClient, HTTPHeader: headers, Subprotocols: []string{relayProtocol}})
+	ws, resp, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: apiClient, HTTPHeader: headers, Subprotocols: []string{relayProtocol}})
+	if resp != nil && resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	if err != nil {
 		return nil, err
 	}
 	if ws.Subprotocol() != relayProtocol {
-		ws.CloseNow()
+		_ = ws.CloseNow()
 		return nil, errRelay
 	}
 	conn := websocket.NetConn(ctx, ws, websocket.MessageBinary)
 	r := relay{conn: conn, in: bufio.NewReader(conn), port: uint32(port)}
 	if err = r.register(token); err != nil {
-		ws.CloseNow()
+		_ = ws.CloseNow()
 		return nil, err
 	}
 	return func() error {
-		defer ws.CloseNow()
+		defer func() { _ = ws.CloseNow() }()
 		return r.serve(ctx)
 	}, nil
 }

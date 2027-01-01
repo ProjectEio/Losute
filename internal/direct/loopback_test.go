@@ -226,7 +226,7 @@ func TestLoopbackMultipleMembers(t *testing.T) {
 	all[1].Close()
 	waitFor(t, func() bool { return server.Status().ActiveServices == 1 })
 	locals[0].SetReadDeadline(time.Now().Add(2 * time.Second))
-	if n, err := locals[0].Read(make([]byte, 1)); n != 0 || err != io.EOF {
+	if n, err := locals[0].Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
 		t.Fatalf("departed member still connected: n=%d err=%v", n, err)
 	}
 	check(1, "still connected")

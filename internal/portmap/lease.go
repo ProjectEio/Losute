@@ -64,7 +64,7 @@ func Route(gateway netip.Addr) (netip.Addr, error) {
 	if err != nil {
 		return netip.Addr{}, err
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	ip := c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
 	if !ip.IsPrivate() || ip == gateway {
 		return netip.Addr{}, errors.New("gateway must be reachable from a local private IPv4 interface")
@@ -123,7 +123,7 @@ func (l *Lease) update(ctx context.Context, lifetime uint32) error {
 	if err != nil {
 		return err
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 	if ctx.Err() != nil {

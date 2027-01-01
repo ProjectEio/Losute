@@ -95,7 +95,7 @@ func (w *World) AddNode(cfg NATConfig) *VirtualConn {
 		vc.tcp.conn = vc
 	}
 	if w.closed.Load() {
-		vc.Close()
+		_ = vc.Close()
 		return vc
 	}
 	w.routersByIP[cfg.PublicIP] = r
@@ -180,7 +180,7 @@ func (w *World) sendFromRouter(srcRouter *natRouter, payload []byte, dstAddr net
 
 	var dstIP net.IP
 	var dstPort int
-	isUDP := true
+	var isUDP bool
 	switch a := dstAddr.(type) {
 	case *net.UDPAddr:
 		dstIP, dstPort, isUDP = a.IP, a.Port, true

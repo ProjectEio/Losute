@@ -139,9 +139,9 @@ func (l *livePath) transmit(pkt route.Packet) error {
 		return nil
 	}
 	l.serial++
-	b := binary.BigEndian.AppendUint64(append(l.packet[:0], kindData), l.serial)
-	b = binary.BigEndian.AppendUint64(b, uint64(now.UnixMicro()))
-	l.packet = append(b, pkt.Frame...)
+	l.packet = binary.BigEndian.AppendUint64(append(l.packet[:0], kindData), l.serial)
+	l.packet = binary.BigEndian.AppendUint64(l.packet, uint64(now.UnixMicro()))
+	l.packet = append(l.packet, pkt.Frame...)
 	if err := l.write(l.packet); err != nil {
 		return err
 	}

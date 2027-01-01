@@ -35,17 +35,16 @@ func predictPorts(basePort uint16, delta int, total int, stride int, seed uint64
 	}
 	var seen [1024]uint64 // 65536-bit membership bitmap
 	ports = make([]uint16, 0, total)
-	add := func(p uint16) bool {
+	add := func(p uint16) {
 		if p < 1024 || len(ports) >= total {
-			return false
+			return
 		}
 		word, bit := p>>6, uint64(1)<<(p&63)
 		if seen[word]&bit != 0 {
-			return false
+			return
 		}
 		seen[word] |= bit
 		ports = append(ports, p)
-		return true
 	}
 
 	if delta != 0 && delta >= -32 && delta <= 32 {

@@ -162,7 +162,7 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 
 	keepBase = true
 	release()
-	defer res.conn.Close()
+	defer func() { _ = res.conn.Close() }()
 	return s.activatePath(p, l, ice.NetworkTypeUDP4, gen, start, res.conn, res.rttMS, res.localType, res.remoteType)
 }
 

@@ -1,6 +1,7 @@
 package route
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -87,7 +88,7 @@ func TestPacingAndAdmission(t *testing.T) {
 	rejected := false
 	for seq := range 12 {
 		pkts, err := s.Schedule(plan, now, uint64(seq+1), make([]byte, 600))
-		if err == ErrBusy {
+		if errors.Is(err, ErrBusy) {
 			rejected = true
 			break
 		}

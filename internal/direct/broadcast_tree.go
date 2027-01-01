@@ -106,13 +106,13 @@ func (g *groupPlan) attach(slot, parent byte) {
 func (s *Session) planGroup() groupPlan {
 	var plan groupPlan
 	self := s.lan.prefix[3]
-	for _, p := range s.lan.bySlot {
+	for _, p := range &s.lan.bySlot {
 		if p != nil && p.Plan.Primary != "" && p.selected.Via == "" {
 			plan.recipients.add(p.slot)
 			plan.attach(p.slot, self)
 		}
 	}
-	for _, p := range s.lan.bySlot {
+	for _, p := range &s.lan.bySlot {
 		if p == nil || p.selected.Via == "" {
 			continue
 		}

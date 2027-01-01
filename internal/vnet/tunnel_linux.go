@@ -58,14 +58,14 @@ func (d *tunnel) SetIP(ip [4]byte) error {
 		return errors.New("网络隧道启动失败，请检查系统授权")
 	}
 	if err := unix.SetNonblock(fd, true); err != nil {
-		unix.Close(fd)
+		_ = unix.Close(fd)
 		return err
 	}
 	old := d.fd
 	d.fd = fd
 	if old >= 0 {
 		d.wake()
-		unix.Close(old)
+		_ = unix.Close(old)
 	}
 	return nil
 }
@@ -124,11 +124,11 @@ func (d *tunnel) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.fd >= 0 {
-		unix.Close(d.fd)
+		_ = unix.Close(d.fd)
 		d.fd = -1
 	}
 	if d.event >= 0 {
-		unix.Close(d.event)
+		_ = unix.Close(d.event)
 		d.event = -1
 	}
 }

@@ -25,7 +25,7 @@ func (s *Session) Status() Status {
 	}
 	// The switch index already gives a stable numeric IP order.
 	space := s.viewSpace()
-	for _, p := range s.lan.bySlot {
+	for _, p := range &s.lan.bySlot {
 		if p != nil {
 			v.Peers = append(v.Peers, s.peerView(p, now, &space))
 		}
@@ -52,7 +52,7 @@ type viewSpace struct {
 
 func (s *Session) viewSpace() viewSpace {
 	samples, checks, hops := 0, 0, 0
-	for _, p := range s.lan.bySlot {
+	for _, p := range &s.lan.bySlot {
 		if p == nil {
 			continue
 		}

@@ -19,7 +19,7 @@ func UseSystemProxy() {
 	if err != nil {
 		return
 	}
-	defer k.Close()
+	defer func() { _ = k.Close() }()
 	if enabled, _, err := k.GetIntegerValue("ProxyEnable"); err != nil || enabled == 0 {
 		return
 	}

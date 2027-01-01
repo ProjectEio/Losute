@@ -44,7 +44,7 @@ func (s *Session) openTCP4(p *peer, l *path, gen int, localUser, remoteUser stri
 	if b == nil {
 		return none, "tcp-no-map"
 	}
-	defer b.Close()
+	defer func() { _ = b.Close() }()
 	if ctx.Err() != nil {
 		return none, "restart"
 	}

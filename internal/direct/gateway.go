@@ -33,7 +33,7 @@ func (s *Session) gatewayCandidate(ctx context.Context, p *peer, l *path, user s
 		close(done)
 		return
 	}
-	defer lease.Close()
+	defer func() { _ = lease.Close() }()
 	c, err := mappedCandidate(n, lease.External)
 	s.mu.Lock()
 	frozen := l.local.User != user || l.local.Complete

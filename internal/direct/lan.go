@@ -97,7 +97,7 @@ func (s *Session) indexRoom(self record) {
 		l.bySlot[p.slot] = p
 	}
 	var removed, added targets
-	for slot, p := range old {
+	for slot, p := range &old {
 		if p == l.bySlot[slot] {
 			continue
 		}

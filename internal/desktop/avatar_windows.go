@@ -40,7 +40,7 @@ func Avatar() []byte {
 	if err != nil {
 		return nil
 	}
-	defer key.Close()
+	defer func() { _ = key.Close() }()
 	public, err := windows.KnownFolderPath(windows.FOLDERID_Public, 0)
 	if err != nil {
 		return nil
@@ -50,7 +50,7 @@ func Avatar() []byte {
 	if err != nil {
 		return nil
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 	for _, k := range []string{"Image192", "Image96", "Image240", "Image200", "Image448", "Image64", "Image48", "Image40", "Image32"} {
 		path, _, err := key.GetStringValue(k)
 		if err != nil {

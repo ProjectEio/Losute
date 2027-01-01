@@ -97,13 +97,13 @@ func openAdapter(ctx context.Context, e Endpoint, mtu int) (Device, error) {
 	}
 	ring, err := handle.StartSession(1 << 20)
 	if err != nil {
-		handle.Close()
+		_ = handle.Close()
 		return nil, err
 	}
 	wait, err := newReadWait(ctx, ring.ReadWaitEvent())
 	if err != nil {
 		ring.End()
-		handle.Close()
+		_ = handle.Close()
 		return nil, err
 	}
 	d := &adapter{handle, ring, wait}
@@ -164,7 +164,7 @@ func (d *adapter) Write(b []byte) error {
 func (d *adapter) Close() {
 	d.readable.close()
 	d.ring.End()
-	d.handle.Close()
+	_ = d.handle.Close()
 }
 
 // One event belongs to Wintun, the other to the room. A quiet interface

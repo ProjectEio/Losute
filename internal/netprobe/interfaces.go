@@ -42,7 +42,7 @@ func routeSource(v6 bool) netip.Addr {
 	if err != nil {
 		return netip.Addr{}
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	return c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
 }
 

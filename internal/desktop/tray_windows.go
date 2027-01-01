@@ -60,12 +60,12 @@ func wide(s string) *uint16 {
 func Claim() (func(), bool, error) {
 	handle, err := windows.CreateMutex(nil, false, wide("Local\\Losute.Desktop.1"))
 	if err == nil {
-		return func() { windows.CloseHandle(handle) }, true, nil
+		return func() { _ = windows.CloseHandle(handle) }, true, nil
 	}
 	if !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
 		return nil, false, err
 	}
-	windows.CloseHandle(handle)
+	_ = windows.CloseHandle(handle)
 	for range 60 {
 		if hwnd := win.FindWindow(wide(className), nil); hwnd != 0 {
 			if win.PostMessage(hwnd, activate, 0, 0) != 0 {

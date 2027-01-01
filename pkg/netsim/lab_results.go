@@ -74,7 +74,7 @@ func (r *Results) Add(l *Lab) {
 		r.Switches += e.Switches
 		r.Recovered += e.Recovered
 		r.WireBytes += e.WireBytes
-		for i, n := range e.latency {
+		for i, n := range &e.latency {
 			r.hist[i] += n
 		}
 	}
@@ -85,7 +85,7 @@ func (r *Results) Percentile(q float64) int {
 		return 0
 	}
 	rank := max(1, min(total, int(math.Ceil(q*float64(total)))))
-	for i, n := range r.hist {
+	for i, n := range &r.hist {
 		rank -= n
 		if rank <= 0 {
 			return i

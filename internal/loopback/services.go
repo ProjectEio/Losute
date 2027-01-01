@@ -88,7 +88,7 @@ func (d *Device) acceptTCP(r *tcp.ForwarderRequest) {
 		return
 	}
 	peer := gonet.NewTCPConn(&queue, ep)
-	defer peer.Close()
+	defer func() { _ = peer.Close() }()
 	pipe(f.ctx, peer, local)
 }
 
@@ -109,7 +109,7 @@ func (d *Device) acceptUDP(r *udp.ForwarderRequest) bool {
 	go func() {
 		defer d.finish(f)
 		peer := gonet.NewUDPConn(&queue, ep)
-		defer peer.Close()
+		defer func() { _ = peer.Close() }()
 		local, err := f.dial("udp4", id.Local.Port())
 		if err != nil {
 			return
@@ -132,8 +132,8 @@ func duplex(ctx context.Context, a, b net.Conn, transfer func(dst, src net.Conn,
 func pumpDatagrams(ctx context.Context, a, b net.Conn, mtu int) {
 	renew := func() {
 		expiry := time.Now().Add(udpIdle)
-		a.SetReadDeadline(expiry)
-		b.SetReadDeadline(expiry)
+		_ = a.SetReadDeadline(expiry)
+		_ = b.SetReadDeadline(expiry)
 	}
 	renew()
 	duplex(ctx, a, b, func(dst, src net.Conn, closeBoth func()) {

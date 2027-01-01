@@ -150,7 +150,7 @@ func verifyTrial(t *testing.T, l *Lab) Results {
 		t.Fatal("incorrect final drain")
 	}
 	var count int
-	for _, n := range r.hist {
+	for _, n := range &r.hist {
 		count += n
 	}
 	if count != r.Received {

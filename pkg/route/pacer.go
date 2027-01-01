@@ -149,7 +149,7 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 		admission = now.Add(min(MaxQueue, max(6*time.Millisecond, gap)))
 	}
 	packets, err := s.schedule(batch, &p, now, admission, seq, data, slots)
-	if err == ErrBusy && p.K > minData {
+	if errors.Is(err, ErrBusy) && p.K > minData {
 		p.dropRedundancy()
 		p.K = minData
 		return s.schedule(batch, &p, now, admission, seq, data, slots)

@@ -97,7 +97,7 @@ func (b *Binding) Observe(ctx context.Context, server string) (netip.AddrPort, n
 	if err != nil {
 		return netip.AddrPort{}, netip.AddrPort{}, err
 	}
-	defer other.Close()
+	defer func() { _ = other.Close() }()
 	dst := other.Server()
 	if dst.Addr() == b.Server().Addr() {
 		return dst, netip.AddrPort{}, errors.New("same STUN host")

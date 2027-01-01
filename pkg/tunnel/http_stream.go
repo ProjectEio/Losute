@@ -26,7 +26,7 @@ type httpStream struct {
 	done   chan struct{}
 }
 
-func (s *httpStream) close() { s.Conn.Close(); close(s.done) }
+func (s *httpStream) close() { _ = s.Close(); close(s.done) }
 
 func (r *relay) finishStream(s *httpStream) {
 	s.finish.Do(func() { _ = r.reply(97, s.peer) })
@@ -78,7 +78,7 @@ func (r *relay) open(ctx context.Context, b []byte, id uint32, full bool) (*http
 func (r *relay) respond(s *httpStream) {
 	defer func() {
 		s.exited.Store(true)
-		s.Conn.Close()
+		_ = s.Close()
 		r.finishStream(s)
 	}()
 	buf := make([]byte, 9+s.packet)

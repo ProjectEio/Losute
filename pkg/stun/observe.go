@@ -2,6 +2,7 @@ package stun
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"time"
@@ -50,7 +51,8 @@ func Observe(ctx context.Context, conn net.PacketConn, servers []netip.AddrPort,
 			if ctx.Err() != nil {
 				return out, ctx.Err()
 			}
-			if e, ok := err.(net.Error); ok && e.Timeout() {
+			var e net.Error
+			if errors.As(err, &e) && e.Timeout() {
 				break
 			}
 			return out, err

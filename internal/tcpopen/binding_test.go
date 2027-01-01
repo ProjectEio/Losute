@@ -67,7 +67,7 @@ func TestBindingReusesSTUNSourceForPeer(t *testing.T) {
 			}
 		}
 		buf := make([]byte, 1)
-		if n, err := c.Read(buf); n != 0 || err != io.EOF {
+		if n, err := c.Read(buf); n != 0 || !errors.Is(err, io.EOF) {
 			return errors.New("peer traffic leaked to discovery socket")
 		}
 		return nil
@@ -82,7 +82,7 @@ func TestBindingReusesSTUNSourceForPeer(t *testing.T) {
 	if b.Mapped() != netip.MustParseAddrPort("192.0.2.1:45678") || b.Local() != <-observation {
 		t.Fatal("unexpected TCP mapping")
 	}
-	for _, bad := range []netip.AddrPort{b.Local(), b.Mapped(), stunAddr, netip.AddrPort{}, netip.MustParseAddrPort("127.0.0.1:80")} {
+	for _, bad := range []netip.AddrPort{b.Local(), b.Mapped(), stunAddr, {}, netip.MustParseAddrPort("127.0.0.1:80")} {
 		if c, err := b.Dial(ctx, bad, nil); err == nil {
 			c.Close()
 			t.Fatalf("allowed invalid destination %v", bad)
@@ -157,7 +157,7 @@ func TestDiscoveryCancellationClosesSocket(t *testing.T) {
 		}
 		cancel()
 		_, err := c.Read(make([]byte, 1))
-		if err != io.EOF {
+		if !errors.Is(err, io.EOF) {
 			return errors.New("did not release cancelled socket")
 		}
 		return nil

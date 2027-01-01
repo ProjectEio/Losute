@@ -253,7 +253,7 @@ func mockExchange(s *relay) error {
 		}
 		msg, err := s.receive()
 		if err != nil || msg[0] != expected {
-			return fmt.Errorf("expected %d, got %v, %v", expected, msg, err)
+			return fmt.Errorf("expected %d, got %v, %w", expected, msg, err)
 		}
 		open.Port = s.port
 	}

@@ -3,6 +3,7 @@ package direct
 import (
 	"crypto/cipher"
 	"encoding/binary"
+	"errors"
 	"net"
 	"net/netip"
 	"sync"
@@ -34,12 +35,11 @@ func newPunchPool(pair cipher.AEAD, rxAAD []byte) *punchPool {
 	}
 }
 
-func (pl *punchPool) add(conn net.PacketConn) int {
+func (pl *punchPool) add(conn net.PacketConn) {
 	idx := len(pl.socks)
 	pl.socks = append(pl.socks, conn)
 	pl.wg.Add(1)
 	go pl.readLoop(idx, conn)
-	return idx
 }
 
 func (pl *punchPool) readLoop(idx int, conn net.PacketConn) {
@@ -54,7 +54,8 @@ func (pl *punchPool) readLoop(idx int, conn net.PacketConn) {
 				return
 			default:
 			}
-			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			var ne net.Error
+			if errors.As(err, &ne) && ne.Timeout() {
 				continue
 			}
 			return

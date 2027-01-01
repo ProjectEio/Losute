@@ -47,9 +47,15 @@ linters:
         - diagnostic
         - performance
       disabled-checks:
-        - unnamedResult
         - hugeParam
         - rangeValCopy
+        - sprintfQuotedString
+        - sloppyReassign
+        - ifElseChain
+    staticcheck:
+      checks:
+        - all
+        - -QF1001
     nolintlint:
       require-explanation: true
       require-specific: true
@@ -63,6 +69,10 @@ linters:
           - errcheck
           - unparam
           - bodyclose
+      - path: _test\.go$
+        linters:
+          - gocritic
+        text: "deferInLoop"
 
 formatters:
   enable:

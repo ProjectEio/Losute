@@ -95,9 +95,9 @@ func (e *Export) consider(dst, first, depth byte, cost float64, edge Branch) {
 func (e *Export) reselect(slot byte) {
 	e.tree[slot], e.cost[slot] = Branch{}, 0
 	if direct := e.direct[slot]; direct.Cost > 0 {
-		e.consider(slot, slot, 1, direct.Leg.exportCost(1), direct)
+		e.consider(slot, slot, 1, direct.exportCost(1), direct)
 	}
-	for id, source := range e.sources {
+	for id, source := range &e.sources {
 		if source == nil || source[slot].Cost == 0 || id == int(slot) {
 			continue
 		}
