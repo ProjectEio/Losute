@@ -16,7 +16,9 @@ function Write-LosuteNotices([string]$Package, [string]$OutputFile) {
     $modules = go list -deps -f '{{with .Module}}{{.Path}}|{{.Version}}|{{.Dir}}{{end}}' $Package | Sort-Object -Unique
     foreach ($module in $modules) {
         $name, $version, $dir = $module.Split('|')
-        if ($name -eq 'losute' -or !$dir) { continue }
+        # The client and signaling protocol are the two first-party modules.
+        # Still collect notices for every transitive third-party dependency.
+        if ($name -in 'losute', 'github.com/ProjectEio/LosuteServer' -or !$dir) { continue }
         Add-LosuteLicense $document "$name $version" $dir
     }
     foreach ($name in 'react', 'react-dom', 'scheduler', 'lucide-react', '@fontsource-variable/inter', '@fontsource-variable/fredoka') {

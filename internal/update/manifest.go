@@ -31,7 +31,7 @@ const (
 	androidFile = "Losute-Android-arm64.apk"
 	windowsFile = "Losute-Windows-amd64.zip"
 	maxManifest = 16384
-	maxMirrors  = 12
+	maxMirrors  = 64
 )
 
 type envelope struct {
