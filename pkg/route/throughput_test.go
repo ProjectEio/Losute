@@ -112,7 +112,7 @@ func TestSinglePacketMatchesDraft(t *testing.T) {
 		if i%3 == 0 {
 			p.Paths[0].Rate *= 100
 		}
-		p.K = (len(data) + maxShardBytes - 1) / maxShardBytes
+		p.K = (len(data) + defaultShardBytes - 1) / defaultShardBytes
 		admit := now.Add(time.Duration(i%33) * time.Millisecond)
 		if i%11 == 0 {
 			regular.lastCap, single.lastCap = 80000, 80000

@@ -118,7 +118,7 @@ func testFrames(t *testing.T, p Plan, seq uint64, data []byte) [][]byte {
 func TestFrameLayouts(t *testing.T) {
 	for k := 1; k <= maxShards; k++ {
 		for m := 0; m <= maxShards; m++ {
-			for _, n := range []int{1, 17, 319, min(MaxPayload, k*maxShardBytes)} {
+			for _, n := range []int{1, 17, 319, min(MaxPayload, k*defaultShardBytes)} {
 				data := make([]byte, n)
 				for i := range data {
 					data[i] = byte(i + 1)
@@ -194,19 +194,19 @@ func TestReservationReadsEachWriterOnce(t *testing.T) {
 func TestFullMTUAndPacingDebt(t *testing.T) {
 	now := time.Unix(100, 0)
 	for _, rate := range []float64{2000, 8000, 64000, 1e6} {
-		for _, n := range []int{maxShardBytes, maxShardBytes + 1, 1200, MaxPayload, maxWirePayload} {
+		for _, n := range []int{defaultShardBytes, defaultShardBytes + 1, 1200, MaxPayload, maxWirePayload} {
 			p := Plan{Primary: "udp6", Paths: []Sample{{Name: "udp6", Rate: rate}}, Ceiling: rate, K: 1}
 			var pacer Pacer
 			src := bytes.Repeat([]byte{0x3a}, n)
 			batch, err := pacer.Schedule(p, now, 1, src)
-			want := (n + maxShardBytes - 1) / maxShardBytes
+			want := (n + defaultShardBytes - 1) / defaultShardBytes
 			if err != nil || len(batch) != want {
 				t.Fatal("MTU not admitted", rate, n, err)
 			}
 			var d Decoder
 			for j := len(batch) - 1; j >= 0; j-- {
 				packet := batch[j]
-				if len(packet.Frame) > maxShardBytes+header || packet.At.After(packet.Deadline) {
+				if len(packet.Frame) > defaultShardBytes+header || packet.At.After(packet.Deadline) {
 					t.Fatal("oversize fragment or late admission")
 				}
 				got, _ := d.Push(packet.Frame)

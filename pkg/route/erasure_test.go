@@ -19,7 +19,7 @@ func TestAllFrameSurvivorSets(t *testing.T) {
 			for survivors := range 1 << (k + m) {
 				seq++
 				size := [...]int{1, 2, 17, 319, 320, MaxPayload, maxWirePayload}[int(seq)%7]
-				data := make([]byte, min(size, k*maxShardBytes))
+				data := make([]byte, min(size, k*defaultShardBytes))
 				rng.Read(data)
 				frames := testFrames(t, p, seq, data)
 				deliveries, seen, missing := 0, 0, k

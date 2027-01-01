@@ -56,9 +56,9 @@ func (l *livePath) probeMTU(now time.Time) error {
 	if m.envelope == 0 || !l.beats.Sample.Up || l.beats.Sample.Late {
 		return nil
 	}
-	previous := m.low
+	previous, limit := m.low, m.limit()
 	n := m.probe(now, l.beats.Timeout())
-	if previous != m.low {
+	if previous != m.low || limit != m.limit() {
 		l.publishMTU()
 	}
 	if n == 0 {

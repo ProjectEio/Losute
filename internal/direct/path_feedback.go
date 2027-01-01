@@ -2,7 +2,6 @@ package direct
 
 import (
 	"encoding/binary"
-	"errors"
 	"time"
 
 	"losute/internal/direct/wire"
@@ -51,11 +50,7 @@ func (l *livePath) heartbeat(tick *time.Ticker) error {
 
 	// Keep feedback ahead of bulk profile updates on the writer.
 	l.packet = wire.PadPing(b, frameBytes)
-	if err := l.write(l.packet); err != nil {
-		if errors.Is(err, errDatagramSize) {
-			l.reduceMTU(len(l.packet), now)
-			return nil
-		}
+	if err := l.writeControl(l.packet); err != nil {
 		return err
 	}
 	if err := l.probeMTU(now); err != nil {
@@ -65,7 +60,7 @@ func (l *livePath) heartbeat(tick *time.Ticker) error {
 		return nil
 	}
 	for _, f := range p.mesh.send(book, p.ID, now, budget) {
-		if err := l.write(f); err != nil {
+		if err := l.writeControl(f); err != nil {
 			return err
 		}
 	}

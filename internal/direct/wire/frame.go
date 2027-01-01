@@ -12,6 +12,7 @@ const (
 	PathResponse  byte = 8
 	MTUProbe      byte = 9
 	MTUAck        byte = 10
+	ControlShard  byte = 11
 	MTUHeader          = 1 + 2 + 8 // kind, plaintext length and random token
 	PathProofSize      = 1 + 16
 	DataHeader         = 1 + 8 + 8 // kind, packet sequence and send time

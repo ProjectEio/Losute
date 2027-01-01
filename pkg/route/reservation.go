@@ -199,10 +199,9 @@ func (d *draft) candidate(j int, repair bool) (candidate, bool) {
 	}
 	send := start
 	if start.After(d.admission) {
-		// At a low rate the first half of a full-size virtual packet can
-		// consume a whole deadline. Admit its other half in the same
-		// burst, but retain the full serialization debt for later data.
-		if repair || !d.split || len(d.packets) != 1 {
+		// A low-rate path may need the entire deadline for one shard.
+		// Admit the rest of the same datagram together, retaining debt.
+		if repair || !d.split || len(d.packets) == 0 {
 			return candidate{}, false
 		}
 		send = d.packets[0].At

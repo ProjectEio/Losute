@@ -89,9 +89,12 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	size := len(data) + FrameOverhead
 	s.observe(now, size)
 	slots, available := p.writerSlots(freeSlots)
-	minData, fallback := p.shardCounts(len(data), slots)
+	minData, fallback := p.shardCounts(len(data), slots, available)
 	if available < minData {
 		return nil, ErrBusy
+	}
+	if p.M > 0 || p.Duplicate {
+		p.K = max(p.K, fallback)
 	}
 	if available < p.K {
 		p.dropRedundancy()
@@ -123,16 +126,25 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	return packets, err
 }
 
-func (p *Plan) shardCounts(size int, slots [maxPaths]int) (int, int) {
-	limit, common := p.Paths[0].ShardLimit(), MaxPayload
+func (p *Plan) shardCounts(size int, slots [maxPaths]int, available int) (int, int) {
+	limit, common, widest := 0, MaxPayload, 0
 	for i, v := range p.Paths {
 		if slots[i] > 0 {
-			common = min(common, v.ShardLimit())
+			n := v.ShardLimit()
+			if limit == 0 {
+				limit = n
+			}
+			common = min(common, n)
+			widest = max(widest, n)
 		}
 	}
-	// Copies and parity need to fit their independent destinations.
-	if p.M > 0 || p.Duplicate || slots[0] == 0 {
-		limit = common
+	if available == 0 {
+		return 1, 1
+	}
+	// Keep data admissible on a wide standby even if the primary or
+	// a repair destination needs more shards than there are free slots.
+	if limit*available < size {
+		limit = widest
 	}
 	return (size + limit - 1) / limit, (size + common - 1) / common
 }

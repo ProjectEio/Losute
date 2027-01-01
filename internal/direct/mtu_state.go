@@ -15,7 +15,7 @@ const (
 	ipv4Header  = 20
 	ipv6Header  = 40
 	ipv4Floor   = 576
-	ipv6Floor   = 1280
+	ipv6Floor   = route.InitialMTU
 	ethernetMTU = 1500
 	// RFC 8899 probe count and raise interval. Heartbeats tick the search.
 	mtuAttempts = 3
@@ -98,14 +98,14 @@ func (m *pathMTU) confirm(length int, token uint64, now time.Time) bool {
 }
 
 func (m *pathMTU) reject(now time.Time) {
-	m.token, m.attempts = 0, 0
-	m.high = max(m.floor, m.target-1)
 	if m.target <= m.low || m.low == 0 {
 		// Even the established size failed. Re-confirm the floor before
 		// trying anything larger. Do not spin if the floor itself fails.
 		m.shrink(m.target, now)
 		return
 	}
+	m.token, m.attempts = 0, 0
+	m.high = m.target - 1
 	m.selectTarget(now)
 }
 

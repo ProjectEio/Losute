@@ -11,23 +11,40 @@ import (
 // Large datagrams use the erasure-code window even without parity.
 const MaxPayload = 1500 - 20 + 2
 const (
-	header         = 13   // sequence, original size, K, M, shard index
-	maxShardBytes  = 1153 // default for transports with no measured budget
-	ShardHeader    = header
-	maxShards      = 6 // Up to six data shards and six parity shards per packet.
-	maxWirePayload = MaxPayload + maxRelayOverhead
+	header = 13 // sequence, original size, K, M, shard index
+	// Non-socket callers (e.g. simulations) only have an estimated
+	// transport cost. Live writers supply the exact per-path budget.
+	InitialMTU        = 1280 // IPv6 minimum link MTU
+	defaultShardBytes = InitialMTU - FrameOverhead
+	ShardHeader       = header
+	maxShards         = 6 // Up to six data shards and six parity shards per packet.
+	maxWirePayload    = MaxPayload + maxRelayOverhead
 )
 
 // An unset budget is conservative. A caller cannot advertise more space
 // than the decoder accepts or less than a full block can encode.
 func (v Sample) ShardLimit() int {
 	if v.ShardBytes <= 0 {
-		return maxShardBytes
+		return defaultShardBytes
 	}
 	return min(MaxPayload, max((maxWirePayload+maxShards-1)/maxShards, v.ShardBytes))
 }
 
 var ErrFrame = errors.New("invalid datagram or no direct path")
+
+// SplitControl uses the normal shard layout on one path without reserving
+// user traffic slots. Only oversized routing and directory frames need it.
+func SplitControl(seq uint64, data []byte, limit int) ([]Packet, error) {
+	if seq == 0 || len(data) == 0 || len(data) > MaxPayload || limit <= 0 || limit >= len(data) {
+		return nil, ErrFrame
+	}
+	p := Plan{K: (len(data) + limit - 1) / limit}
+	if p.K > maxShards {
+		return nil, ErrFrame
+	}
+	parts := make([]Packet, p.K)
+	return parts, p.encode(seq, data, parts)
+}
 
 // The encoder and decoder share these read-only matrices.
 var coders = func() [maxShards + 1][maxShards + 1]*fec.RSCoder {

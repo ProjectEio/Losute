@@ -2,10 +2,12 @@ package direct
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/pion/ice/v4"
+	"losute/internal/direct/heartbeat"
 	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
@@ -91,4 +93,70 @@ func TestMTULoopback(t *testing.T) {
 	t.Logf("A %+v B %+v", a.remote(b).ICE[0], b.remote(a).ICE[0])
 	checkDatagram(t, a, b, bytes.Repeat([]byte{1}, 1200))
 	checkDatagram(t, b, a, bytes.Repeat([]byte{2}, roomMTU-28))
+}
+
+// Match the ICE transport's short write when the socket refuses a datagram.
+type mtuSocket struct {
+	bytes.Reader
+	maxBytes int
+	frames   [][]byte
+}
+
+func (c *mtuSocket) Write(payload []byte) (int, error) {
+	if len(payload) > c.maxBytes {
+		return 0, nil
+	}
+	c.frames = append(c.frames, bytes.Clone(payload))
+	return len(payload), nil
+}
+
+func (c *mtuSocket) Close() error { return nil }
+
+func TestMTUShortWriteAndMigration(t *testing.T) {
+	opts := Options{Name: "a", LoopbackOnly: true, Networks: []ice.NetworkType{ice.NetworkTypeUDP4}}
+	s := testSession(t, opts)
+	opts.Name = "b"
+	other := testSession(t, opts)
+	p, path4 := pairedPeer(t, s, other)
+	p.paths = map[string]*path{"udp4": path4}
+	m := newPathMTU(false, p.pair.Overhead(), 0)
+	path4.sample = route.Sample{Name: "udp4", Up: true, ShardBytes: m.limit()}
+	c := &mtuSocket{maxBytes: ipv4Floor - ipv4Header - udpHeader}
+	link := livePath{room: s, peer: p, path: path4, network: "udp4", conn: c, mtu: m, beats: heartbeat.New(time.Now(), path4.sample)}
+	data := make([]byte, meshChunk+13)
+	data[0] = wire.Sync
+	if err := link.writeControl(data); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.frames) < 2 || path4.sample.ShardBytes >= m.limit() {
+		t.Fatal("oversized control frame did not shrink and retry")
+	}
+	slices.Reverse(c.frames)
+	var reconstructed []byte
+	for _, raw := range c.frames {
+		frame, err := p.pair.Open(nil, nil, raw, nil)
+		if err != nil || frame[0] != wire.ControlShard {
+			t.Fatal("invalid sealed shard", err)
+		}
+		reconstructed = link.readControl(frame[1:])
+	}
+	if !bytes.Equal(data, reconstructed) {
+		t.Fatal("failed to reassemble narrow-path control traffic")
+	}
+	now := time.Now()
+	if err := link.probeMTU(now); err != nil {
+		t.Fatal(err)
+	}
+	frame, err := p.pair.Open(nil, nil, c.frames[len(c.frames)-1], nil)
+	if err != nil || frame[0] != wire.MTUProbe || len(frame)+m.envelope != ipv4Floor {
+		t.Fatal("bad probe", err)
+	}
+	frame[0] = wire.MTUAck
+	path4.mtuEpoch.Add(1)
+	if err := link.mtuControl(frame[:wire.MTUHeader], now); err != nil {
+		t.Fatal(err)
+	}
+	if path4.ice.PathMTU != 0 || path4.sample.ShardBytes != m.limit() || link.mtu.token != 0 {
+		t.Fatal("stale ACK crossed migration")
+	}
 }

@@ -29,6 +29,8 @@ type livePath struct {
 	sealed, packet               []byte
 	beats                        heartbeat.Window
 	mtu                          pathMTU
+	controlSeq                   uint64
+	control                      *route.Decoder
 	receiver                     route.Receiver
 	controller                   route.Controller
 	serial, lastReport, checkSeq uint64
@@ -141,31 +143,32 @@ func (l *livePath) run(out <-chan route.Packet) {
 			if reset {
 				return
 			}
-		case pkt := <-readOut:
-			var err error
-			staged, err = l.sendReady(pkt, out, incoming)
-			if err != nil {
-				return
-			}
-			if staged.Frame != nil {
-				readOut = nil
-				timer.Reset(time.Until(staged.At))
-				sendAt = timer.C
-			}
+			continue
+		case staged = <-readOut:
 		case <-sendAt:
 			readOut, sendAt = out, nil
-			if l.transmit(staged, time.Now()) != nil {
-				return
-			}
-			staged = route.Packet{}
 		case <-tick.C:
 			if l.heartbeat(tick) != nil || l.expired(time.Now()) {
 				return
 			}
+			continue
 		case data, ok := <-incoming:
 			if !ok || l.receiveReady(data, incoming, out) != nil {
 				return
 			}
+			continue
+		}
+		// A timer wake may cover several due frames. Both wake sources
+		// drain the same bounded batch, without advancing future frames.
+		var err error
+		staged, err = l.sendReady(staged, out, incoming)
+		if err != nil {
+			return
+		}
+		if staged.Frame != nil {
+			readOut = nil
+			timer.Reset(time.Until(staged.At))
+			sendAt = timer.C
 		}
 	}
 }
@@ -219,8 +222,7 @@ func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
 		l.moveLarge(pkt, now)
 		return nil
 	}
-	l.serial++
-	l.packet = binary.BigEndian.AppendUint64(append(l.packet[:0], wire.Data), l.serial)
+	l.packet = binary.BigEndian.AppendUint64(append(l.packet[:0], wire.Data), l.serial+1)
 	l.packet = binary.BigEndian.AppendUint64(l.packet, uint64(now.UnixMicro()))
 	l.packet = append(l.packet, pkt.Frame...)
 	if err := l.write(l.packet); err != nil {
@@ -231,12 +233,19 @@ func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
 		}
 		return err
 	}
+	l.serial++
 	l.controller.Sent(time.Now(), len(pkt.Frame))
 	return nil
 }
 
 func (l *livePath) handle(data []byte) error {
 	s, p := l.room, l.peer
+	if data[0] == wire.ControlShard {
+		data = l.readControl(data[1:])
+		if data == nil {
+			return nil
+		}
+	}
 	switch data[0] {
 	case wire.MTUProbe, wire.MTUAck:
 		return l.mtuControl(data, time.Now())
@@ -259,7 +268,7 @@ func (l *livePath) handle(data []byte) error {
 		}
 	case wire.Ack:
 		if next := p.mesh.confirm(data, time.Now()); next != nil {
-			return l.write(next)
+			return l.writeControl(next)
 		}
 	case wire.Bye:
 		// Retire every route through this authenticated peer before another

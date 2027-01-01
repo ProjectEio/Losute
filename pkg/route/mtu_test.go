@@ -78,3 +78,19 @@ func TestMTUMixedPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestMTUScarceSlots(t *testing.T) {
+	p := Plan{Primary: "udp4", K: 1, M: 1, Paths: []Sample{{Name: "udp4", ShardBytes: 490}, {Name: "udp6", ShardBytes: 1394}}}
+	var pacer Pacer
+	out, err := pacer.ScheduleInto(nil, p, time.Now(), 1, make([]byte, 1300), func(string) int { return 1 })
+	if err != nil || len(out) != 1 || out[0].Path != "udp6" {
+		t.Fatal("missed usable wide standby", err)
+	}
+	p.Paths = p.Paths[:1]
+	p.M, p.Ceiling = 0, 2000
+	pacer = Pacer{}
+	out, err = pacer.Schedule(p, time.Now(), 2, make([]byte, MaxPayload))
+	if err != nil || len(out) != 4 {
+		t.Fatal("low-rate fragmentation failed", err)
+	}
+}
