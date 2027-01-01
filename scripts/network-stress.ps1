@@ -29,7 +29,7 @@ try {
         'FirstPongResumesIdleWriter', 'StableMappingOrderAcrossRTTChanges', 'SinglePacketMatchesDraft',
         'RepeatedProfileStillAcceptsChanges', 'RosterPreservesNewLettersOnly', 'ResumeOnSlowerPath',
         'ChangingPathRanking', 'MeshRankingMatchesExhaustive', 'ConcurrentRoomSelection',
-        'FeedbackInterval', 'FastFeedbackRetainsLateReplies', 'ReceiveReady',
+        'FeedbackInterval', 'FastFeedbackRetainsLateReplies', 'ReceiveReady', 'PacingCatchUp.*',
         'LearnedServiceRate', 'SplitDatagramPacing', 'DeviceFairness', 'DeviceQueueBoundAndLease',
         'DeviceWriterBackpressure', 'PacedBurstUsesFeedbackWindow', 'TCPStreamCoalescedReads', 'ChecksumLengths'
     )

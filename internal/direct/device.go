@@ -41,7 +41,8 @@ func (s *Session) startDevice() error {
 		return err
 	}
 
-	d := &roomDevice{Device: device, ep: ep, inject: make(chan injection, 64), changed: make(notice, 1)}
+	// Absorb one writer's burst even when the device goroutine wakes late.
+	d := &roomDevice{Device: device, ep: ep, inject: make(chan injection, writerSlots), changed: make(notice, 1)}
 	d.mapper, _ = device.(*loopback.Device)
 	s.mu.Lock()
 	s.lan.device = d

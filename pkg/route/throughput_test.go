@@ -36,6 +36,68 @@ func BenchmarkUnicastTick(b *testing.B) {
 	}
 }
 
+func TestPacingCatchUp(t *testing.T) {
+	now := time.Unix(5, 0)
+	data := make([]byte, 1000-FrameOverhead)
+	for _, tc := range []struct {
+		name            string
+		tx, gap, credit time.Duration
+	}{
+		{"elapsed only", 5, 40, 40},
+		{"time bound", 5, 500, 250},
+		{"frame bound", 2, 500, 128},
+		{"idle", 5, 1000, 0},
+		{"slow writer", 300, 500, 0},
+		{"existing debt", 5, -50, -50},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := tc.tx * time.Microsecond
+			rate := 1000 * float64(time.Second) / float64(tx)
+			p := Plan{Primary: "udp4", K: 1, Paths: []Sample{{Name: "udp4", Up: true, Rate: rate}}}
+			s := Pacer{window: now, last: now, demand: rate}
+			s.paths[0] = reservation{p.Primary, now.Add(-tc.gap * time.Microsecond)}
+			// One coarse clock tick. The excess packets must wait, even when
+			// no time passes between successive calls to Schedule.
+			for i := range 80 {
+				got, err := s.Schedule(p, now, uint64(i+1), data)
+				want := now.Add(max(0, time.Duration(i)*tx-tc.credit*time.Microsecond))
+				if err != nil || !got[0].At.Equal(want) {
+					t.Fatalf("frame %d, expected %v, got %v, err %v", i, want, got, err)
+				}
+			}
+		})
+	}
+}
+
+func TestPacingCatchUpIsolation(t *testing.T) {
+	now := time.Unix(5, 0)
+	for _, tc := range []struct {
+		name   string
+		change func(*Pacer, *Plan)
+	}{
+		{"new flow", func(s *Pacer, _ *Plan) { s.demand = 0 }},
+		{"different path", func(s *Pacer, _ *Plan) { s.paths[0].name = "tcp6" }},
+		{"lifting cap", func(s *Pacer, _ *Plan) { s.lastCap = 1e6 }},
+		{"negotiated cap", func(_ *Pacer, p *Plan) { p.Ceiling = 100e6 }},
+		{"rising RTT", func(_ *Pacer, p *Plan) { p.Cautious = true }},
+		{"braking", func(_ *Pacer, p *Plan) { p.Brake = true }},
+		{"draining", func(_ *Pacer, p *Plan) { p.draining = true }},
+	} {
+		p := Plan{Primary: "udp4", K: 1, Paths: []Sample{{Name: "udp4", Up: true, Rate: 100e6}}}
+		s := Pacer{window: now, last: now, demand: 200e6}
+		// Make the first slot the oldest so the new path actually reuses it.
+		for i := range s.paths {
+			s.paths[i].next = now
+		}
+		s.paths[0] = reservation{p.Primary, now.Add(-500 * time.Microsecond)}
+		tc.change(&s, &p)
+		_, err := s.Schedule(p, now, 1, make([]byte, 1000-FrameOverhead))
+		if err != nil || s.paths[0].next.Sub(now) != 10*time.Microsecond {
+			t.Errorf("%s: expected a full frame interval, got %v, err %v", tc.name, s.paths[0].next.Sub(now), err)
+		}
+	}
+}
+
 // Compare the specialized sender against the full reservation transaction.
 // Vary the prior ceiling, writer debt and admission window on every packet.
 func TestSinglePacketMatchesDraft(t *testing.T) {
