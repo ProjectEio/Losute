@@ -130,7 +130,7 @@ try {
             'TCP.*', 'Network.*', 'PairedUDP.*', 'LoopbackNetwork', 'LoopbackMultipleMembers',
             'MessageDirection', 'MessageHistory', 'VNetOverICE', 'GenericIPNetwork',
             'WriterHandoff.*', 'Handoff.*', 'FirstPacketAfterIdle.*', 'LateHeartbeat.*', 'Live.*PayloadBlackhole',
-            'DeviceFairness', 'DeviceQueueBoundAndLease', 'DeviceWriterBackpressure', 'PacedBurstUsesFeedbackWindow',
+            'ReceiveReady', 'DeviceFairness', 'DeviceQueueBoundAndLease', 'DeviceWriterBackpressure', 'PacedBurstUsesFeedbackWindow',
             'FirstPongResumesIdleWriter', 'RepeatedProfileStillAcceptsChanges', 'RosterPreservesNewLettersOnly'
         )
         Test-LosuteUsb 'direct' ('^Test(' + ($directTests -join '|') + ')$')

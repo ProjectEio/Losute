@@ -79,3 +79,59 @@ func TestDelayedHeartbeatPrecedesFailure(t *testing.T) {
 		t.Fatal("missing replies never retired path")
 	}
 }
+
+func TestFeedbackInterval(t *testing.T) {
+	sample := route.Sample{Up: true, RTT: 4, Jitter: 1}
+	w := New(time.Unix(0, 0), sample)
+	for i, step := range []struct {
+		delivery float64
+		want     time.Duration
+	}{
+		{0, Interval},
+		{route.InitialRate / 2, Interval},
+		{route.InitialRate, growthInterval},
+		{route.InitialRate * 2, growthInterval},
+		{route.InitialRate * 2, Interval},
+		{0, Interval},
+	} {
+		if got := w.FeedbackInterval(route.Report{Delivery: step.delivery}); got != step.want {
+			t.Fatalf("step %d: got %v, want %v", i, got, step.want)
+		}
+	}
+
+	// A higher delivery rate alone must not override delay or loss.
+	for _, tc := range []struct {
+		name   string
+		change func(*route.Sample, *route.Report)
+	}{
+		{"offline", func(v *route.Sample, _ *route.Report) { v.Up = false }},
+		{"unmeasured", func(v *route.Sample, _ *route.Report) { v.RTT = 0 }},
+		{"long RTT", func(v *route.Sample, _ *route.Report) { v.RTT = 65 }},
+		{"unstable", func(v *route.Sample, _ *route.Report) { v.Jitter = 12 }},
+		{"late", func(v *route.Sample, _ *route.Report) { v.Late = true }},
+		{"heartbeat loss", func(v *route.Sample, _ *route.Report) { v.Loss = .1 }},
+		{"data loss", func(_ *route.Sample, r *route.Report) { r.Loss = .03 }},
+		{"jitter", func(_ *route.Sample, r *route.Report) { r.Jitter = 5 }},
+		{"queued", func(_ *route.Sample, r *route.Report) { r.Queue = 10 }},
+		{"reordered", func(_ *route.Sample, r *route.Report) { r.Reordered = 1 }},
+	} {
+		w := New(time.Unix(0, 0), sample)
+		report := route.Report{Delivery: route.InitialRate * 2}
+		tc.change(&w.Sample, &report)
+		if got := w.FeedbackInterval(report); got != Interval {
+			t.Errorf("%s accelerated to %v", tc.name, got)
+		}
+	}
+}
+
+func TestFastFeedbackRetainsLateReplies(t *testing.T) {
+	start := time.Unix(0, 0)
+	w := New(start, route.Sample{Up: true, RTT: 3})
+	first := w.Ping(start, false)
+	for elapsed := growthInterval; elapsed < maxTimeout; elapsed += growthInterval {
+		w.Ping(start.Add(elapsed), false)
+	}
+	if w.Sample.Up || !w.Pong(first, start.Add(maxTimeout)) || !w.Sample.Up {
+		t.Fatal("shorter sampling interval lost an outstanding heartbeat")
+	}
+}

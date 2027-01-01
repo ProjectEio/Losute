@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+	"losute/internal/direct/wire"
+	"losute/pkg/route"
 	"losute/pkg/tunnel"
 )
 
@@ -84,6 +86,58 @@ func TestSaturatedLoopback(t *testing.T) {
 			txDrops, rxDrops := src.Status().LAN.AdapterDrops, dst.Status().LAN.AdapterDrops
 			slices.Sort(times)
 			t.Logf("payload=%d offered=%d delivered=%d p50=%v p95=%v p99=%v Mbps=%.2f packets_per_second=%v drops=%d steady_mbps=%.2f tx_adapter_drops=%d rx_adapter_drops=%d", size, sent, len(times), times[len(times)/2], times[(len(times)*95-1)/100], times[(len(times)*99-1)/100], float64(len(times)*size*8)/(seconds*1e6), totals, m.Dropped, float64(steady*size*8)/((seconds-warmup)*1e6), txDrops, rxDrops)
+		})
+	}
+}
+
+func TestReceiveReady(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		data, controlAt int
+		sending         bool
+		want            int
+	}{
+		{"single", 1, -1, false, 1},
+		{"batch limit", pathBatch + 2, -1, false, pathBatch},
+		{"writer ready", 4, -1, true, 1},
+		{"control interrupts batch", 4, 2, false, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &peer{PeerView: PeerView{ID: "sender"}}
+			s := &Session{peers: map[string]*peer{p.ID: p}}
+			l := livePath{room: s, peer: p}
+			incoming := make(chan []byte, tc.data+1)
+			out := make(chan route.Packet, 1)
+			if tc.sending {
+				out <- route.Packet{}
+			}
+			plan := route.Plan{Primary: "udp4", K: 1, Paths: []route.Sample{{Name: "udp4", Rate: 1e6}}}
+			var pace route.Pacer
+			for i := range tc.data {
+				if tc.controlAt == i {
+					incoming <- []byte{wire.Pong, 0}
+				}
+				seq := uint64(i + 1)
+				packets, err := pace.Schedule(plan, time.Now(), seq, []byte{appText, byte('a' + i)})
+				if err != nil {
+					t.Fatal(err)
+				}
+				data := binary.BigEndian.AppendUint64([]byte{wire.Data}, seq)
+				data = binary.BigEndian.AppendUint64(data, uint64(time.Now().UnixMicro()))
+				incoming <- append(data, packets[0].Frame...)
+			}
+			close(incoming)
+			if err := l.receiveReady(<-incoming, incoming, out); err != nil {
+				t.Fatal(err)
+			}
+			if len(s.messages) != tc.want || len(incoming) != tc.data-tc.want {
+				t.Fatal("unexpected number of deliveries or pending frames", len(s.messages), len(incoming))
+			}
+			for i, m := range s.messages {
+				if m.Text != string(rune('a'+i)) {
+					t.Fatal("reordered batch", i, m.Text)
+				}
+			}
 		})
 	}
 }
