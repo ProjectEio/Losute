@@ -9,7 +9,7 @@ import { RoomOptions } from './RoomOptions'
 import { RoomMonitor } from './RoomMonitor'
 
 export function ActiveRoom({ room }: { room: Room }) {
-  const { actions, busy, editProfile } = useControls()
+  const { actions, busy } = useControls()
   const [dialog, show] = useState<'config' | 'invite' | 'leave' | null>(null)
 
   const { copied, copy } = useCopy(
@@ -21,30 +21,7 @@ export function ActiveRoom({ room }: { room: Room }) {
   return (
     <>
       <div className="roomBar">
-        <div className="identity">
-          <button
-            type="button"
-            className="editProfile"
-            aria-label="编辑个人资料"
-            title="编辑个人资料"
-            onClick={editProfile}
-          >
-            <Avatar name={room.Name} />
-            <b>{room.Name}</b>
-            <Pencil />
-          </button>
-          <code>{room.LAN.IP}</code>
-          {room.PublicSignal === 'checking' && !room.Peers.length && (
-            <span role="status" className="checking">
-              正在验证邀请入口…
-            </span>
-          )}
-          {room.PublicSignal === 'unverified' && !room.Peers.length && (
-            <span role="status" className="unverified">
-              邀请入口不可用
-            </span>
-          )}
-        </div>
+        <RoomIdentity room={room} />
         <div className="inline">
           <button
             className="primary"
@@ -52,7 +29,7 @@ export function ActiveRoom({ room }: { room: Room }) {
             disabled={busy || opening}
           >
             {copied ? <Check /> : <Copy />}
-            {opening ? '正在申请入口…' : !room.Code ? '邀请成员' : copied ? '已复制' : '复制邀请码'}
+            {inviteLabel(room, copied)}
           </button>
           <button
             className="icon"
@@ -94,5 +71,41 @@ export function ActiveRoom({ room }: { room: Room }) {
       )}
       {dialog === 'leave' && <Confirm title={leave + '？'} close={() => show(null)} accept={actions.leave} />}
     </>
+  )
+}
+
+function inviteLabel(room: Room, copied: boolean) {
+  if (room.PublicSignal === 'opening') return '正在申请入口…'
+  if (!room.Code) return '邀请成员'
+  return copied ? '已复制' : '复制邀请码'
+}
+
+function RoomIdentity({ room }: { room: Room }) {
+  const { editProfile } = useControls()
+  return (
+    <div className="identity">
+      <button
+        type="button"
+        className="editProfile"
+        aria-label="编辑个人资料"
+        title="编辑个人资料"
+        onClick={editProfile}
+      >
+        <Avatar name={room.Name} />
+        <b>{room.Name}</b>
+        <Pencil />
+      </button>
+      <code>{room.LAN.IP}</code>
+      {room.PublicSignal === 'checking' && !room.Peers.length && (
+        <span role="status" className="checking">
+          正在验证邀请入口…
+        </span>
+      )}
+      {room.PublicSignal === 'unverified' && !room.Peers.length && (
+        <span role="status" className="unverified">
+          邀请入口不可用
+        </span>
+      )}
+    </div>
   )
 }

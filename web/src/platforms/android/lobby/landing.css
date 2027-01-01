@@ -185,47 +185,6 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 13px;
 }
-.mProviderChips {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 16px;
-  background: rgba(238, 244, 253, 0.85);
-  border: 1px solid rgba(114, 134, 178, 0.24);
-}
-.androidApp .mProviderChips button {
-  padding: 0 8px;
-  gap: 7px;
-  border-radius: 12px;
-  border: 0;
-  background: transparent;
-  color: #7d6f80;
-  font-size: 14px;
-  font-weight: 630;
-  white-space: nowrap;
-  transition:
-    background 0.16s ease,
-    box-shadow 0.16s ease,
-    color 0.16s ease;
-}
-.mProviderChips .lucide {
-  width: 17px;
-  height: 17px;
-  flex: none;
-}
-.androidApp .mProviderChips button[aria-pressed='true'] {
-  background: #ffffff;
-  color: #3e3542;
-  box-shadow: 0 2px 8px rgba(62, 53, 66, 0.1);
-  font-weight: 730;
-}
-.androidApp .mProviderChips button:first-child[aria-pressed='true'] .lucide {
-  color: #2594df;
-}
-.androidApp .mProviderChips button:last-child[aria-pressed='true'] .lucide {
-  color: #e84c85;
-}
 .androidApp .mascot .frame {
   box-shadow:
     0 0 0 1.5px var(--outline),

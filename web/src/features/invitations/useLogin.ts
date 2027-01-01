@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useControls } from '@/core/dashboard/controls'
+import type { AuthProvider } from '@/core/model/dashboard'
 import { shortTime } from '@/shared/time'
-
-export const deviceLoginUrl = 'https://github.com/login/device'
+import { authProviderInfo } from './providers'
 
 export function useLogin() {
   const {
@@ -12,23 +12,38 @@ export function useLogin() {
   } = useControls()
   const [waiting, wait] = useState(false)
   const [error, report] = useState('')
-  const active = login.Connected || !!login.UserCode
-  async function authenticate() {
+  const activeProvider = authProviderInfo(login.Provider)
+
+  async function signIn(provider: AuthProvider) {
     if (busy || waiting) return
     wait(true)
     report('')
     try {
-      await (active ? actions.logout : actions.login)(report)
+      await actions.login(provider, report)
     } finally {
       wait(false)
     }
   }
+
+  async function signOut() {
+    if (busy || waiting) return
+    wait(true)
+    report('')
+    try {
+      await actions.logout(report)
+    } finally {
+      wait(false)
+    }
+  }
+
   return {
     login,
+    activeProvider,
     waiting,
     error: error || login.Error,
     busy: busy || waiting,
-    authenticate,
+    signIn,
+    signOut,
     expiry: login.UserCode ? shortTime(login.ExpiresAt) : '',
   }
 }

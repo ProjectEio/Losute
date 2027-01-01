@@ -118,7 +118,7 @@ func (s *Session) planGroup() groupPlan {
 		}
 		plan.recipients.add(p.slot)
 		prev := self
-		for i := 0; i < len(p.selected.hops); i++ {
+		for i := range len(p.selected.hops) {
 			next := p.selected.hops[i]
 			plan.attach(next, prev)
 			prev = next

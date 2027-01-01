@@ -13,6 +13,7 @@ import (
 
 	"losute/internal/netprobe"
 	"losute/internal/vnet"
+	"losute/pkg/tunnel"
 )
 
 func TestRecentSessionRecoveryAndReconnect(t *testing.T) {

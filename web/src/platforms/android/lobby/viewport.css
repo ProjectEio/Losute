@@ -73,13 +73,13 @@
 }
 @media (max-width: 350px) {
   .androidApp .mModes:not(.expanded) button,
-  .androidApp .mProviderChips button,
+  .androidApp .mAuthChoices button,
   .androidApp .mJoinTabs button {
     font-size: 13px;
     gap: 4px;
   }
   .mModes:not(.expanded) .lucide,
-  .mProviderChips .lucide {
+  .mAuthChoices .lucide {
     width: 15px;
     height: 15px;
   }

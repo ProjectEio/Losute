@@ -1,3 +1,4 @@
+import type { AuthProvider } from '../model/dashboard'
 import type { InviteProvider } from '../model/room'
 
 type ProfileUpdate = { Nickname: string; HideAvatar?: boolean; Photo?: string }
@@ -15,7 +16,7 @@ type RoomRequest =
 export type Requests = {
   room: RoomRequest
   settings: SettingsUpdate
-  login: Record<string, never>
+  login: { Provider: AuthProvider }
   logout: Record<string, never>
   quit: Record<string, never>
 }

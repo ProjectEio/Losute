@@ -139,7 +139,7 @@ func NewLab(c Config) (*Lab, error) {
 	if c.Scenario == "rebind" {
 		l.dynamic = &bindingCycle{routers: routers, mapped: reflexive}
 	}
-	for a := 0; a < 4; a++ {
+	for a := range 4 {
 		for b := a + 1; b < 4; b++ {
 			x, y := routers[a], routers[b]
 			e := &Edge{A: a, B: b, ID: fmt.Sprintf("%c%c", 'A'+a, 'A'+b)}

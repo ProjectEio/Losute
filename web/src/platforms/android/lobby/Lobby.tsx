@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { ArrowRight, Cloud, Github, RotateCcw, Sparkles, X } from 'lucide-react'
+import { ArrowRight, RotateCcw, Sparkles, X } from 'lucide-react'
 import { useControls } from '@/core/dashboard/controls'
-import { providerOptions } from '@/features/invitations/providers'
 import { MeshHero } from '@/features/lobby/MeshHero'
 import { useLobby } from '@/features/lobby/useLobby'
 import { StatusLine } from '@/shared/ui/StatusLine'
@@ -11,16 +10,12 @@ import { Login } from '../settings/Login'
 import { InviteField } from './InviteField'
 import { LobbyHeader } from './LobbyHeader'
 
-const providerIcons = { cloudflared: Cloud, devtunnel: Github }
-
 export function Lobby() {
   const { state } = useControls()
   const {
     busy,
     joining,
     join,
-    provider,
-    pick,
     code,
     fill,
     login,
@@ -89,29 +84,7 @@ export function Lobby() {
 
       <form className="mLobbyForm" noValidate onSubmit={submit}>
         <fieldset disabled={busy}>
-          {joining ? (
-            <InviteField code={code} input={inviteField} change={fill} report={report} />
-          ) : (
-            <div className="mFormRow">
-              <span>邀请方式</span>
-              <div className="mProviderChips" role="group" aria-label="邀请方式">
-                {providerOptions.map(({ value, short }) => {
-                  const Icon = providerIcons[value]
-                  return (
-                    <button
-                      type="button"
-                      key={value}
-                      aria-pressed={provider === value}
-                      onClick={() => pick(value)}
-                    >
-                      <Icon />
-                      {short}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
+          {joining && <InviteField code={code} input={inviteField} change={fill} report={report} />}
           <div className="mFormRow">
             <span>接入模式</span>
             <ModePicker />

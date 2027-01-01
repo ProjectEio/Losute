@@ -1,16 +1,15 @@
 import { useState } from 'react'
 import { useControls } from '@/core/dashboard/controls'
-import type { Room } from '@/core/model/room'
+import type { InviteProvider, Room } from '@/core/model/room'
 import { requiresLogin } from './providers'
 
 export function useInvitation(room: Room, close: () => void) {
   const { actions, state, busy } = useControls()
-  const [provider, pick] = useState(room.Provider)
+  const provider: InviteProvider = 'devtunnel'
   const [error, report] = useState('')
   const [waiting, wait] = useState(false)
   const opening = room.PublicSignal === 'opening'
-  const changed = provider !== room.Provider
-  const needsCode = !room.Code || changed || room.PublicSignal === 'unverified'
+  const needsCode = !room.Code || room.PublicSignal === 'unverified'
   const needsLogin = requiresLogin(provider, state.Login.Connected)
   async function submit(operation: 'invite' | 'close') {
     if (busy || waiting || (operation === 'invite' && (opening || needsLogin))) return
@@ -26,13 +25,11 @@ export function useInvitation(room: Room, close: () => void) {
   }
   return {
     provider,
-    pick,
     error,
     report,
     waiting,
     busy: busy || waiting,
     opening,
-    changed,
     needsCode,
     needsLogin,
     submit,

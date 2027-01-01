@@ -5,6 +5,12 @@ import { useControls } from '@/core/dashboard/controls'
 
 type Props = { peer?: Peer; name?: string; windows?: boolean; hidden?: boolean }
 
+function portraitId({ peer, windows, hidden }: Props) {
+  if (hidden) return ''
+  if (peer) return peer.HasAvatar ? peer.ID : ''
+  return windows ? 'windows' : 'self'
+}
+
 export function Avatar({ peer, name, windows, hidden }: Props) {
   const label = peer?.Name || name || ''
   const {
@@ -14,7 +20,7 @@ export function Avatar({ peer, name, windows, hidden }: Props) {
     },
   } = useControls()
   const version = peer?.AvatarVersion ?? localVersion
-  const id = hidden ? '' : peer ? (peer.HasAvatar ? peer.ID : '') : windows ? 'windows' : 'self'
+  const id = portraitId({ peer, windows, hidden })
   const key = id + '-' + version
   const el = useRef<HTMLSpanElement>(null)
   const [picture, setPicture] = useState<{ id: string; url: string }>()

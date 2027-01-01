@@ -19,7 +19,7 @@ func init() {
 		return
 	}
 	for c := 1; c < 256; c++ {
-		for n := 0; n < 16; n++ {
+		for n := range 16 {
 			gfLoTable[c][n] = gfMulTable[c][n]
 			gfHiTable[c][n] = gfMulTable[c][n<<4]
 		}

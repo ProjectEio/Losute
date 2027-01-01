@@ -11,7 +11,7 @@ var (
 
 func init() {
 	x := 1
-	for i := 0; i < 255; i++ {
+	for i := range 255 {
 		gfExp[i] = byte(x)
 		gfLog[x] = byte(i)
 		x <<= 1

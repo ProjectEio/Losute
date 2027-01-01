@@ -27,25 +27,29 @@ export function useDashboard(client: Client) {
   const submit = useCallback<Submit>(
     async (path, body, onError = report) => {
       if (closed.current) return false
-      // Instant preference toggles update optimistically without dimming or disabling the UI.
-      if (path === 'settings' && ('Wintun' in body || 'AutoOpen' in body)) {
+      const toggle = path === 'settings' && ('Wintun' in body || 'AutoOpen' in body)
+      async function send() {
+        if (closed.current) return false
+        try {
+          await client.post(path, body)
+          if (!closed.current) await refresh()
+          return !closed.current
+        } catch (e) {
+          if (e instanceof SessionExpired) expire()
+          else {
+            onError(e instanceof Error ? e.message : '请求失败')
+            // Undo an optimistic change using the server's current preferences.
+            if (toggle && !closed.current) await refresh()
+          }
+          return false
+        }
+      }
+
+      // Preference changes queue in click order without locking the whole dashboard.
+      if (toggle) {
         const update = body as Extract<Requests['settings'], { Wintun: boolean } | { AutoOpen: boolean }>
         patch((prev) => ({ ...prev, ...update }))
-        const run = pendingToggle.current.then(async () => {
-          if (closed.current) return false
-          try {
-            await client.post(path, body)
-            if (!closed.current) await refresh()
-            return !closed.current
-          } catch (e) {
-            if (e instanceof SessionExpired) expire()
-            else {
-              onError(e instanceof Error ? e.message : '请求失败')
-              if (!closed.current) await refresh()
-            }
-            return false
-          }
-        })
+        const run = pendingToggle.current.then(send)
         pendingToggle.current = run.catch(() => {})
         return run
       }
@@ -55,14 +59,7 @@ export function useDashboard(client: Client) {
       setBusy(true)
       try {
         await pendingToggle.current
-        if (closed.current) return false
-        await client.post(path, body)
-        if (!closed.current) await refresh()
-        return !closed.current
-      } catch (e) {
-        if (e instanceof SessionExpired) expire()
-        else onError(e instanceof Error ? e.message : '请求失败')
-        return false
+        return await send()
       } finally {
         inFlight.current = false
         setBusy(false)

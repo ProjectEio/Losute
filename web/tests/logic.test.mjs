@@ -80,15 +80,23 @@ test('Membership search and counts handle empty peer lists, matching by MAC or n
   assert.deepEqual(memberCounts(room), { total: 1, remote: 0, active: 0 })
 })
 
-test('Invite choices only require login for Dev Tunnels', async () => {
-  const { requiresLogin, providerOptions, providers } = await load('features/invitations/providers')
+test('Invite choices use Dev Tunnels with Microsoft and GitHub login options', async () => {
+  const { requiresLogin, providerOptions, providers, authProviderOptions, authProviderInfo } = await load(
+    'features/invitations/providers',
+  )
   assert.deepEqual(
     providerOptions.map((o) => o.value),
-    ['devtunnel', 'cloudflared'],
+    ['devtunnel'],
   )
   for (const option of providerOptions) assert.equal(providers[option.value], option)
+  assert.deepEqual(
+    authProviderOptions.map((o) => o.value),
+    ['microsoft', 'github'],
+  )
+  assert.equal(authProviderInfo('microsoft')?.url, 'https://login.microsoft.com/device')
+  assert.equal(authProviderInfo('github')?.url, 'https://github.com/login/device')
   assert.ok(requiresLogin('devtunnel', false))
-  assert.ok(!requiresLogin('cloudflared', false))
+  assert.ok(!requiresLogin('devtunnel', true))
 })
 
 test('Each Android Back event goes to one top handler, with idempotent cleanup', async () => {

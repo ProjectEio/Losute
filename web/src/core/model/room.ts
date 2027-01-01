@@ -1,6 +1,6 @@
 import type { Peer } from './network'
 
-export type InviteProvider = 'cloudflared' | 'devtunnel'
+export type InviteProvider = 'devtunnel'
 
 export type MappingObservation = {
   Pattern: string

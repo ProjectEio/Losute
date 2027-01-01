@@ -1,36 +1,60 @@
 import { useEffect, useRef, useState } from 'react'
-import { ExternalLink, Github } from 'lucide-react'
-import { deviceLoginUrl, useLogin } from '@/features/invitations/useLogin'
+import { ExternalLink, Github, KeyRound, UserRound } from 'lucide-react'
+import { authProviderOptions } from '@/features/invitations/providers'
+import { useLogin } from '@/features/invitations/useLogin'
 import { Confirm } from '@/shared/ui/Dialog'
 import { StatusLine } from '@/shared/ui/StatusLine'
 import { Busy } from '../ui/Title'
 import { CopyButton } from '../ui/CopyButton'
 
+const authIcons = { microsoft: UserRound, github: Github }
+
 export function Login({ settings = false }: { settings?: boolean }) {
-  const { login, expiry, error, busy, waiting, authenticate } = useLogin()
+  const { login, activeProvider, expiry, error, busy, waiting, signIn, signOut } = useLogin()
   const [confirm, ask] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
+  const active = login.Connected || !!login.UserCode
   useEffect(() => {
     if (login.UserCode || error) panel.current?.scrollIntoView({ block: 'nearest' })
   }, [login.UserCode, error])
+
+  const SymbolIcon = activeProvider ? authIcons[activeProvider.value] : KeyRound
+  const statusText = login.Connected
+    ? `已登录${activeProvider?.label ?? '账号'}`
+    : login.UserCode
+      ? `等待${activeProvider?.label ?? ''}浏览器授权`
+      : '支持微软账号或 GitHub'
 
   return (
     <div className="mLogin" ref={panel}>
       <div className="mLoginRow">
         <span className="mSymbol">
-          <Github />
+          <SymbolIcon />
         </span>
         <div>
-          <b>{settings ? 'Dev Tunnels' : 'GitHub 授权'}</b>
-          <small className={login.Connected ? 'good' : ''}>
-            {login.Connected ? '已登录 GitHub' : login.UserCode ? '等待浏览器授权' : '未登录'}
-          </small>
+          <b>{settings ? 'Dev Tunnels' : 'Dev Tunnels 授权'}</b>
+          <small className={login.Connected ? 'good' : ''}>{statusText}</small>
         </div>
-        <button type="button" disabled={busy} onClick={() => (login.Connected ? ask(true) : authenticate())}>
-          {waiting ? <Busy /> : login.Connected ? '退出登录' : login.UserCode ? '取消授权' : '登录'}
-        </button>
+        {active && (
+          <button type="button" disabled={busy} onClick={() => (login.Connected ? ask(true) : signOut())}>
+            {waiting ? <Busy /> : login.Connected ? '退出登录' : '取消授权'}
+          </button>
+        )}
       </div>
-      {login.UserCode && (
+      {!active && (
+        <div className="mAuthChoices">
+          {authProviderOptions.map((option) => {
+            const Icon = authIcons[option.value]
+            return (
+              <button type="button" key={option.value} disabled={busy} onClick={() => signIn(option.value)}>
+                {waiting ? <Busy /> : <Icon />}
+                {option.short}
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {login.UserCode && activeProvider && (
         <div className="mAuth">
           <div>
             <CopyButton label="复制验证码" value={login.UserCode} sensitive>
@@ -38,14 +62,19 @@ export function Login({ settings = false }: { settings?: boolean }) {
             </CopyButton>
             <small>{expiry} 前有效</small>
           </div>
-          <a href={deviceLoginUrl} rel="noreferrer" target="_blank">
-            在 GitHub 输入验证码 <ExternalLink />
+          <a href={activeProvider.url} rel="noreferrer" target="_blank">
+            {activeProvider.verifyText} <ExternalLink />
           </a>
         </div>
       )}
       <StatusLine message={error} />
       {confirm && (
-        <Confirm title="退出 GitHub 登录？" label="退出登录" close={() => ask(false)} accept={authenticate} />
+        <Confirm
+          title={`退出${activeProvider?.label ?? ''}登录？`}
+          label="退出登录"
+          close={() => ask(false)}
+          accept={signOut}
+        />
       )}
     </div>
   )

@@ -193,7 +193,7 @@ func overlaps(a, b string) bool {
 	if len(b) < len(a) {
 		a, b = b, a
 	}
-	for i := 0; i < len(a); i++ {
+	for i := range len(a) {
 		if strings.IndexByte(b, a[i]) >= 0 {
 			return true
 		}
@@ -222,7 +222,7 @@ func (s *Session) invalidateRoutes(removed targets) {
 			if s.lan.bySlot[v.dst.slot] != v.dst {
 				return true
 			}
-			for i := 0; i < len(v.Hops); i++ {
+			for i := range len(v.Hops) {
 				if removed.has(v.Hops[i]) {
 					return true
 				}

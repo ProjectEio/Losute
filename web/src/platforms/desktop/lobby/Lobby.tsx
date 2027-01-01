@@ -1,11 +1,9 @@
-import { ArrowRight, Globe2, KeyRound, RotateCcw, Sparkles, X } from 'lucide-react'
+import { ArrowRight, KeyRound, RotateCcw, Sparkles, X } from 'lucide-react'
 import { useControls } from '@/core/dashboard/controls'
 import { Avatar } from '@/features/profile/Avatar'
 import { MeshHero } from '@/features/lobby/MeshHero'
 import { useLobby } from '@/features/lobby/useLobby'
-import { providerOptions } from '@/features/invitations/providers'
 import { StatusLine } from '@/shared/ui/StatusLine'
-import { Select } from '../ui/Select'
 import { DevLogin } from '../settings/DevLogin'
 import { AccessPicker } from '../settings/AccessPicker'
 
@@ -18,8 +16,6 @@ export function Lobby() {
     rename,
     code,
     fill,
-    provider,
-    pick,
     summary,
     recovering,
     quickReconnect,
@@ -117,20 +113,7 @@ export function Lobby() {
                 />
               </label>
             ) : (
-              <>
-                <div className="row">
-                  <label>邀请方式</label>
-                  <Select
-                    label="邀请方式"
-                    value={provider}
-                    options={providerOptions}
-                    onChange={pick}
-                    disabled={busy}
-                    leading={<Globe2 />}
-                  />
-                </div>
-                {login && <DevLogin />}
-              </>
+              login && <DevLogin />
             )}
             <AccessPicker />
           </fieldset>

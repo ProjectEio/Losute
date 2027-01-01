@@ -36,21 +36,25 @@ export function PathMetrics({ peer, selected, points }: { peer: Peer; selected: 
           </span>
         </div>
       ) : null}
-      {selected.delay !== undefined && (
-        <div className="peerLatency">
-          <span>
-            {selected.hops ? '估算 RTT' : 'RTT'}{' '}
-            <strong>{selected.delay ? ms(selected.delay) : '测量中'}</strong>
-            {selected.delay ? ' ms' : ''}
-          </span>
-          {points.length > 1 && (
-            <Chart
-              values={points}
-              color={selected.kind === 'via' ? '#da9026' : selected.kind === 'second' ? '#ed7ea1' : '#4b9fe9'}
-            />
-          )}
-        </div>
-      )}
+      <Latency selected={selected} points={points} />
     </>
+  )
+}
+
+function Latency({ selected, points }: { selected: Lane; points: number[] }) {
+  if (selected.delay === undefined) return null
+  return (
+    <div className="peerLatency">
+      <span>
+        {selected.hops ? '估算 RTT' : 'RTT'} <strong>{selected.delay ? ms(selected.delay) : '测量中'}</strong>
+        {selected.delay ? ' ms' : ''}
+      </span>
+      {points.length > 1 && (
+        <Chart
+          values={points}
+          color={selected.kind === 'via' ? '#da9026' : selected.kind === 'second' ? '#ed7ea1' : '#4b9fe9'}
+        />
+      )}
+    </div>
   )
 }

@@ -1,6 +1,38 @@
 import type { Peer } from '@/core/model/network'
 import { iceLabels, mappingLabels, pathName, types } from './format'
 
+type Status = Peer['ICE'][number]
+
+function connectionState(peer: Peer, status: Status) {
+  if (status.State === 'connected' && !peer.Paths.some((path) => path.Name === status.Network && path.Up)) {
+    return '心跳中断'
+  }
+  return iceLabels[status.State] || status.State
+}
+
+function transportDetails(x: Status) {
+  if (x.State === 'connected') {
+    return (
+      <>
+        <br />
+        {types[x.LocalType] || x.LocalType} → {types[x.RemoteType] || x.RemoteType}
+        {'　建连'} {x.SetupMS} ms
+      </>
+    )
+  }
+  if (!x.TCPMapping) return null
+  const label =
+    x.TCPMapping === 'variable-port'
+      ? '本机 TCP 公网端口随目标变化'
+      : '本机 TCP 映射 · ' + (mappingLabels[x.TCPMapping] || x.TCPMapping)
+  return (
+    <>
+      <br />
+      {label}
+    </>
+  )
+}
+
 export function IceDetails({ peer: p }: { peer: Peer }) {
   return (
     <details className="ice">
@@ -8,32 +40,14 @@ export function IceDetails({ peer: p }: { peer: Peer }) {
       {p.ICE.map((x) => (
         <div key={x.Network}>
           <b>{pathName(x.Network)}</b>
-          <span>
-            {x.State === 'connected' && !p.Paths.some((v) => v.Name === x.Network && v.Up)
-              ? '心跳中断'
-              : iceLabels[x.State] || x.State}
-          </span>
+          <span>{connectionState(p, x)}</span>
           {x.Generation > 0 && (
             <small>
               第 {x.Generation} 轮{x.Migrations ? ` · 迁移 ${x.Migrations} 次` : ''}
               {'　候选 本机'} {x.Local}
               {!x.Complete && '（收集中）'} / 对端 {x.Remote}
               {x.Gateway && '　网关 ' + x.Gateway}
-              {x.TCPMapping && x.State !== 'connected' && (
-                <>
-                  <br />
-                  {x.TCPMapping === 'variable-port'
-                    ? '本机 TCP 公网端口随目标变化'
-                    : '本机 TCP 映射 · ' + (mappingLabels[x.TCPMapping] || x.TCPMapping)}
-                </>
-              )}
-              {x.State === 'connected' && (
-                <>
-                  <br />
-                  {types[x.LocalType] || x.LocalType} → {types[x.RemoteType] || x.RemoteType}
-                  {'　建连'} {x.SetupMS} ms
-                </>
-              )}
+              {transportDetails(x)}
             </small>
           )}
         </div>

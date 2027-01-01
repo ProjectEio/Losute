@@ -8,7 +8,10 @@ import { nicknameForSettings } from '../profile/profile'
 function recentSummary(recent: RecentSession, android: boolean) {
   const mode = recent.Access === 'mapping' ? '反向代理' : android ? '网络隧道' : '虚拟网卡'
   const title = recent.Action === 'join' ? '上次加入' : '上次创建'
-  const detail = [recent.Action === 'host' ? providers[recent.Provider].short : '', mode]
+  const detail = [
+    recent.Action === 'host' ? (providers[recent.Provider]?.short ?? providers.devtunnel.short) : '',
+    mode,
+  ]
     .filter(Boolean)
     .join(' · ')
   return { title, detail }
@@ -24,7 +27,7 @@ export function useLobby() {
     setSyncedName(state.Profile.Name)
     rename(state.Profile.Name)
   }
-  const [provider, pick] = useState<InviteProvider>(recent?.Action === 'host' ? recent.Provider : 'devtunnel')
+  const provider: InviteProvider = 'devtunnel'
   const [code, fill] = useState('')
   const [error, report] = useState('')
   const [pending, setPending] = useState<'enter' | 'recover' | null>(null)
@@ -94,9 +97,8 @@ export function useLobby() {
 
   function quickReconnect() {
     if (!recent || busy) return
-    if (recent.Action === 'host' && requiresLogin(recent.Provider, state.Login.Connected)) {
+    if (recent.Action === 'host' && requiresLogin(provider, state.Login.Connected)) {
       join(false)
-      pick(recent.Provider)
       report('')
       return
     }
@@ -116,7 +118,6 @@ export function useLobby() {
     rename: change<string>(rename),
     nicknameField,
     provider,
-    pick: change<InviteProvider>(pick),
     code,
     fill: change<string>(fill),
     inviteField,

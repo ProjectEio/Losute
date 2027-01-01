@@ -81,7 +81,7 @@ func newNATRouter(cfg NATConfig, seed int64) *natRouter {
 			}
 		} else if pub4 != nil {
 			// Auto-create a 4-IP CGNAT exit pool around PublicIP (e.g., .20, .21, .22, .23)
-			for i := 0; i < 4; i++ {
+			for i := range 4 {
 				ip := make(net.IP, 4)
 				copy(ip, pub4)
 				ip[3] = byte((int(pub4[3]) + i) % 250)

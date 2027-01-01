@@ -95,45 +95,8 @@ func (d *draft) reserve(frame []byte, avoid, other string, repair bool) bool {
 		if v.Name == avoid || v.Name == other || d.slots[j] <= 0 {
 			continue
 		}
-		slot := d.pending.slot(v.Name, d.now)
-		if slot < 0 {
-			continue
-		}
-		next := d.pending.paths[slot].next
-		if d.pending.paths[slot].name != v.Name {
-			next = time.Time{}
-		}
-		start := d.now
-		if next.After(start) {
-			start = next
-		}
-		if d.pending.global.After(start) {
-			start = d.pending.global
-		}
-		send := start
-		if start.After(d.admission) {
-			// At a low rate the first half of a full-size virtual packet can
-			// consume a whole deadline. Admit its other half in the same
-			// burst, but retain the full serialization debt for later data.
-			if repair || !d.split || len(d.packets) != 1 {
-				continue
-			}
-			send = d.packets[0].At
-			if v.Name != d.packets[0].Path && next.After(send) {
-				send = next
-			}
-			if send.After(d.admission) {
-				continue
-			}
-		}
-		wait := start.Sub(d.now)
-		if repair && !p.canRepair(v, wait, isTCP(v.Name)) {
-			continue
-		}
-		tx := time.Duration(d.size / v.rate() * float64(time.Second))
-		score := d.cost(v, wait, tx, next, repair)
-		if best.path < 0 || score < best.score {
-			best = candidate{j, slot, start, start.Add(tx), send, score}
+		if option, ok := d.candidate(j, repair); ok && (best.path < 0 || option.score < best.score) {
+			best = option
 		}
 	}
 	if best.path < 0 {
@@ -147,6 +110,51 @@ func (d *draft) reserve(frame []byte, avoid, other string, repair bool) bool {
 	}
 	d.packets = append(d.packets, Packet{name, frame, best.send, d.deadline})
 	return true
+}
+
+// Evaluate the path without changing its slot or charging serialization time.
+func (d *draft) candidate(j int, repair bool) (candidate, bool) {
+	v := &d.plan.Paths[j]
+	slot := d.pending.slot(v.Name, d.now)
+	if slot < 0 {
+		return candidate{}, false
+	}
+	next := d.pending.paths[slot].next
+	if d.pending.paths[slot].name != v.Name {
+		next = time.Time{}
+	}
+	start := d.now
+	if next.After(start) {
+		start = next
+	}
+	if d.pending.global.After(start) {
+		start = d.pending.global
+	}
+	send := start
+	if start.After(d.admission) {
+		// At a low rate the first half of a full-size virtual packet can
+		// consume a whole deadline. Admit its other half in the same
+		// burst, but retain the full serialization debt for later data.
+		if repair || !d.split || len(d.packets) != 1 {
+			return candidate{}, false
+		}
+		send = d.packets[0].At
+		if v.Name != d.packets[0].Path && next.After(send) {
+			send = next
+		}
+		if send.After(d.admission) {
+			return candidate{}, false
+		}
+	}
+	wait := start.Sub(d.now)
+	if repair && !d.plan.canRepair(v, wait, isTCP(v.Name)) {
+		return candidate{}, false
+	}
+	tx := time.Duration(d.size / v.rate() * float64(time.Second))
+	return candidate{
+		path: j, slot: slot, start: start, end: start.Add(tx), send: send,
+		score: d.cost(v, wait, tx, next, repair),
+	}, true
 }
 
 func isTCP(name string) bool { return strings.HasPrefix(name, "tcp") }

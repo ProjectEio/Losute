@@ -67,13 +67,15 @@ test('Android applies cutout and navigation insets once and clears them on rotat
 })
 
 test('Android Back dismisses only the top sheet', async (t) => {
-  const { page, tap, back } = await open(t, network())
+  const room = network()
+  room.Code = invite
+  const { page, tap, back } = await open(t, room)
   await tap('网络设置')
-  await tap('邀请方式，Cloudflare')
-  const choice = page.getByRole('dialog', { name: '邀请方式' })
-  await choice.waitFor()
+  await tap('关闭邀请通道')
+  const confirm = page.getByRole('dialog', { name: '关闭邀请通道？' })
+  await confirm.waitFor()
   await back()
-  await choice.waitFor({ state: 'hidden' })
+  await confirm.waitFor({ state: 'hidden' })
   assert.equal(await page.locator('dialog[open]').count(), 1)
   await back()
   await page.locator('dialog').waitFor({ state: 'hidden' })
@@ -161,7 +163,7 @@ test('Device code stays visible on a compact screen with large text', async (t) 
   await page.setViewportSize({ width: 320, height: 600 })
   await page.addStyleTag({ content: '* { -webkit-text-size-adjust: 150% !important; }' })
   await tap('设置')
-  await tap('登录')
+  await tap('微软登录')
   const copy = page.getByRole('button', { name: '复制验证码' })
   await copy.waitFor()
   await page.waitForFunction(
@@ -304,7 +306,7 @@ test('Android shows route evidence and measured STUN results separately at 320px
   assert.equal(await stats.evaluate((el) => el.scrollWidth > el.clientWidth), false)
 })
 
-test('Android quick reconnect, auto-resume and inline provider chips work smoothly', async (t) => {
+test('Android quick reconnect, auto-resume and dual Dev Tunnels login work smoothly', async (t) => {
   const { page, tap, posts } = await open(t, null, {
     initial: {
       Profile: {
@@ -329,12 +331,17 @@ test('Android quick reconnect, auto-resume and inline provider chips work smooth
   await tap('重连')
   await page.waitForFunction(() => document.querySelectorAll('.mRecent button:disabled').length === 0)
   await tap('清除上次会话')
-  await page.locator('.mProviderChips [aria-pressed=true]').filter({ hasText: 'Dev Tunnels' }).waitFor()
-  await tap('Cloudflare')
-  await page.locator('.mProviderChips [aria-pressed=true]').filter({ hasText: 'Cloudflare' }).waitFor()
+  await tap('微软登录')
+  await page.getByRole('link', { name: /在微软页面输入验证码/ }).waitFor()
+  await tap('取消授权')
+  await tap('GitHub 登录')
+  await page.getByRole('link', { name: /在 GitHub 输入验证码/ }).waitFor()
   assert.deepEqual(posts, [
     { path: '/api/room', body: { Action: 'reconnect', Name: 'Xiaomi 15 Pro' } },
     { path: '/api/room', body: { Action: 'forget' } },
+    { path: '/api/login', body: { Provider: 'microsoft' } },
+    { path: '/api/logout', body: {} },
+    { path: '/api/login', body: { Provider: 'github' } },
   ])
 })
 

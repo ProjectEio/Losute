@@ -32,7 +32,7 @@ func (p *Pool) TCPCandidates(gen int, exclude string, limit int) []string {
 	rotate := max(gen-1, 0)
 	out := make([]string, 0, min(limit, len(p.tcp)))
 	appendFrom := func(list []int, start int) {
-		for off := range len(list) {
+		for off := range list {
 			if len(out) >= limit {
 				return
 			}

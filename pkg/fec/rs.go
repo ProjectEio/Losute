@@ -28,17 +28,17 @@ func NewRSCoder(dataShards, parityShards int) (*RSCoder, error) {
 	}
 	total := dataShards + parityShards
 	mat := make([][]byte, total)
-	for r := 0; r < dataShards; r++ {
+	for r := range dataShards {
 		row := make([]byte, dataShards)
 		row[r] = 1
 		mat[r] = row
 	}
 	// Cauchy matrix for parity rows: A[i, j] = 1 / (x_i ^ y_j)
 	// Choose x_i = dataShards + i, y_j = j (all distinct in GF(2^8) since total <= 255).
-	for i := 0; i < parityShards; i++ {
+	for i := range parityShards {
 		row := make([]byte, dataShards)
 		xi := byte(dataShards + i)
-		for j := 0; j < dataShards; j++ {
+		for j := range dataShards {
 			yj := byte(j)
 			row[j] = gfInv(xi ^ yj)
 		}
@@ -111,27 +111,33 @@ func (c *RSCoder) ReconstructInto(shards, out [][]byte) error {
 			copy(dst, shards[i])
 		}
 	}
-	if missing == 0 {
+	switch missing {
+	case 0:
 		return nil
+	case 1:
+		c.recoverOne(shards, out[lost], lost, available[count-1])
+		return nil
+	default:
+		return c.recoverMany(shards, out, available[:count])
 	}
-	if missing == 1 {
-		// Solve a single parity equation directly. This avoids allocating
-		// and inverting a matrix for the common 2+1 loss case.
-		parity := available[count-1]
-		row := c.encMatrix[parity]
-		scale := gfInv(row[lost])
-		dst := out[lost]
-		clear(dst)
-		gfAddMulSlice(dst, shards[parity], scale)
-		for j, coeff := range row {
-			if j != lost {
-				gfAddMulSlice(dst, shards[j], gfMul(coeff, scale))
-			}
+}
+
+// Solve one parity equation directly to avoid building a matrix for a single loss.
+func (c *RSCoder) recoverOne(shards [][]byte, dst []byte, lost int, parity byte) {
+	row := c.encMatrix[parity]
+	scale := gfInv(row[lost])
+	clear(dst)
+	gfAddMulSlice(dst, shards[parity], scale)
+	for j, coeff := range row {
+		if j != lost {
+			gfAddMulSlice(dst, shards[j], gfMul(coeff, scale))
 		}
-		return nil
 	}
-	sub := make([][]byte, count)
-	for r, idx := range available[:count] {
+}
+
+func (c *RSCoder) recoverMany(shards, out [][]byte, available []byte) error {
+	sub := make([][]byte, len(available))
+	for r, idx := range available {
 		sub[r] = c.encMatrix[idx]
 	}
 	inv, err := invertMatrix(sub)
@@ -143,7 +149,7 @@ func (c *RSCoder) ReconstructInto(shards, out [][]byte) error {
 			continue
 		}
 		clear(dst)
-		for col, idx := range available[:count] {
+		for col, idx := range available {
 			gfAddMulSlice(dst, shards[idx], inv[r][col])
 		}
 	}
@@ -153,14 +159,14 @@ func (c *RSCoder) ReconstructInto(shards, out [][]byte) error {
 func invertMatrix(m [][]byte) ([][]byte, error) {
 	n := len(m)
 	aug := make([][]byte, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		row := make([]byte, 2*n)
 		copy(row[:n], m[i])
 		row[n+i] = 1
 		aug[i] = row
 	}
 
-	for col := 0; col < n; col++ {
+	for col := range n {
 		pivot := -1
 		for r := col; r < n; r++ {
 			if aug[r][col] != 0 {
@@ -178,7 +184,7 @@ func invertMatrix(m [][]byte) ([][]byte, error) {
 		for c := col; c < 2*n; c++ {
 			aug[col][c] = gfMul(aug[col][c], invPivot)
 		}
-		for r := 0; r < n; r++ {
+		for r := range n {
 			if r == col {
 				continue
 			}
@@ -193,7 +199,7 @@ func invertMatrix(m [][]byte) ([][]byte, error) {
 	}
 
 	inv := make([][]byte, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		inv[i] = aug[i][n:]
 	}
 	return inv, nil

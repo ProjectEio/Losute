@@ -1,6 +1,13 @@
 import type { InviteProvider, Room } from './room'
 
-type LoginStatus = { Connected: boolean; UserCode: string; Error: string; ExpiresAt: number }
+export type AuthProvider = 'microsoft' | 'github'
+type LoginStatus = {
+  Connected: boolean
+  Provider?: AuthProvider | ''
+  UserCode: string
+  Error: string
+  ExpiresAt: number
+}
 export type Profile = { Name: string; WindowsName: string; Custom: boolean; Hidden: boolean; Version: number }
 export type RecentSession = {
   Subnet: string

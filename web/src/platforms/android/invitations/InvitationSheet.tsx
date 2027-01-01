@@ -9,7 +9,6 @@ import { shareInvite } from '../native/channel'
 import { Login } from '../settings/Login'
 import { Busy } from '../ui/Title'
 import { CopyButton } from '../ui/CopyButton'
-import { MethodPicker } from './MethodPicker'
 
 export function InvitationSheet({
   room,
@@ -20,8 +19,7 @@ export function InvitationSheet({
   settings: boolean
   close: () => void
 }) {
-  const { busy, provider, pick, opening, waiting, needsCode, needsLogin, error, report, submit } =
-    useInvitation(room, close)
+  const { busy, opening, waiting, needsCode, needsLogin, error, report, submit } = useInvitation(room, close)
   const login = needsCode && needsLogin
   const [confirm, ask] = useState(false)
   return (
@@ -59,10 +57,6 @@ export function InvitationSheet({
           </div>
         </div>
       )}
-      <div className="mFormRow">
-        <span>邀请方式</span>
-        <MethodPicker value={provider} pick={pick} disabled={busy || opening} />
-      </div>
       {login && <Login />}
       {room.Code && (
         <button className="mStopInvite" disabled={busy} onClick={() => ask(true)}>
@@ -85,10 +79,8 @@ export function InvitationSheet({
             '生成邀请码'
           ) : !needsCode ? (
             '完成'
-          ) : provider === room.Provider ? (
-            '重新生成邀请码'
           ) : (
-            '切换邀请方式'
+            '重新生成邀请码'
           )}
         </button>
       </footer>

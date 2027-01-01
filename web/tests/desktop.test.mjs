@@ -23,15 +23,37 @@ test('Desktop member detail stacks below the list when the window narrows', asyn
 })
 
 test('A desktop host persists the nickname before creating a room', async (t) => {
-  const { page, button, posts } = await desktop(t)
+  const { page, button, posts } = await desktop(t, null, {
+    initial: { Login: { Connected: true, Provider: 'microsoft', UserCode: '', Error: '' } },
+  })
   await page.getByRole('textbox', { name: '昵称' }).fill('  白云  ')
-  await page.getByRole('combobox', { name: '邀请方式' }).click()
-  await page.getByRole('option', { name: 'Cloudflare' }).click()
   await button('创建').click()
   await button('创建').waitFor()
   assert.deepEqual(posts, [
     { path: '/api/settings', body: { Nickname: '白云' } },
-    { path: '/api/room', body: { Action: 'host', Name: '白云', Provider: 'cloudflared' } },
+    { path: '/api/room', body: { Action: 'host', Name: '白云', Provider: 'devtunnel' } },
+  ])
+})
+
+test('Desktop Dev Tunnels login supports both Microsoft and GitHub device flows', async (t) => {
+  const { page, button, posts } = await desktop(t)
+  await button('微软登录').click()
+  await page.getByRole('link', { name: /在微软页面输入验证码/ }).waitFor()
+  assert.equal(
+    await page.getByRole('link', { name: /在微软页面输入验证码/ }).getAttribute('href'),
+    'https://login.microsoft.com/device',
+  )
+  await button('取消授权').click()
+  await button('GitHub 登录').click()
+  await page.getByRole('link', { name: /在 GitHub 输入验证码/ }).waitFor()
+  assert.equal(
+    await page.getByRole('link', { name: /在 GitHub 输入验证码/ }).getAttribute('href'),
+    'https://github.com/login/device',
+  )
+  assert.deepEqual(posts, [
+    { path: '/api/login', body: { Provider: 'microsoft' } },
+    { path: '/api/logout', body: {} },
+    { path: '/api/login', body: { Provider: 'github' } },
   ])
 })
 
@@ -121,6 +143,29 @@ test('Profile edits keep an untouched photo and send only JPEG data for a replac
   })
 })
 
+test('Keyboard selection follows the member ID when peers reorder or leave', async (t) => {
+  const room = network()
+  const { page, refresh, posts } = await desktop(t, room)
+  await page.locator('.subnav button').filter({ hasText: '消息' }).click()
+  const select = page.getByRole('combobox', { name: '发送目标' })
+  await select.press('Enter')
+  await select.press('ArrowDown')
+  room.Peers.reverse()
+  await refresh()
+  await page.locator('.selectOption.active').getByText(/10\.0\.255\.2/).waitFor()
+  await select.press('Enter')
+  await select.getByText(/10\.0\.255\.2/).waitFor()
+  room.Peers = room.Peers.filter((peer) => peer.ID !== '2')
+  await refresh()
+  await select.getByText('目标已离开').waitFor()
+  await select.press('Enter')
+  await select.press('ArrowUp')
+  await select.press('ArrowDown')
+  await select.press('Enter')
+  await select.getByText(/10\.0\.255\.3/).waitFor()
+  assert.deepEqual(posts, [])
+})
+
 test('Recipient changes cannot turn a direct draft into a broadcast or redirect it by nickname', async (t) => {
   const room = network()
   const { page, button, refresh, posts } = await desktop(t, room)
@@ -190,11 +235,6 @@ test('Keyboard navigation selects the correct member and Escape dismisses only t
   assert.equal(await rows.count(), 1)
   assert.equal(await rows.locator('code').innerText(), '10.0.255.3')
   await button('网络设置').click()
-  const chooser = page.getByRole('combobox', { name: '邀请方式' })
-  await chooser.click()
-  assert.equal(await page.getByRole('option').count(), 2)
-  await page.keyboard.press('Escape')
-  await page.getByRole('listbox').waitFor({ state: 'hidden' })
   assert.equal(await page.getByRole('dialog').count(), 1)
   await page.keyboard.press('Escape')
   await page.getByRole('dialog').waitFor({ state: 'hidden' })

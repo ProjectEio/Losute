@@ -1,9 +1,7 @@
 import type { Room } from '@/core/model/room'
 import { useInvitation } from '@/features/invitations/useInvitation'
-import { providerOptions } from '@/features/invitations/providers'
 import { Dialog } from '@/shared/ui/Dialog'
 import { DevLogin } from '../settings/DevLogin'
-import { Select } from '../ui/Select'
 
 export function RoomOptions({
   room: r,
@@ -14,8 +12,8 @@ export function RoomOptions({
   generating: boolean
   close: () => void
 }) {
-  const { provider, pick, error, busy, opening, changed, needsLogin, submit } = useInvitation(r, close)
-  const invite = !opening && (generating || changed)
+  const { error, busy, opening, needsCode, needsLogin, submit } = useInvitation(r, close)
+  const invite = !opening && (generating || needsCode)
   const needLogin = invite && needsLogin
   return (
     <Dialog title="网络设置" close={close}>
@@ -33,16 +31,6 @@ export function RoomOptions({
               <input aria-label="当前邀请码" value={r.Code} readOnly onFocus={(e) => e.target.select()} />
             </label>
           )}
-          <div className="row">
-            <label>邀请方式</label>
-            <Select
-              label="邀请方式"
-              value={provider}
-              options={providerOptions}
-              onChange={pick}
-              disabled={opening || busy}
-            />
-          </div>
           {needLogin && <DevLogin />}
           {error && (
             <p className="warning" role="alert">
@@ -60,7 +48,7 @@ export function RoomOptions({
             取消
           </button>
           <button className="primary" disabled={busy || needLogin}>
-            {busy ? '应用中…' : generating ? '生成邀请码' : '应用'}
+            {busy ? '应用中…' : !r.Code ? '生成邀请码' : invite ? '重新生成邀请码' : '完成'}
           </button>
         </footer>
       </form>

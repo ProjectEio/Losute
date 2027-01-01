@@ -12,17 +12,9 @@ type Props<T extends string> = {
   leading?: React.ReactNode
 }
 
-export function Select<T extends string>({ value, options, onChange, disabled, label, leading }: Props<T>) {
+function useDropdown() {
   const [open, setOpen] = useState(false)
-  const [active, setActive] = useState(0)
   const root = useRef<HTMLDivElement>(null)
-  const listId = useId()
-  const selectedIndex = Math.max(
-    0,
-    options.findIndex((o) => o.value === value),
-  )
-  const current = options[selectedIndex]
-
   useEffect(() => {
     if (!open) return
     function onPointer(e: PointerEvent) {
@@ -43,8 +35,28 @@ export function Select<T extends string>({ value, options, onChange, disabled, l
     }
   }, [open])
 
+  return { root, open, setOpen }
+}
+
+function nextOption<T extends string>(options: readonly SelectOption<T>[], from: number, delta: number) {
+  for (let step = 1; step <= options.length; step++) {
+    const index = (from + step * delta + options.length) % options.length
+    const option = options[index]
+    if (option && !option.disabled) return option.value
+  }
+  return undefined
+}
+
+export function Select<T extends string>({ value, options, onChange, disabled, label, leading }: Props<T>) {
+  const { root, open, setOpen } = useDropdown()
+  const listId = useId()
+  // A member can disappear or move while the user is navigating the list.
+  const [activeValue, setActive] = useState<T>()
+  const active = options.findIndex((option) => option.value === activeValue)
+  const current = options.find((option) => option.value === value) ?? options[0]
+
   function openMenu() {
-    setActive(selectedIndex)
+    setActive(current?.value)
     setOpen(true)
   }
 
@@ -55,22 +67,17 @@ export function Select<T extends string>({ value, options, onChange, disabled, l
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
-    if (disabled) return
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault()
-      if (!open) {
-        openMenu()
-        return
-      }
-      const delta = e.key === 'ArrowDown' ? 1 : -1
-      setActive((i) => (i + delta + options.length) % options.length)
-    } else if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault()
-      if (!open) openMenu()
-      else if (options[active]) choose(options[active])
-    } else if (e.key === 'Tab') {
-      setOpen(false)
+    if (e.key === 'Tab') return setOpen(false)
+    if (!['ArrowDown', 'ArrowUp', 'Enter', ' '].includes(e.key)) return
+    e.preventDefault()
+    if (!open) return openMenu()
+    if (e.key === 'Enter' || e.key === ' ') {
+      if (options[active]) choose(options[active])
+      return
     }
+    const delta = e.key === 'ArrowDown' ? 1 : -1
+    const start = active < 0 && delta < 0 ? 0 : active
+    setActive(nextOption(options, start, delta))
   }
 
   return (
@@ -110,7 +117,7 @@ export function Select<T extends string>({ value, options, onChange, disabled, l
                   (isActive ? ' active' : '') +
                   (opt.disabled ? ' disabled' : '')
                 }
-                onPointerEnter={() => !opt.disabled && setActive(idx)}
+                onPointerEnter={() => !opt.disabled && setActive(opt.value)}
                 onClick={() => choose(opt)}
               >
                 <span>{opt.label}</span>

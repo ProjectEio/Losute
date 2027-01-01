@@ -62,7 +62,7 @@ export async function open(t, room = null, options = {}) {
     AutoOpen: false,
     Profile: { Name: 'Android', WindowsName: 'Android', Version: 1, Custom: false, Hidden: false },
     SettingsWarning: '',
-    Login: { Connected: false, UserCode: '', Error: '' },
+    Login: { Connected: false, Provider: '', UserCode: '', Error: '' },
     Room: room,
     ...initial,
   }
@@ -92,11 +92,16 @@ export async function open(t, room = null, options = {}) {
     if (path === '/api/state') return route.fulfill({ json: state })
     if (path.startsWith('/api/avatar/')) return route.fulfill({ status: 204 })
     if (path === '/api/login') {
-      state.Login = { Connected: false, UserCode: 'ABCD-EFGH', ExpiresAt: Date.now() + 60000 }
+      state.Login = {
+        Connected: false,
+        Provider: body?.Provider || 'microsoft',
+        UserCode: 'ABCD-EFGH',
+        ExpiresAt: Date.now() + 60000,
+      }
       return route.fulfill({ status: 204 })
     }
     if (path === '/api/logout') {
-      state.Login = { Connected: false, UserCode: '', Error: '' }
+      state.Login = { Connected: false, Provider: '', UserCode: '', Error: '' }
       return route.fulfill({ status: 204 })
     }
     if (path === '/api/settings') {

@@ -25,7 +25,7 @@ func endpoint(ip net.IP, port int) netip.AddrPort {
 
 func (r *natRouter) allocPortLocked(pubIP net.IP, now time.Time) int {
 	if r.cfg.Type == NATSymmetricRandom || r.cfg.Type == NATRainbow {
-		for tries := 0; tries < 50; tries++ {
+		for range 50 {
 			p := 10000 + r.rng.Intn(50000)
 			key := endpoint(pubIP, p)
 			if r.expire(r.symByPubEP[key], now) == nil {

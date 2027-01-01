@@ -1,4 +1,5 @@
 import { useMemo } from 'react'
+import type { AuthProvider } from '../model/dashboard'
 import type { InviteProvider } from '../model/room'
 import type { Requests } from '../api/requests'
 
@@ -19,7 +20,7 @@ export function useActions(submit: Submit) {
         submit('settings', { Nickname: nickname, HideAvatar: hidden, Photo: photo }, report),
       setSystemAccess: (enabled: boolean) => submit('settings', { Wintun: enabled }),
       setAutoOpen: (enabled: boolean) => submit('settings', { AutoOpen: enabled }),
-      login: (report?: Report) => submit('login', {}, report),
+      login: (provider: AuthProvider, report?: Report) => submit('login', { Provider: provider }, report),
       logout: (report?: Report) => submit('logout', {}, report),
       host: (name: string, provider: InviteProvider, report?: Report) =>
         submit('room', { Action: 'host', Name: name, Provider: provider }, report),
