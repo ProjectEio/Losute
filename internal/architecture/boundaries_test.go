@@ -29,11 +29,11 @@ func allowed(from, to string) bool {
 		return false
 	}
 	switch from {
-	case "internal/netprobe":
+	case "internal/network/inventory":
 		return false
 	case "internal/tcpopen", "internal/traversal":
 		return to == "pkg/stun"
-	case "internal/discovery":
+	case "internal/network/stunpool":
 		return to == "internal/tcpopen" || to == "pkg/stun"
 	default:
 		return true
@@ -92,10 +92,10 @@ func TestBoundaryExamples(t *testing.T) {
 	}{
 		{"cmd/losute-android", "internal/app", true},
 		{"internal/app", "web", true},
-		{"internal/direct", "internal/discovery", true},
-		{"internal/netprobe", "internal/direct", false},
-		{"internal/discovery", "internal/app", false},
-		{"internal/tcpopen", "internal/discovery", false},
+		{"internal/direct", "internal/network/stunpool", true},
+		{"internal/network/inventory", "internal/direct", false},
+		{"internal/network/stunpool", "internal/app", false},
+		{"internal/tcpopen", "internal/network/stunpool", false},
 		{"pkg/stun", "internal/direct", false},
 		{"pkg/route", "pkg/fec", true},
 		{"internal/direct", "web", false},

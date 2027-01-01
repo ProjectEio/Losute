@@ -5,7 +5,7 @@ import (
 	"net/netip"
 	"time"
 
-	"losute/internal/discovery"
+	"losute/internal/network/stunpool"
 	"losute/pkg/stun"
 )
 
@@ -33,9 +33,9 @@ func (s *Session) watchMappings(plan *networkPlan, v6 bool) {
 		defer s.mu.Unlock()
 		return len(s.peers) == 0
 	}
-	monitor := discovery.Monitor{IPv6: v6, Resolver: s.opts.iceNet, Open: s.observationSocket, Idle: idle, Recheck: recheck}
+	monitor := stunpool.Monitor{IPv6: v6, Resolver: s.opts.iceNet, Open: s.observationSocket, Idle: idle, Recheck: recheck}
 	first := true
-	pool.WatchUDP(plan.ctx, monitor, func(obs discovery.Observation) {
+	pool.WatchUDP(plan.ctx, monitor, func(obs stunpool.Observation) {
 		s.recordObservation(plan, v6, obs.View)
 		if !v6 {
 			s.recordAutoNAT1To1(plan, true, obs.View, obs.Local, obs.Latest)

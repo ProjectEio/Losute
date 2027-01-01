@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"losute/internal/desktop"
-	"losute/internal/netprobe"
+	"losute/internal/network/inventory"
 	"losute/internal/profile"
 	"losute/internal/vnet"
 )
@@ -53,7 +53,7 @@ func Run() error {
 // Mobile hooks execute on Go worker threads. Prepare requests any necessary
 // OS permission and foreground service before the room opens a device.
 type Mobile struct {
-	NetworkSource netprobe.Source
+	NetworkSource inventory.Source
 	Prepare       func(vpn bool) error
 	OpenVPN       func(context.Context, vnet.Endpoint, int) (vnet.Device, error)
 	Release       func()

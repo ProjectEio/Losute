@@ -23,7 +23,7 @@ import (
 
 	"losute/internal/app"
 	"losute/internal/direct"
-	"losute/internal/netprobe"
+	"losute/internal/network/inventory"
 	"losute/internal/vnet"
 )
 
@@ -83,13 +83,13 @@ func notifyPeer(title, body string) {
 		(*C.uint16_t)(unsafe.Pointer(unsafe.SliceData(b))), C.int(len(b)))
 }
 
-func networkSource() (netprobe.Inventory, error) {
+func networkSource() (inventory.Inventory, error) {
 	data := C.network_links()
 	if data == nil {
-		return netprobe.Inventory{}, errors.New("无法读取 Android 网络状态")
+		return inventory.Inventory{}, errors.New("无法读取 Android 网络状态")
 	}
 	defer C.free(unsafe.Pointer(data))
-	return netprobe.FromAndroid([]byte(C.GoString(data)))
+	return inventory.FromAndroid([]byte(C.GoString(data)))
 }
 
 func prepare(vpn bool) error {

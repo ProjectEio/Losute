@@ -1,6 +1,6 @@
 //go:build !windows
 
-package netprobe
+package inventory
 
 func system() (Inventory, error) {
 	inv, err := interfaces()

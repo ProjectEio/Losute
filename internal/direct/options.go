@@ -7,9 +7,9 @@ import (
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/transport/v5"
-	"losute/internal/discovery"
-	"losute/internal/netprobe"
-	"losute/internal/portmap"
+	"losute/internal/network/inventory"
+	"losute/internal/network/portmap"
+	"losute/internal/network/stunpool"
 	"losute/internal/vnet"
 	"losute/pkg/tunnel"
 )
@@ -38,7 +38,7 @@ type Options struct {
 	TCPSTUN         []string // Independent endpoints that support plain STUN over TCP.
 	Name            string
 	Networks        []ice.NetworkType
-	NetworkSource   netprobe.Source
+	NetworkSource   inventory.Source
 	STUNInterfaces  bool
 	LoopbackOnly    bool
 }
@@ -55,13 +55,13 @@ func (s *networkState) configureNetwork(o Options) error {
 		}
 		s.networks |= bit
 	}
-	udp, err := discovery.Parse(o.STUN)
+	udp, err := stunpool.Parse(o.STUN)
 	if err != nil {
 		return err
 	}
 	tcp := udp
 	if !slices.Equal(o.STUN, o.TCPSTUN) {
-		tcp, err = discovery.Parse(o.TCPSTUN)
+		tcp, err = stunpool.Parse(o.TCPSTUN)
 		if err != nil {
 			return err
 		}

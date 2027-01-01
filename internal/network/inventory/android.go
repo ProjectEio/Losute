@@ -1,4 +1,4 @@
-package netprobe
+package inventory
 
 import (
 	"encoding/json"

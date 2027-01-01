@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
-	"losute/internal/discovery"
+	"losute/internal/network/stunpool"
 	"losute/internal/traversal"
 )
 
@@ -57,7 +57,7 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 	}()
 
 	plan, ctx, cancel := s.startSetup(p, l, gen)
-	measurement, err := plan.v4.MeasureUDP(ctx, s.opts.iceNet, false, baseSock, discovery.Observation{})
+	measurement, err := plan.v4.MeasureUDP(ctx, s.opts.iceNet, false, baseSock, stunpool.Observation{})
 	cancel()
 	if p.ctx.Err() != nil || plan.ctx.Err() != nil {
 		return "restart"
@@ -142,7 +142,7 @@ func (s *Session) genSuperseded(l *path, gen int) bool {
 	return s.obsolete(l, gen)
 }
 
-func (s *Session) publishUDPObservation(p *peer, l *path, gen int, measurement discovery.Observation) (traversal.Offer, string) {
+func (s *Session) publishUDPObservation(p *peer, l *path, gen int, measurement stunpool.Observation) (traversal.Offer, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.obsolete(l, gen) {

@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
-	"losute/internal/portmap"
+	"losute/internal/network/portmap"
 )
 
 // discoverGateway automatically locates the local private IPv4 gateway's

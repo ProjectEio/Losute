@@ -1,6 +1,6 @@
-// Package netprobe collects local interface and routing evidence. It never
+// Package inventory collects local interface and routing evidence. It never
 // contacts a router, changes an interface, or grants access to a service.
-package netprobe
+package inventory
 
 import (
 	"cmp"

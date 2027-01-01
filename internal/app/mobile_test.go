@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"losute/internal/direct"
-	"losute/internal/netprobe"
+	"losute/internal/network/inventory"
 	"losute/internal/vnet"
 	"losute/pkg/tunnel"
 )
@@ -21,9 +21,9 @@ func TestMobileNetworkLifecycle(t *testing.T) {
 	var requests, releases, observations atomic.Int32
 	a := app{ctx: t.Context(), configFile: filepath.Join(t.TempDir(), "settings.json"),
 		prefs: preferences{Port: 8787}, mobile: &Mobile{
-			NetworkSource: func() (netprobe.Inventory, error) {
+			NetworkSource: func() (inventory.Inventory, error) {
 				observations.Add(1)
-				return netprobe.FromAndroid([]byte(`{"RoutesKnown":true,"Links":[{"Name":"test-wlan","Default4":true,"Default6":true,"Addresses":["192.168.54.4","2001:db8::5"],"Gateways":["192.168.54.1","fe80::1%wlan0"],"Server4":"192.168.54.9"}]}`))
+				return inventory.FromAndroid([]byte(`{"RoutesKnown":true,"Links":[{"Name":"test-wlan","Default4":true,"Default6":true,"Addresses":["192.168.54.4","2001:db8::5"],"Gateways":["192.168.54.1","fe80::1%wlan0"],"Server4":"192.168.54.9"}]}`))
 			},
 			Prepare: func(vpn bool) error {
 				requests.Add(1)

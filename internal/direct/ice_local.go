@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
-	"losute/internal/portmap"
+	"losute/internal/network/portmap"
 )
 
 // One collector belongs to one ICE generation. Pion delivers candidates

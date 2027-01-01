@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"losute/internal/netprobe"
+	"losute/internal/network/inventory"
 	"losute/internal/vnet"
 	"losute/pkg/tunnel"
 )
@@ -21,7 +21,7 @@ func TestRecentSessionRecoveryAndReconnect(t *testing.T) {
 	cfg := filepath.Join(dir, "Losute", "settings.json")
 	newMobile := func() *Mobile {
 		return &Mobile{
-			NetworkSource: func() (netprobe.Inventory, error) { return netprobe.Inventory{}, nil },
+			NetworkSource: func() (inventory.Inventory, error) { return inventory.Inventory{}, nil },
 			Prepare:       func(bool) error { return nil },
 			OpenVPN:       func(context.Context, vnet.Endpoint, int) (vnet.Device, error) { return nil, nil },
 			Release:       func() {},
@@ -104,7 +104,7 @@ func TestPeerJoinLeaveNotifications(t *testing.T) {
 			ctx:   t.Context(),
 			prefs: preferences{Port: 8787, LoopbackOnly: true},
 			mobile: &Mobile{
-				NetworkSource: func() (netprobe.Inventory, error) { return netprobe.Inventory{}, nil },
+				NetworkSource: func() (inventory.Inventory, error) { return inventory.Inventory{}, nil },
 				Prepare:       func(bool) error { return nil },
 				OpenVPN:       func(context.Context, vnet.Endpoint, int) (vnet.Device, error) { return nil, nil },
 				Release:       func() {},

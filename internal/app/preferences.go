@@ -11,7 +11,7 @@ import (
 	"strings"
 
 	"losute/internal/direct"
-	"losute/internal/discovery"
+	"losute/internal/network/stunpool"
 	"losute/internal/profile"
 	"losute/pkg/stun"
 )
@@ -27,7 +27,7 @@ func (s *serverList) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	uris, err := discovery.Parse(raw)
+	uris, err := stunpool.Parse(raw)
 	if err != nil {
 		return err
 	}

@@ -1,5 +1,5 @@
-// Package discovery manages per-family STUN selection and measurements.
-package discovery
+// Package stunpool manages per-family STUN selection and measurements.
+package stunpool
 
 import (
 	"net/netip"

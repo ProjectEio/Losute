@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
-	"losute/internal/netprobe"
-	"losute/internal/portmap"
+	"losute/internal/network/inventory"
+	"losute/internal/network/portmap"
 	"losute/pkg/route"
 	"losute/pkg/stun"
 )
@@ -28,9 +28,9 @@ func testSession(t *testing.T, o Options) *Session {
 
 func TestNetworkPreflightWithoutPeers(t *testing.T) {
 	o := newMultiTestEnv(t, multiFullCone)[0]
-	o.NetworkSource = func() (netprobe.Inventory, error) {
+	o.NetworkSource = func() (inventory.Inventory, error) {
 		t.Error("virtual transport read OS routes")
-		return netprobe.Inventory{}, nil
+		return inventory.Inventory{}, nil
 	}
 	s := startWithOptions(t, "", o)
 	waitFor(t, func() bool { return s.Status().Network.UDP4.Replies == 2 })
@@ -42,9 +42,9 @@ func TestNetworkPreflightWithoutPeers(t *testing.T) {
 
 func TestNetworkValidationAndLoopbackDoNotProbe(t *testing.T) {
 	o := Options{Name: "isolated", LoopbackOnly: true, STUN: []string{"stun:example.org"}, TCPSTUN: []string{"stun:example.org"},
-		NetworkSource: func() (netprobe.Inventory, error) {
+		NetworkSource: func() (inventory.Inventory, error) {
 			t.Fatal("unexpected interface query")
-			return netprobe.Inventory{}, nil
+			return inventory.Inventory{}, nil
 		}}
 	if err := ValidateNetwork(o); err != nil {
 		t.Fatal(err)
@@ -63,12 +63,12 @@ func TestNetworkRefreshSerializesCallbacks(t *testing.T) {
 	var changed atomic.Bool
 	gate, resume := context.WithCancel(t.Context())
 	defer resume()
-	source := func() (netprobe.Inventory, error) {
+	source := func() (inventory.Inventory, error) {
 		if reads.Add(1) == 2 {
 			<-gate.Done() // keep the worker busy during a burst of callbacks
 		}
-		link := netprobe.Link{Name: "test", Addresses: []netip.Addr{netip.MustParseAddr("10.0.1.4")}, Default4: !changed.Load()}
-		return netprobe.Inventory{RoutesKnown: true, Links: []netprobe.Link{link}}, nil
+		link := inventory.Link{Name: "test", Addresses: []netip.Addr{netip.MustParseAddr("10.0.1.4")}, Default4: !changed.Load()}
+		return inventory.Inventory{RoutesKnown: true, Links: []inventory.Link{link}}, nil
 	}
 	s := testSession(t, Options{Name: "events", NetworkSource: source})
 	old := s.plan.Load()
@@ -102,9 +102,9 @@ func TestNetworkRefreshSerializesCallbacks(t *testing.T) {
 
 func TestNetworkHandoverIgnoresOldResults(t *testing.T) {
 	ip := netip.MustParseAddr
-	link := netprobe.Link{Name: "wifi-test", Addresses: []netip.Addr{ip("10.99.8.7"), ip("fdc0::9")}, Gateways: []netip.Addr{ip("10.99.8.1")}, Server4: ip("10.99.8.5"), Default4: true}
-	source := func() (netprobe.Inventory, error) {
-		return netprobe.Inventory{Links: []netprobe.Link{link}, RoutesKnown: true}, nil
+	link := inventory.Link{Name: "wifi-test", Addresses: []netip.Addr{ip("10.99.8.7"), ip("fdc0::9")}, Gateways: []netip.Addr{ip("10.99.8.1")}, Server4: ip("10.99.8.5"), Default4: true}
+	source := func() (inventory.Inventory, error) {
+		return inventory.Inventory{Links: []inventory.Link{link}, RoutesKnown: true}, nil
 	}
 	urls := []string{"stun:example.org"}
 	s := testSession(t, Options{Name: "handover", NetworkSource: source, STUN: urls, TCPSTUN: urls})
@@ -128,7 +128,7 @@ func TestNetworkHandoverIgnoresOldResults(t *testing.T) {
 	go func() { _, ok := s.acquireSlot(p, pending, 1, blocked); queued <- ok }()
 	link.Default4, link.Default6 = false, true
 	link.Name = "cell-test"
-	next := s.installNetwork(netprobe.Capture(source))
+	next := s.installNetwork(inventory.Capture(source))
 	if old.ctx.Err() != context.Canceled || next.ctx.Err() != nil || next.v4.UDPCount() != 0 || next.v6.TCPCount() != 1 || next.v6.UDPCount() != 1 || s.plan.Load() != next {
 		t.Fatal("route change did not replace discovery pools")
 	}
@@ -223,15 +223,15 @@ func TestAutoGatewayDiscoveryAndHandover(t *testing.T) {
 	var gwIP atomic.Value
 	gwIP.Store("192.168.10.1")
 	var discovered atomic.Int32
-	source := func() (netprobe.Inventory, error) {
+	source := func() (inventory.Inventory, error) {
 		g := gwIP.Load().(string)
 		local := "192.168.10.22"
 		if g == "10.20.0.1" {
 			local = "10.20.0.88"
 		}
-		return netprobe.Inventory{
+		return inventory.Inventory{
 			RoutesKnown: true,
-			Links: []netprobe.Link{{
+			Links: []inventory.Link{{
 				Name:      "wlan",
 				Addresses: []netip.Addr{ip(local)},
 				Gateways:  []netip.Addr{ip(g)},

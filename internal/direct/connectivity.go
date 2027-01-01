@@ -8,15 +8,15 @@ import (
 	"time"
 
 	pionstun "github.com/pion/stun/v4"
-	"losute/internal/discovery"
-	"losute/internal/netprobe"
-	"losute/internal/portmap"
+	"losute/internal/network/inventory"
+	"losute/internal/network/portmap"
+	"losute/internal/network/stunpool"
 	"losute/pkg/stun"
 )
 
 // NetworkView exposes counts and mapping patterns without local IPs, interface names or DHCP IDs.
 type NetworkView struct {
-	netprobe.Summary
+	inventory.Summary
 	UDP4, UDP6, TCP4, TCP6 stun.MappingView
 }
 
@@ -38,8 +38,8 @@ type networkState struct {
 type networkPlan struct {
 	ctx            context.Context
 	cancel         context.CancelFunc
-	snapshot       netprobe.Snapshot
-	v4, v6         *discovery.Pool
+	snapshot       inventory.Snapshot
+	v4, v6         *stunpool.Pool
 	gatewayEnabled bool
 	gatewayReady   chan struct{}
 
@@ -49,7 +49,7 @@ type networkPlan struct {
 	staticPublic netip.Addr
 }
 
-func (p *networkPlan) family(v6 bool) *discovery.Pool {
+func (p *networkPlan) family(v6 bool) *stunpool.Pool {
 	if v6 {
 		return p.v6
 	}
@@ -114,7 +114,7 @@ func (p *networkPlan) setAutoNAT1To1(local, public netip.Addr) bool {
 	return true
 }
 
-func (s *Session) shouldDiscoverGateway(snapshot netprobe.Snapshot) bool {
+func (s *Session) shouldDiscoverGateway(snapshot inventory.Snapshot) bool {
 	if s.opts.LoopbackOnly || s.networks&(udp4|tcp4) == 0 {
 		return false
 	}
@@ -133,10 +133,10 @@ func (s *Session) shouldDiscoverGateway(snapshot netprobe.Snapshot) bool {
 }
 
 func (s *Session) initNetwork() {
-	var snapshot netprobe.Snapshot
+	var snapshot inventory.Snapshot
 	if !s.opts.LoopbackOnly && s.opts.iceNet == nil {
 		s.rescan, s.reconnect = make(notice, 1), make(notice, 1)
-		snapshot = netprobe.Capture(s.opts.NetworkSource)
+		snapshot = inventory.Capture(s.opts.NetworkSource)
 	}
 	s.installNetwork(snapshot)
 }
@@ -148,7 +148,7 @@ func pending(count int) stun.MappingView {
 	return stun.MappingView{Pattern: "pending"}
 }
 
-func (s *Session) installNetwork(snapshot netprobe.Snapshot) *networkPlan {
+func (s *Session) installNetwork(snapshot inventory.Snapshot) *networkPlan {
 	ctx, cancel := context.WithCancel(s.ctx)
 	enabled := s.shouldDiscoverGateway(snapshot)
 	ready := make(chan struct{})
@@ -162,7 +162,7 @@ func (s *Session) installNetwork(snapshot netprobe.Snapshot) *networkPlan {
 		gatewayEnabled: enabled,
 		gatewayReady:   ready,
 	}
-	pool := func(ipv6 bool, udpBit, tcpBit transports) *discovery.Pool {
+	pool := func(ipv6 bool, udpBit, tcpBit transports) *stunpool.Pool {
 		udp, tcp := s.urls, s.tcpServers
 		if s.networks&udpBit == 0 {
 			udp = nil
@@ -170,7 +170,7 @@ func (s *Session) installNetwork(snapshot netprobe.Snapshot) *networkPlan {
 		if s.networks&tcpBit == 0 {
 			tcp = nil
 		}
-		return discovery.ForFamily(udp, tcp, ipv6, snapshot.PublicRoute(ipv6))
+		return stunpool.ForFamily(udp, tcp, ipv6, snapshot.PublicRoute(ipv6))
 	}
 	plan.v4 = pool(false, udp4, tcp4)
 	plan.v6 = pool(true, udp6, tcp6)
@@ -227,7 +227,7 @@ func (s *Session) watchNetwork() {
 		case <-s.reconnect:
 			force = true
 		}
-		next := netprobe.Capture(s.opts.NetworkSource)
+		next := inventory.Capture(s.opts.NetworkSource)
 		if s.ctx.Err() != nil {
 			return
 		}
@@ -260,7 +260,7 @@ func (s *Session) startMeasurements(plan *networkPlan) {
 		}
 		if pool.TCPCount() > 0 {
 			s.workers.Go(func() {
-				pool.WatchTCP(plan.ctx, v6, publicTCP, func(m discovery.Measurement) {
+				pool.WatchTCP(plan.ctx, v6, publicTCP, func(m stunpool.Measurement) {
 					s.mu.Lock()
 					if s.plan.Load() != plan || plan.ctx.Err() != nil {
 						s.mu.Unlock()
