@@ -4,6 +4,7 @@ package route
 import (
 	"math"
 	"slices"
+	"time"
 
 	"losute/pkg/fec"
 )
@@ -43,8 +44,10 @@ type Plan struct {
 }
 
 type Selector struct {
-	current string
-	live    []Sample
+	current    string
+	live       []Sample
+	challenger string
+	since      time.Time
 }
 
 func (p *Plan) dropRedundancy() {
@@ -54,7 +57,16 @@ func (p *Plan) dropRedundancy() {
 // Choose reuses its working set. The returned Plan.Paths is valid until
 // the next call. Snapshot consumers must take a copy.
 func (s *Selector) Choose(samples []Sample, multi, auto bool) Plan {
+	return s.ChooseAt(samples, multi, auto, time.Time{})
+}
+
+// ChooseAt filters brief score inversions on live links. Zero time keeps
+// the instantaneous ranking used by callers without a sampling clock.
+func (s *Selector) ChooseAt(samples []Sample, multi, auto bool, now time.Time) Plan {
 	live := s.rank(samples)
+	if !s.hold(live, now) {
+		s.challenger = ""
+	}
 	if len(live) == 0 {
 		s.current = ""
 		return Plan{}
@@ -75,6 +87,42 @@ func (s *Selector) Choose(samples []Sample, multi, auto bool) Plan {
 		}
 	}
 	return p
+}
+
+// Keep a healthy writer through two feedback intervals of noisy measurements.
+// Never defer failover, recovery from congestion or a large latency saving.
+func (s *Selector) hold(live []Sample, now time.Time) bool {
+	if now.IsZero() || len(live) < 2 || live[0].Name == s.current {
+		return false
+	}
+	best := live[0]
+	for i := 1; i < len(live); i++ {
+		old := live[i]
+		if old.Name != s.current {
+			continue
+		}
+		if !best.Late {
+			if old.Late || old.Loss >= .05 || old.Queue >= 10 || old.Burst >= 2 ||
+				old.RTT-best.RTT >= 30 || old.Jitter > max(20, 3*best.Jitter) {
+				return false
+			}
+			if s.challenger != best.Name || now.Before(s.since) {
+				s.challenger, s.since = best.Name, now
+			}
+			if now.Sub(s.since) >= 300*time.Millisecond {
+				return false
+			}
+		} else {
+			if old.Late {
+				return false
+			}
+			s.challenger = ""
+		}
+		copy(live[1:i+1], live[:i])
+		live[0] = old
+		return true
+	}
+	return false
 }
 
 // ProtectNext races a single datagram over the standby. The writer still

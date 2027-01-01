@@ -77,7 +77,7 @@ func (n *punchNominator) handle(ev punchEvent, deadline *time.Timer, nomTimeout 
 		rtt := float64(max(time.Millisecond, time.Since(n.nomSentAt))) / float64(time.Millisecond)
 		winner := n.pool.detach(n.winSock, false)
 		return punchResult{
-			conn:  &directUDPConn{conn: winner, remote: n.winAddr, remoteUA: n.winUA},
+			conn:  newDirectUDPConn(winner, n.winAddr),
 			rttMS: rtt,
 		}, true
 	}
@@ -106,17 +106,12 @@ func (pl *punchPool) respond(txAAD []byte, ev punchEvent, localType, remoteType 
 		confirmPkt := sealPunch(pl.pair, txAAD, punchConfirm, ev.cookie)
 		_, _ = sock.WriteTo(confirmPkt, fromUA)
 		winner := pl.detach(ev.sock, false)
+		c := newDirectUDPConn(winner, ev.from)
+		c.pair, c.rxAAD = pl.pair, pl.rxAAD
+		c.confirmCookie, c.confirmPacket = ev.cookie, confirmPkt
+		c.confirmUntil = time.Now().Add(2 * time.Second)
 		return punchResult{
-			conn: &directUDPConn{
-				conn:          winner,
-				remote:        ev.from,
-				remoteUA:      fromUA,
-				pair:          pl.pair,
-				rxAAD:         pl.rxAAD,
-				confirmCookie: ev.cookie,
-				confirmPacket: confirmPkt,
-				confirmUntil:  time.Now().Add(2 * time.Second),
-			},
+			conn:       c,
 			rttMS:      20,
 			localType:  localType,
 			remoteType: remoteType,

@@ -79,7 +79,11 @@ func (l *livePath) expired(now time.Time) bool {
 		return false
 	}
 	grace := min(7*time.Second, max(2400*time.Millisecond, 4*m.Timeout()))
-	if l.network == "udp4" && s.mappingChanged.After(m.Last) {
+	if _, punched := l.conn.(*directUDPConn); punched && alternate && l.path.plan == s.plan.Load() {
+		// Already excluded from routing. Keep the expensive mapping alive
+		// across a brief cellular outage while a healthy path carries traffic.
+		grace = 10 * time.Second
+	} else if l.network == "udp4" && s.mappingChanged.After(m.Last) {
 		grace = max(900*time.Millisecond, 2*m.Timeout())
 	}
 	return now.Sub(m.Last) > grace

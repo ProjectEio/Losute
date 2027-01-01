@@ -54,6 +54,16 @@ func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network stri
 		rx:    append([]byte("direct:"+p.ID+s.id+network), epoch...),
 		beats: heartbeat.New(time.Now(), initial),
 	}
+	if udp, ok := c.(*directUDPConn); ok {
+		udp.pair = p.pair
+		udp.rebind = portValidation{tx: link.tx, rx: link.rx, migrated: func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if l.out == out {
+				l.ice.Migrations++
+			}
+		}}
+	}
 	link.run(out)
 }
 
@@ -208,6 +218,11 @@ func (l *livePath) handle(data []byte) error {
 		return l.feedback(data)
 	case wire.Pong:
 		l.pong(data)
+	case wire.PathChallenge:
+		if _, ok := l.conn.(*directUDPConn); ok && len(data) == wire.PathProofSize {
+			data[0] = wire.PathResponse
+			return l.write(data)
+		}
 	case wire.Sync:
 		s.mu.Lock()
 		book := s.book

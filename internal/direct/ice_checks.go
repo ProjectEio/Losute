@@ -80,6 +80,27 @@ func allPairsFailed(pairs []ice.CandidatePairStats) bool {
 	})
 }
 
+// Inspect only completed offers. Give late candidates their own check budget
+// and leave even one-way connectivity to ICE for peer-reflexive nomination.
+func (c *pairChecks) exhausted(pairs []ice.CandidatePairStats) bool {
+	if allPairsFailed(pairs) {
+		return true
+	}
+	if !c.punchEligible || len(pairs) == 0 || !hasGlobalUDP4(c.feed.accepted) {
+		return false
+	}
+	for _, pair := range pairs {
+		if pair.State == ice.CandidatePairStateFailed {
+			continue
+		}
+		if pair.State != ice.CandidatePairStateInProgress || pair.RequestsSent < 7 ||
+			pair.RequestsReceived != 0 || pair.ResponsesReceived != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *Session) checkPairs(p *peer, l *path, n ice.NetworkType, gen int, start time.Time, user string, agent *ice.Agent, selected <-chan [2]string) (string, bool) {
 	checks := pairChecks{
 		agent: agent, network: n, generation: gen,
@@ -127,7 +148,7 @@ func (s *Session) checkPairs(p *peer, l *path, n ice.NetworkType, gen int, start
 			return checks.finish("timeout")
 		case <-tick:
 			// A peer can still trickle candidates until both offers complete.
-			if local.Complete && remote.Complete && allPairsFailed(agent.GetCandidatePairsStats()) {
+			if local.Complete && remote.Complete && checks.exhausted(agent.GetCandidatePairsStats()) {
 				return checks.finish("exhausted")
 			}
 			inspect.Reset(500 * time.Millisecond)

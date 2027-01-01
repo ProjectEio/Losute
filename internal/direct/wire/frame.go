@@ -2,13 +2,16 @@
 package wire
 
 const (
-	Ping       byte = 1
-	Pong       byte = 2
-	Data       byte = 3
-	Sync       byte = 4
-	Ack        byte = 5
-	Bye        byte = 6
-	DataHeader      = 1 + 8 + 8 // kind, packet sequence and send time
+	Ping          byte = 1
+	Pong          byte = 2
+	Data          byte = 3
+	Sync          byte = 4
+	Ack           byte = 5
+	Bye           byte = 6
+	PathChallenge byte = 7
+	PathResponse  byte = 8
+	PathProofSize      = 1 + 16
+	DataHeader         = 1 + 8 + 8 // kind, packet sequence and send time
 )
 
 func PadPing(ping []byte, frameBytes int) []byte {

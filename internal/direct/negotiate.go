@@ -22,6 +22,7 @@ func (s *Session) maintain(p *peer, l *path, n ice.NetworkType) {
 		l.ice = ICEView{Network: n.String(), Generation: gen, State: "gathering"}
 		s.mu.Unlock()
 
+		started := time.Now()
 		state := s.attempt(p, l, n, gen)
 		s.mu.Lock()
 		if l.ice.State == "connected" {
@@ -42,6 +43,11 @@ func (s *Session) maintain(p *peer, l *path, n ice.NetworkType) {
 			// Repeated failures (e.g. two strict filters) should not
 			// continually flood the shared uplink with new checks.
 			delay <<= min(failures, 3)
+			// Bound the long-running retry rate even when unanswered
+			// IPv4 checks finish early on a restrictive network.
+			if n == ice.NetworkTypeUDP4 && failures >= 3 {
+				delay = max(delay, 17*time.Second-time.Since(started))
+			}
 			failures++
 		case strings.HasPrefix(state, "tcp-"):
 			delay = 5 * time.Second << min(failures, 4)
