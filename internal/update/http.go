@@ -98,7 +98,7 @@ func (c *Client) Download(ctx context.Context, android bool) (*os.File, string, 
 	ctx, cancel := context.WithTimeout(ctx, 140*time.Second)
 	defer cancel()
 	target := upstream + m.Version + "/" + name
-	for _, url := range sources(target, m.Mirrors) {
+	for _, url := range c.ranked(ctx, m, target, m.Assets[name].Size) {
 		if ctx.Err() != nil {
 			break
 		}

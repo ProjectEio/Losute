@@ -13,12 +13,13 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
-	"github.com/ProjectEio/LosuteServer/channel"
 	"io"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ProjectEio/LosuteServer/channel"
 )
 
 // The tag build overrides this with -X. Never infer a version from the mirror.
@@ -30,8 +31,8 @@ var publicPEM []byte
 const (
 	androidFile = "Losute-Android-arm64.apk"
 	windowsFile = "Losute-Windows-amd64.zip"
-	maxManifest = 16384
-	maxMirrors  = 64
+	maxManifest = 1 << 20
+	maxPackage  = maxManifest + 4096
 )
 
 type envelope struct {
@@ -113,7 +114,7 @@ func verify(data []byte, key *rsa.PublicKey) (*manifest, error) {
 func (m *manifest) valid() bool {
 	if m.Schema != 2 || m.Project != "ProjectEio/Losute" || versionCode(m.Version) == 0 ||
 		m.IssuedAt <= 0 || m.IssuedAt > time.Now().Add(24*time.Hour).Unix() ||
-		len(m.Mirrors) > maxMirrors || len(m.Assets) != 2 {
+		len(m.Assets) != 2 {
 		return false
 	}
 	if len(m.Servers) == 0 || len(m.Servers) > 24 {
@@ -158,7 +159,7 @@ var builtin []byte
 
 // Read one bounded entry in memory. No paths are extracted to disk.
 func unpack(data []byte, key *rsa.PublicKey) (*manifest, error) {
-	if len(data) > maxManifest+1024 {
+	if len(data) > maxPackage {
 		return nil, errInvalid
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))

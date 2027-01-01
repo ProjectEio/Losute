@@ -52,7 +52,7 @@ try {
     if (!$key.VerifyData($bytes, $signed, $hash, $padding)) { throw 'Invalid update signature' }
     $result = '{"payload":' + $payload + ',"signature":"' + [Convert]::ToBase64String($signed) + '"}'
     $json = [Text.Encoding]::UTF8.GetBytes($result + "`n")
-    if ($json.Length -gt 16384) { throw 'Directory too large' }
+    if ($json.Length -gt 1MB) { throw 'Directory too large' }
     $file = [IO.File]::Create((Join-Path $Directory 'LosuteApplication.zip'))
     try {
         $archive = [IO.Compression.ZipArchive]::new($file, [IO.Compression.ZipArchiveMode]::Create)

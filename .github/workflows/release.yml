@@ -73,7 +73,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ProjectEio/LosuteServer
-          ref: ff91fb9409bb05cfc6d48db316908628a0db9cdb
+          ref: 9e3155087df81d96f2c4bd811be4bd3bf52e4bc2
           persist-credentials: false
           sparse-checkout: servers
           path: registry

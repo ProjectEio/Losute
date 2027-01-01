@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/rsa"
-	"github.com/ProjectEio/LosuteServer/channel"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/ProjectEio/LosuteServer/channel"
 )
 
 type Status struct {
@@ -28,13 +29,14 @@ type Client struct {
 	latest            *manifest
 	checking, offline bool
 	downloading       atomic.Bool
+	rank              ranking
 }
 
 func New(dir string) *Client {
 	c := &Client{dir: dir, http: &http.Client{CheckRedirect: redirect}, key: pinnedKey()}
 	c.latest, _ = unpack(builtin, c.key)
 	path := filepath.Join(dir, "LosuteApplication.zip")
-	if st, err := os.Stat(path); err == nil && st.Size() <= maxManifest+1024 {
+	if st, err := os.Stat(path); err == nil && st.Size() <= maxPackage {
 		if data, err := os.ReadFile(path); err == nil {
 			if cached, err := unpack(data, c.key); err == nil && cached.newer(c.latest) {
 				c.latest = cached
@@ -64,8 +66,12 @@ func (c *Client) Status() Status {
 
 func sources(target string, mirrors []string) []string {
 	out := []string{target}
+	seen := map[string]bool{}
 	for _, prefix := range mirrors {
-		out = append(out, prefix+"/"+target)
+		if !seen[prefix] {
+			out = append(out, prefix+"/"+target)
+			seen[prefix] = true
+		}
 	}
 	return out
 }
@@ -77,7 +83,7 @@ type candidate struct {
 
 func (c *Client) read(ctx context.Context, url string) candidate {
 	var b bytes.Buffer
-	if c.fetch(ctx, url, maxManifest+1024, &b) != nil {
+	if c.fetch(ctx, url, maxPackage, &b) != nil {
 		return candidate{}
 	}
 	m, _ := unpack(b.Bytes(), c.key)
@@ -90,27 +96,25 @@ func (c *Client) probe(ctx context.Context, old *manifest) (candidate, bool) {
 	if old != nil {
 		prefixes = old.Mirrors
 	}
-	urls := append(sources(latest, prefixes), raw)
-	results := make(chan candidate, len(urls))
-	for _, url := range urls {
-		go func() { results <- c.read(ctx, url) }()
-	}
+	urls := append([]string{raw}, sources(latest, prefixes)...)
 	best := candidate{parsed: old}
 	found := false
-	for range urls {
-		result := <-results
+	probeURLs(ctx, urls, c.read, func(result candidate) bool {
 		m := result.parsed
 		if m == nil || versionCode(m.Version) < versionCode(Version) {
-			continue
+			return false
 		}
 		if m.newer(best.parsed) {
 			best = result
 			found = true
+			return true
 		} else if best.parsed != nil && m.Version == best.parsed.Version && m.IssuedAt == best.parsed.IssuedAt &&
 			m.Assets[androidFile] == best.parsed.Assets[androidFile] && m.Assets[windowsFile] == best.parsed.Assets[windowsFile] {
 			found = true
+			return true
 		}
-	}
+		return false
+	})
 	return best, found
 }
 
