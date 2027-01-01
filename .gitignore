@@ -46,3 +46,4 @@ keystore.properties
 .idea/
 .DS_Store
 Thumbs.db
+docs/invitation-services.md
