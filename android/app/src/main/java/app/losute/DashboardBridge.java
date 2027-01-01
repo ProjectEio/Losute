@@ -1,5 +1,6 @@
 package app.losute;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipDescription;
@@ -110,6 +111,11 @@ final class DashboardBridge {
         return Core.isInvitation(code) ? code : "";
     }
 
+    @SuppressLint("InlinedApi")
+    private static void setSensitiveClipExtra(PersistableBundle extras) {
+        extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+    }
+
     private void handle(String raw) {
         if (raw == null || raw.length() > 1024) return;
         if ("listen".equals(raw) || "root".equals(raw)) {
@@ -129,7 +135,7 @@ final class DashboardBridge {
                         ClipData clip = ClipData.newPlainText("Losute", text);
                         if (request.optBoolean("sensitive")) {
                             PersistableBundle extras = new PersistableBundle();
-                            extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+                            setSensitiveClipExtra(extras);
                             clip.getDescription().setExtras(extras);
                         }
                         activity.getSystemService(ClipboardManager.class).setPrimaryClip(clip);

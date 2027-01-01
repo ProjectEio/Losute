@@ -25,7 +25,6 @@ export function Select<T extends string>({ value, options, onChange, disabled, l
 
   useEffect(() => {
     if (!open) return
-    setActive(selectedIndex)
     function onPointer(e: PointerEvent) {
       if (!root.current?.contains(e.target as Node)) setOpen(false)
     }
@@ -42,7 +41,12 @@ export function Select<T extends string>({ value, options, onChange, disabled, l
       document.removeEventListener('pointerdown', onPointer)
       document.removeEventListener('keydown', onKey, true)
     }
-  }, [open, selectedIndex])
+  }, [open])
+
+  function openMenu() {
+    setActive(selectedIndex)
+    setOpen(true)
+  }
 
   function choose(opt: SelectOption<T>) {
     if (opt.disabled) return
@@ -55,14 +59,14 @@ export function Select<T extends string>({ value, options, onChange, disabled, l
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
       if (!open) {
-        setOpen(true)
+        openMenu()
         return
       }
       const delta = e.key === 'ArrowDown' ? 1 : -1
       setActive((i) => (i + delta + options.length) % options.length)
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
-      if (!open) setOpen(true)
+      if (!open) openMenu()
       else if (options[active]) choose(options[active])
     } else if (e.key === 'Tab') {
       setOpen(false)
@@ -81,7 +85,7 @@ export function Select<T extends string>({ value, options, onChange, disabled, l
         aria-activedescendant={open && options[active] ? listId + '-' + active : undefined}
         aria-label={label}
         disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={onKeyDown}
       >
         {leading}

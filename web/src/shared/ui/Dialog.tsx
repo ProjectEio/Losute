@@ -1,9 +1,6 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react'
+import { useContext, useEffect, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
-
-// Platforms can enhance a native dialog without coupling common UI to a WebView.
-type MountDialog = (dialog: HTMLDialogElement, title: HTMLDivElement) => () => void
-export const DialogMountContext = createContext<MountDialog | null>(null)
+import { DialogMountContext } from './dialogContext'
 
 export function Dialog({
   title,

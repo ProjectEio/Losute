@@ -1,7 +1,7 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { SessionExpired, type Client } from '../api/client'
 import type { Requests } from '../api/requests'
-import { createActions, type Submit } from './actions'
+import { useActions, type Submit } from './actions'
 import { useSnapshot } from './useSnapshot'
 
 type Phase = 'active' | 'locked' | 'exited'
@@ -24,8 +24,8 @@ export function useDashboard(client: Client) {
   const { state, offline, refresh, patch } = useSnapshot(client, phase === 'active', expire)
   const clearError = useCallback(() => report(''), [])
 
-  const actions = useMemo(() => {
-    const submit: Submit = async (path, body, onError = report) => {
+  const submit = useCallback<Submit>(
+    async (path, body, onError = report) => {
       if (closed.current) return false
       // Instant preference toggles update optimistically without dimming or disabling the UI.
       if (path === 'settings' && ('Wintun' in body || 'AutoOpen' in body)) {
@@ -67,9 +67,10 @@ export function useDashboard(client: Client) {
         inFlight.current = false
         setBusy(false)
       }
-    }
-    return createActions(submit)
-  }, [client, expire, patch, refresh])
+    },
+    [client, expire, patch, refresh],
+  )
+  const actions = useActions(submit)
 
   async function quit() {
     if (closed.current) return

@@ -1,6 +1,7 @@
 package app.losute;
 
 import android.Manifest;
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -109,6 +110,7 @@ public final class MainActivity extends Activity {
         return Build.MODEL != null && !Build.MODEL.trim().isEmpty() ? Build.MODEL.trim() : "Android";
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
     private WebView dashboard(Uri origin, TextView startup) {
         WebView view = new WebView(this);
         bridge = new DashboardBridge(this, origin);
@@ -225,6 +227,9 @@ public final class MainActivity extends Activity {
         }
     }
 
+    // API 33+ uses OnBackInvokedCallback registered in DashboardBridge.
+    @SuppressWarnings("deprecation")
+    @SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed() {
         if (bridge == null || !bridge.back()) moveTaskToBack(true);
     }

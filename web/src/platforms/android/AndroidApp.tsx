@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { useControls } from '@/core/dashboard/controls'
-import { DialogMountContext } from '@/shared/ui/Dialog'
+import { DialogMountContext } from '@/shared/ui/dialogContext'
 import { StatusLine } from '@/shared/ui/StatusLine'
 import { mountSheet } from './native/sheet'
 import { BottomNavigation } from './navigation/BottomNavigation'

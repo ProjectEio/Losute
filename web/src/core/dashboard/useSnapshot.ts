@@ -32,14 +32,13 @@ export function useSnapshot(client: Client, active: boolean, expire: () => void)
   }, [active, client, expire])
 
   useEffect(() => {
-    if (!active) {
-      setState(undefined)
-      return
-    }
+    if (!active) return
     function visible() {
       if (!document.hidden) void refresh()
     }
-    void refresh()
+    queueMicrotask(() => {
+      void refresh()
+    })
     const timer = window.setInterval(() => {
       if (!pending.current) visible()
     }, pollInterval)
@@ -55,5 +54,5 @@ export function useSnapshot(client: Client, active: boolean, expire: () => void)
     setState((prev) => (prev ? update(prev) : prev))
   }, [])
 
-  return { state, offline, refresh, patch }
+  return { state: active ? state : undefined, offline, refresh, patch }
 }

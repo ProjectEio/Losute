@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import type { InviteProvider } from '../model/room'
 import type { Requests } from '../api/requests'
 
@@ -11,25 +12,28 @@ export type Submit = <K extends Exclude<keyof Requests, 'quit'>>(
 
 // Views use named operations. Only this module assembles the Go action
 // payloads, including the explicit empty member ID for a broadcast.
-export function createActions(submit: Submit) {
-  return {
-    saveProfile: ({ nickname, hidden, photo }: ProfileChange, report?: Report) =>
-      submit('settings', { Nickname: nickname, HideAvatar: hidden, Photo: photo }, report),
-    setSystemAccess: (enabled: boolean) => submit('settings', { Wintun: enabled }),
-    setAutoOpen: (enabled: boolean) => submit('settings', { AutoOpen: enabled }),
-    login: (report?: Report) => submit('login', {}, report),
-    logout: (report?: Report) => submit('logout', {}, report),
-    host: (name: string, provider: InviteProvider, report?: Report) =>
-      submit('room', { Action: 'host', Name: name, Provider: provider }, report),
-    join: (name: string, code: string, report?: Report) =>
-      submit('room', { Action: 'join', Name: name, Code: code }, report),
-    reconnect: (name?: string, report?: Report) =>
-      submit('room', { Action: 'reconnect', Name: name }, report),
-    forgetRecent: () => submit('room', { Action: 'forget' }),
-    invite: (provider: InviteProvider, report?: Report) =>
-      submit('room', { Action: 'invite', Provider: provider }, report),
-    closeInvite: (report?: Report) => submit('room', { Action: 'close_invite' }, report),
-    leave: () => submit('room', { Action: 'leave' }),
-    send: (text: string, id: string) => submit('room', { Action: 'send', Text: text, PeerID: id }),
-  }
+export function useActions(submit: Submit) {
+  return useMemo(
+    () => ({
+      saveProfile: ({ nickname, hidden, photo }: ProfileChange, report?: Report) =>
+        submit('settings', { Nickname: nickname, HideAvatar: hidden, Photo: photo }, report),
+      setSystemAccess: (enabled: boolean) => submit('settings', { Wintun: enabled }),
+      setAutoOpen: (enabled: boolean) => submit('settings', { AutoOpen: enabled }),
+      login: (report?: Report) => submit('login', {}, report),
+      logout: (report?: Report) => submit('logout', {}, report),
+      host: (name: string, provider: InviteProvider, report?: Report) =>
+        submit('room', { Action: 'host', Name: name, Provider: provider }, report),
+      join: (name: string, code: string, report?: Report) =>
+        submit('room', { Action: 'join', Name: name, Code: code }, report),
+      reconnect: (name?: string, report?: Report) =>
+        submit('room', { Action: 'reconnect', Name: name }, report),
+      forgetRecent: () => submit('room', { Action: 'forget' }),
+      invite: (provider: InviteProvider, report?: Report) =>
+        submit('room', { Action: 'invite', Provider: provider }, report),
+      closeInvite: (report?: Report) => submit('room', { Action: 'close_invite' }, report),
+      leave: () => submit('room', { Action: 'leave' }),
+      send: (text: string, id: string) => submit('room', { Action: 'send', Text: text, PeerID: id }),
+    }),
+    [submit],
+  )
 }

@@ -38,6 +38,14 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+
+    lint {
+        abortOnError = true
+        warningsAsErrors = true
+        checkReleaseBuilds = false
+        // Project avoids AndroidX dependencies and uses Chinese UI copy in the thin native shell.
+        disable 'AndroidGradlePluginVersion', 'IconLauncherShape', 'SetTextI18n', 'UseRequiresApi'
+    }
 }
 
 // Keep the launcher and desktop icon in sync without checking in another copy.

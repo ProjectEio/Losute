@@ -19,6 +19,11 @@ export function useLobby() {
   const recent = state.Recent
   const [joining, join] = useState(false)
   const [name, rename] = useState(state.Profile.Name)
+  const [syncedName, setSyncedName] = useState(state.Profile.Name)
+  if (syncedName !== state.Profile.Name) {
+    setSyncedName(state.Profile.Name)
+    rename(state.Profile.Name)
+  }
   const [provider, pick] = useState<InviteProvider>(recent?.Action === 'host' ? recent.Provider : 'devtunnel')
   const [code, fill] = useState('')
   const [error, report] = useState('')
@@ -29,15 +34,20 @@ export function useLobby() {
   const inviteField = useRef<HTMLInputElement>(null)
   const login = !joining && requiresLogin(provider, state.Login.Connected)
 
-  useEffect(() => rename(state.Profile.Name), [state.Profile.Name])
-
   // Only one automatic attempt per saved session, even if polling repeats it.
   useEffect(() => {
     if (!recent?.Active || busy || attempted.current === recent.UpdatedAt) return
     attempted.current = recent.UpdatedAt
-    setPending('recover')
-    report('')
-    void actions.reconnect(state.Profile.Name, report).finally(() => setPending(null))
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      setPending('recover')
+      report('')
+      return actions.reconnect(state.Profile.Name, report).finally(() => setPending(null))
+    })
+    return () => {
+      active = false
+    }
   }, [actions, busy, recent, state.Profile.Name])
 
   function change<T>(set: (value: T) => void) {

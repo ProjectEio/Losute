@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import type { Room } from '@/core/model/room'
 import { useAndroidBack } from '../native/useAndroidBack'
 import type { Page } from './BottomNavigation'
@@ -9,12 +9,10 @@ export function useNavigation(room: Room | null, clearError: () => void) {
   const [peerID, inspect] = useState('')
   const [target, select] = useState('')
   const peer = room?.Peers.find((p) => p.ID === peerID)
+  if (peerID && !peer) inspect('')
   const messages = room?.Messages ?? []
   const [seen, read] = useState(() => messages.at(-1)?.ID ?? 0)
   const unread = messages.filter((m) => !m.Mine && m.ID > seen).length
-  useEffect(() => {
-    if (peerID && !peer) inspect('')
-  }, [peerID, peer])
 
   function jump(next: Page) {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()

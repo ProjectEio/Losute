@@ -31,7 +31,7 @@ export function IceDetails({ peer: p }: { peer: Peer }) {
                 <>
                   <br />
                   {types[x.LocalType] || x.LocalType} → {types[x.RemoteType] || x.RemoteType}
-                  　建连 {x.SetupMS} ms
+                  {'　建连'} {x.SetupMS} ms
                 </>
               )}
             </small>
