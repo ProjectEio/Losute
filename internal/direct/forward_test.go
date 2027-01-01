@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"losute/internal/direct/wire"
 	"slices"
 	"testing"
 	"time"
 
+	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
 

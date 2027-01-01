@@ -29,7 +29,13 @@ func allowed(from, to string) bool {
 		return false
 	}
 	switch from {
-	case "internal/network/inventory":
+	case "internal/network":
+		return strings.HasPrefix(to, "internal/network/") || to == "pkg/stun"
+	case "internal/direct/wire", "internal/direct/heartbeat":
+		return to == "pkg/route"
+	case "internal/direct/signaling":
+		return to == "pkg/tunnel"
+	case "internal/network/inventory", "internal/network/portmap":
 		return false
 	case "internal/tcpopen", "internal/traversal":
 		return to == "pkg/stun"
@@ -91,6 +97,12 @@ func TestBoundaryExamples(t *testing.T) {
 		want     bool
 	}{
 		{"cmd/losute-android", "internal/app", true},
+		{"internal/network", "internal/network/stunpool", true},
+		{"internal/network", "internal/direct", false},
+		{"internal/network/portmap", "internal/network/inventory", false},
+		{"internal/direct/heartbeat", "internal/direct", false},
+		{"internal/direct/wire", "pkg/route", true},
+		{"internal/direct/signaling", "internal/direct", false},
 		{"internal/app", "web", true},
 		{"internal/direct", "internal/network/stunpool", true},
 		{"internal/network/inventory", "internal/direct", false},

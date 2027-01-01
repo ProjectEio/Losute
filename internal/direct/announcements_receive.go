@@ -1,9 +1,9 @@
 package direct
 
 import (
-	"losute/internal/direct/wire"
 	"time"
 
+	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
 

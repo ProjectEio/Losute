@@ -1,11 +1,12 @@
 package direct
 
 import (
-	"losute/internal/direct/signaling"
-	"losute/pkg/tunnel"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"losute/internal/direct/signaling"
+	"losute/pkg/tunnel"
 )
 
 func TestSignalReadiness(t *testing.T) {

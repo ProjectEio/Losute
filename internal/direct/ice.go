@@ -3,10 +3,10 @@ package direct
 import (
 	"encoding/binary"
 	"io"
-	"losute/internal/direct/wire"
 	"time"
 
 	"losute/internal/direct/heartbeat"
+	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
 

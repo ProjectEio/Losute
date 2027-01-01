@@ -2,8 +2,9 @@ package direct
 
 import (
 	"context"
-	"losute/internal/network"
 	"sync"
+
+	"losute/internal/network"
 )
 
 // Each path has one negotiation worker. Keep the cancel function only

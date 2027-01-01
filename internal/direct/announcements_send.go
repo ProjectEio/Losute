@@ -2,8 +2,9 @@ package direct
 
 import (
 	"encoding/binary"
-	"losute/internal/direct/wire"
 	"time"
+
+	"losute/internal/direct/wire"
 )
 
 const fullPeriod = 5 * time.Second

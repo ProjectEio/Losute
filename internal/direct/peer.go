@@ -3,10 +3,10 @@ package direct
 import (
 	"context"
 	"crypto/cipher"
-	"losute/internal/network"
 	"sync"
 	"time"
 
+	"losute/internal/network"
 	"losute/pkg/route"
 )
 

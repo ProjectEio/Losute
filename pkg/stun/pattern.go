@@ -68,7 +68,7 @@ func (b Bindings) Analyze(servers []netip.AddrPort, previous Bindings) (MappingV
 	return v, latest
 }
 
-// Two replies give one difference difference, never a confirmed rule.
+// Two replies give one port difference, never a confirmed rule.
 // Conflicting evidence and wraparound never produce a predicted step.
 func pattern(ports []int) (string, int) {
 	step := ports[1] - ports[0]

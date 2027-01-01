@@ -2,12 +2,11 @@ package direct
 
 import (
 	"encoding/binary"
-	"losute/internal/direct/wire"
 	"testing"
 	"time"
 
 	"github.com/pion/ice/v4"
-
+	"losute/internal/direct/wire"
 	"losute/pkg/route"
 	"losute/pkg/tunnel"
 )

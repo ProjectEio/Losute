@@ -71,6 +71,28 @@ func TestPrivateIPv4PrefersDefaultLinkAndKeepsGatewaysLocal(t *testing.T) {
 	}
 }
 
+func TestWildcardSourceRequiresUnambiguousRouting(t *testing.T) {
+	a := Link{Name: "a", Addresses: ips("192.168.1.2")}
+	b := Link{Name: "b", Addresses: ips("10.1.0.2")}
+	choose := func() netip.Addr { return summarize(Inventory{Links: []Link{a, b}}).PrivateSource() }
+	if choose().IsValid() {
+		t.Fatal("arbitrary address chosen when routes are unknown")
+	}
+	b.Default4 = true
+	if choose() != b.Addresses[0] {
+		t.Fatal("default route ignored")
+	}
+	a.Default4 = true
+	if choose().IsValid() {
+		t.Fatal("two default routes were treated as one")
+	}
+	a.Default4 = false
+	b.Addresses = ips("192.0.2.1")
+	if choose().IsValid() {
+		t.Fatal("a public default inherited a private LAN address")
+	}
+}
+
 func TestCellularAndIncompleteObservation(t *testing.T) {
 	if !(Summary{}).PublicRoute(true) || !(Summary{Known: true}).PublicRoute(false) {
 		t.Fatal("unknown routes disabled ICE")

@@ -1,11 +1,11 @@
 package direct
 
 import (
-	"losute/internal/network"
 	"net"
 	"net/netip"
 	"time"
 
+	"losute/internal/network"
 	"losute/internal/network/stunpool"
 	"losute/pkg/stun"
 )
@@ -99,8 +99,8 @@ func (s *Session) recordPortMapping(plan *network.Plan, mapping *network.PortMap
 	}
 }
 
-// Both a gateway lease target and a newly observed 1:1 mapping change the
-// candidates available to idle IPv4 paths. Ignore results from old plans.
+// A new gateway or port-preserving mapping can unblock an idle IPv4 path.
+// Ignore measurements belonging to a previous network.
 func (s *Session) wakeUnconnectedIPv4(plan *network.Plan) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -138,11 +138,11 @@ func (s *Session) privateInterfaceIPv4() netip.Addr {
 			continue
 		}
 		for _, addr := range addrs {
-			network, ok := addr.(*net.IPNet)
+			prefix, ok := addr.(*net.IPNet)
 			if !ok {
 				continue
 			}
-			ip, ok := netip.AddrFromSlice(network.IP.To4())
+			ip, ok := netip.AddrFromSlice(prefix.IP.To4())
 			if ok && ip.IsPrivate() {
 				if source.IsValid() && source != ip {
 					return netip.Addr{}

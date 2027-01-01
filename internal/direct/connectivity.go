@@ -1,11 +1,11 @@
 package direct
 
 import (
-	"losute/internal/network"
 	"sync/atomic"
 	"time"
 
 	pionstun "github.com/pion/stun/v4"
+	"losute/internal/network"
 	"losute/internal/network/inventory"
 	"losute/internal/network/stunpool"
 	"losute/pkg/stun"

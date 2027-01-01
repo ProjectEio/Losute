@@ -2,12 +2,12 @@ package direct
 
 import (
 	"context"
-	"losute/internal/network"
 	"net/netip"
 	"slices"
 	"time"
 
 	"github.com/pion/ice/v4"
+	"losute/internal/network"
 	"losute/internal/network/portmap"
 )
 

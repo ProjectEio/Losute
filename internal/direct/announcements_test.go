@@ -3,10 +3,10 @@ package direct
 import (
 	"encoding/binary"
 	"fmt"
-	"losute/internal/direct/wire"
 	"testing"
 	"time"
 
+	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
 

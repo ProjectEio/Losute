@@ -2,11 +2,11 @@ package direct
 
 import (
 	"fmt"
-	"losute/internal/direct/wire"
 	"math/rand/v2"
 	"testing"
 	"time"
 
+	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
 

@@ -198,30 +198,21 @@ func (s Snapshot) PrivateIPv4Gateways() []GatewayRoute {
 // unambiguous. Keep the default interface ahead of unrelated LAN links.
 func (s Snapshot) PrivateSource() netip.Addr {
 	var source netip.Addr
-	for link := range s.ipv4Links {
-		if source.IsValid() && !link.Default4 {
-			break
-		}
-		if !link.Default4 {
+	for _, link := range s.links {
+		if s.IPv4.DefaultRoute && !link.Default4 {
 			continue
 		}
 		for _, ip := range link.Addresses {
-			if !privateIPv4(ip) {
+			if !ip.Is4() {
 				continue
 			}
-			if source.IsValid() && source != ip {
+			if !ip.IsPrivate() || source.IsValid() && source != ip {
 				return netip.Addr{}
 			}
 			source = ip
 		}
 	}
-	if source.IsValid() {
-		return source
-	}
-	if ips := s.PrivateIPv4Addrs(); len(ips) == 1 {
-		return ips[0]
-	}
-	return netip.Addr{}
+	return source
 }
 
 // PrivateIPv4Addrs lists distinct local addresses, default routes first.

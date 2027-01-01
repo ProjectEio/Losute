@@ -2,9 +2,9 @@ package direct
 
 import (
 	"encoding/hex"
-	"losute/internal/direct/wire"
 	"time"
 
+	"losute/internal/direct/wire"
 	"losute/internal/profile"
 )
 

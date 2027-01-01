@@ -3,9 +3,10 @@ package direct
 import (
 	"bytes"
 	"encoding/binary"
-	"losute/internal/direct/wire"
 	"sync"
 	"time"
+
+	"losute/internal/direct/wire"
 )
 
 // A single bounded transfer per direction and neighbor, independent of the
