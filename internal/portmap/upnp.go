@@ -7,7 +7,6 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -77,18 +76,7 @@ func (l *Lease) soap(ctx context.Context, action, args string) (soapReply, error
 	}
 	req.Header.Set("Content-Type", `text/xml; charset="utf-8"`)
 	req.Header.Set("SOAPAction", `"`+svc+"#"+action+`"`)
-	// The URL is a validated private gateway IP. Do not proxy or follow redirects.
-	dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: l.internal.Addr().AsSlice()}}
-	client := http.Client{
-		Timeout: time.Second,
-		Transport: &http.Transport{
-			DialContext:            dialer.DialContext,
-			DisableKeepAlives:      true,
-			MaxResponseHeaderBytes: 8192,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	res, err := client.Do(req)
+	res, err := gatewayClient(l.internal.Addr(), time.Second).Do(req)
 	if err != nil {
 		return soapReply{}, err
 	}
@@ -113,17 +101,10 @@ func randomHighPort() uint16 {
 // deletion after a reboot. Supports IGD v2 (with fallback to AddPortMapping),
 // IGD v1, and WANPPPConnection:1.
 func (l *Lease) upnp(ctx context.Context, lifetime uint32) error {
-	proto := "UDP"
-	if l.proto == 6 {
-		proto = "TCP"
-	}
 	port := l.External.Port()
 	description := fmt.Sprintf("Losute-%x", l.nonce[:6])
-	entryArgs := func(extPort uint16) string {
-		return fmt.Sprintf("<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort><NewProtocol>%s</NewProtocol>", extPort, proto)
-	}
 	if port != 0 {
-		r, err := l.soap(ctx, "GetSpecificPortMappingEntry", entryArgs(port))
+		r, err := l.soap(ctx, "GetSpecificPortMappingEntry", l.upnpEntry(port))
 		if err != nil || r.Client != l.internal.Addr().String() || r.Internal != l.internal.Port() || r.Description != description {
 			return errResponse
 		}
@@ -132,7 +113,7 @@ func (l *Lease) upnp(ctx context.Context, lifetime uint32) error {
 		if port == 0 {
 			return errResponse
 		}
-		_, err := l.soap(ctx, "DeletePortMapping", entryArgs(port))
+		_, err := l.soap(ctx, "DeletePortMapping", l.upnpEntry(port))
 		if err == nil {
 			l.Lifetime = 0
 		}
@@ -146,43 +127,51 @@ func (l *Lease) upnp(ctx context.Context, lifetime uint32) error {
 	if err != nil || !publicIPv4(ip) {
 		return errResponse
 	}
-	addMapping := func(action string, extPort uint16) (soapReply, error) {
-		args := entryArgs(extPort) + fmt.Sprintf(
-			"<NewInternalPort>%d</NewInternalPort><NewInternalClient>%s</NewInternalClient><NewEnabled>1</NewEnabled><NewPortMappingDescription>%s</NewPortMappingDescription><NewLeaseDuration>%d</NewLeaseDuration>",
-			l.internal.Port(), l.internal.Addr(), description, lifetime,
-		)
-		return l.soap(ctx, action, args)
-	}
-
-	if port != 0 {
-		if _, err := addMapping("AddPortMapping", port); err != nil {
-			return err
-		}
-	} else {
-		var granted uint16
-		if l.serviceType() == wanIP2 {
-			if grant, err := addMapping("AddAnyPortMapping", 0); err == nil && grant.Port >= 1024 {
-				granted = grant.Port
-			}
-		}
-		if granted == 0 {
-			candidates := []uint16{l.internal.Port(), randomHighPort(), randomHighPort()}
-			for _, candidate := range candidates {
-				if candidate < 1024 {
-					continue
-				}
-				if _, err := addMapping("AddPortMapping", candidate); err == nil {
-					granted = candidate
-					break
-				}
-			}
-		}
-		if granted == 0 {
-			return errResponse
-		}
-		port = granted
+	port, err = l.reserveUPnPPort(ctx, port, description, lifetime)
+	if err != nil {
+		return err
 	}
 	l.External = netip.AddrPortFrom(ip, port)
 	l.Lifetime = time.Duration(lifetime) * time.Second
 	return nil
+}
+
+func (l *Lease) upnpEntry(port uint16) string {
+	proto := "UDP"
+	if l.proto == 6 {
+		proto = "TCP"
+	}
+	return fmt.Sprintf("<NewRemoteHost></NewRemoteHost><NewExternalPort>%d</NewExternalPort><NewProtocol>%s</NewProtocol>", port, proto)
+}
+
+// Renew the exact port we verified. Only a new lease may ask IGD v2 to
+// choose a port or try the fixed-port fallback supported by older routers.
+func (l *Lease) reserveUPnPPort(ctx context.Context, port uint16, description string, lifetime uint32) (uint16, error) {
+	details := fmt.Sprintf(
+		"<NewInternalPort>%d</NewInternalPort><NewInternalClient>%s</NewInternalClient>"+
+			"<NewEnabled>1</NewEnabled><NewPortMappingDescription>%s</NewPortMappingDescription>"+
+			"<NewLeaseDuration>%d</NewLeaseDuration>",
+		l.internal.Port(), l.internal.Addr(), description, lifetime,
+	)
+	add := func(action string, candidate uint16) (soapReply, error) {
+		return l.soap(ctx, action, l.upnpEntry(candidate)+details)
+	}
+	if port != 0 {
+		_, err := add("AddPortMapping", port)
+		return port, err
+	}
+	if l.serviceType() == wanIP2 {
+		if grant, err := add("AddAnyPortMapping", 0); err == nil && grant.Port >= 1024 {
+			return grant.Port, nil
+		}
+	}
+	for _, candidate := range []uint16{l.internal.Port(), randomHighPort(), randomHighPort()} {
+		if candidate < 1024 {
+			continue
+		}
+		if _, err := add("AddPortMapping", candidate); err == nil {
+			return candidate, nil
+		}
+	}
+	return 0, errResponse
 }

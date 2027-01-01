@@ -6,10 +6,27 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestDistinctRoutesPreservesPreferredInterface(t *testing.T) {
+	primary := RouteEntry{Local: netip.MustParseAddr("192.168.0.2"), Gateway: netip.MustParseAddr("192.168.0.1"), Default: true}
+	secondary := RouteEntry{Local: netip.MustParseAddr("10.0.1.2"), Gateway: netip.MustParseAddr("10.0.1.1")}
+	input := []RouteEntry{
+		{Local: primary.Gateway, Gateway: primary.Gateway},
+		{Local: netip.MustParseAddr("2001:db8::1"), Gateway: primary.Gateway},
+		primary,
+		{Local: netip.MustParseAddr("192.168.0.3"), Gateway: primary.Gateway},
+		{Local: secondary.Local, Gateway: netip.MustParseAddr("203.0.113.1")},
+		secondary,
+	}
+	if got := distinctRoutes(input); !slices.Equal(got, []RouteEntry{primary, secondary}) {
+		t.Fatalf("unexpected gateway order or local address %v", got)
+	}
+}
 
 func TestProbePCPPMP(t *testing.T) {
 	local := netip.MustParseAddr("127.0.0.1")
