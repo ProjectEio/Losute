@@ -73,9 +73,17 @@ func TestSaturatedLoopback(t *testing.T) {
 			if len(times) == 0 || sent < len(times) {
 				t.Fatal(sent, len(times))
 			}
-			slices.Sort(times)
+			// Report the last four seconds separately so faster startup cannot
+			// disguise a reduction in sustained throughput.
+			const warmup = 2
+			steady := 0
+			for _, n := range totals[warmup:] {
+				steady += n
+			}
 			m := src.remote(dst)
-			t.Logf("payload=%d offered=%d delivered=%d p50=%v p95=%v p99=%v Mbps=%.2f packets_per_second=%v drops=%d", size, sent, len(times), times[len(times)/2], times[(len(times)*95-1)/100], times[(len(times)*99-1)/100], float64(len(times)*size*8)/(seconds*1e6), totals, m.Dropped)
+			txDrops, rxDrops := src.Status().LAN.AdapterDrops, dst.Status().LAN.AdapterDrops
+			slices.Sort(times)
+			t.Logf("payload=%d offered=%d delivered=%d p50=%v p95=%v p99=%v Mbps=%.2f packets_per_second=%v drops=%d steady_mbps=%.2f tx_adapter_drops=%d rx_adapter_drops=%d", size, sent, len(times), times[len(times)/2], times[(len(times)*95-1)/100], times[(len(times)*99-1)/100], float64(len(times)*size*8)/(seconds*1e6), totals, m.Dropped, float64(steady*size*8)/((seconds-warmup)*1e6), txDrops, rxDrops)
 		})
 	}
 }

@@ -8,7 +8,7 @@ import (
 	"losute/pkg/route"
 )
 
-func (l *livePath) heartbeat() error {
+func (l *livePath) heartbeat(tick *time.Ticker) error {
 	s, p := l.room, l.peer
 	now := time.Now()
 	frameBytes := l.controller.CheckSize(now)
@@ -28,6 +28,10 @@ func (l *livePath) heartbeat() error {
 
 	b := binary.BigEndian.AppendUint64(append(l.packet[:0], wire.Ping), seq)
 	report := l.receiver.Snapshot(now)
+	if next := l.beats.FeedbackInterval(report); next != l.period {
+		tick.Reset(next)
+		l.period = next
+	}
 	s.mu.Lock()
 	s.refreshPressure(now)
 	b = wire.AppendReport(b, report)

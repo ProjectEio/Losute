@@ -10,7 +10,10 @@ import (
 	"losute/pkg/route"
 )
 
-const interval = heartbeat.Interval
+const (
+	interval  = heartbeat.Interval
+	pathBatch = 8
+)
 
 // A live path has one writer. It owns the pacing timer, probe history,
 // transport counters and all reusable output buffers for this generation.
@@ -27,6 +30,7 @@ type livePath struct {
 	receiver                     route.Receiver
 	controller                   route.Controller
 	serial, lastReport, checkSeq uint64
+	period                       time.Duration
 }
 
 func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network string, gen int, rtt float64) {
@@ -86,7 +90,8 @@ func (l *livePath) run(out <-chan route.Packet) {
 	defer close(done)
 	incoming := make(chan []byte, 64)
 	l.room.workers.Go(func() { l.read(incoming, done) })
-	tick := time.NewTicker(interval)
+	l.period = interval
+	tick := time.NewTicker(l.period)
 	defer tick.Stop()
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
@@ -95,7 +100,7 @@ func (l *livePath) run(out <-chan route.Packet) {
 	var staged route.Packet
 	defer func() { l.retire(out, staged) }()
 	readOut := out
-	if l.heartbeat() != nil {
+	if l.heartbeat(tick) != nil {
 		return
 	}
 	for {
@@ -125,19 +130,33 @@ func (l *livePath) run(out <-chan route.Packet) {
 			}
 		case <-sendAt:
 			readOut, sendAt = out, nil
-			if l.transmit(staged) != nil {
+			if l.transmit(staged, time.Now()) != nil {
 				return
 			}
 			staged = route.Packet{}
 		case <-tick.C:
-			if l.heartbeat() != nil || l.expired(time.Now()) {
+			if l.heartbeat(tick) != nil || l.expired(time.Now()) {
 				return
 			}
 		case data, ok := <-incoming:
-			if !ok || l.handle(data) != nil {
+			if !ok || l.receiveReady(data, incoming, out) != nil {
 				return
 			}
 		}
+	}
+}
+
+// The writer is the sole reader of incoming. Handle only frames already
+// buffered, yielding on control traffic, queued sends or a full batch.
+func (l *livePath) receiveReady(data []byte, incoming <-chan []byte, out <-chan route.Packet) error {
+	for n := 1; ; n++ {
+		if err := l.handle(data); err != nil {
+			return err
+		}
+		if n == pathBatch || data[0] != wire.Data || len(incoming) == 0 || len(out) > 0 {
+			return nil
+		}
+		data = <-incoming
 	}
 }
 
@@ -145,27 +164,26 @@ func (l *livePath) run(out <-chan route.Packet) {
 // one. Yield to inbound traffic and return any unfinished frame to the
 // pacing timer or the retire handler. This generation is the only reader.
 func (l *livePath) sendReady(pkt route.Packet, out <-chan route.Packet, incoming <-chan []byte) (route.Packet, error) {
-	const maxBatch = 8
 	for sent := 1; ; sent++ {
 		backlog := len(out)
 		if backlog == writerResume {
 			l.peer.writable.send()
 		}
-		if time.Until(pkt.At) > 0 {
+		now := time.Now()
+		if now.Before(pkt.At) {
 			return pkt, nil
 		}
-		if err := l.transmit(pkt); err != nil {
+		if err := l.transmit(pkt, now); err != nil {
 			return pkt, err
 		}
-		if sent == maxBatch || backlog == 0 || len(incoming) > 0 {
+		if sent == pathBatch || backlog == 0 || len(incoming) > 0 {
 			return route.Packet{}, nil
 		}
 		pkt = <-out
 	}
 }
 
-func (l *livePath) transmit(pkt route.Packet) error {
-	now := time.Now()
+func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
 	if now.After(pkt.Deadline) {
 		l.room.mu.Lock()
 		l.peer.Dropped++

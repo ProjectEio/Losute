@@ -10,10 +10,11 @@ import (
 )
 
 const (
-	Interval   = 150 * time.Millisecond
-	maxTimeout = 1800 * time.Millisecond
+	Interval       = 150 * time.Millisecond
+	growthInterval = route.MinReportInterval
+	maxTimeout     = 1800 * time.Millisecond
 	// Include both endpoints of the response window and one delayed tick.
-	flightSlots = uint64(maxTimeout/Interval) + 2
+	flightSlots = uint64(maxTimeout/growthInterval) + 2
 )
 
 func New(now time.Time, initial route.Sample) Window {
@@ -28,11 +29,32 @@ type Window struct {
 	Sample                     route.Sample
 	history                    uint64
 	depth                      int
+	delivery                   float64
 }
 
 type flight struct {
 	sent            time.Duration // elapsed since the start of this path
 	padded, waiting bool
+}
+
+// FeedbackInterval shortens the next sampling window only while traffic
+// is growing on a clean, low-delay path. Leave at least four round trips
+// to observe a rate change. A flat rate or any pressure restores idle cost.
+func (m *Window) FeedbackInterval(f route.Report) time.Duration {
+	previous := m.delivery
+	m.delivery = f.Delivery
+	v := m.Sample
+	if !v.Up || v.Late || v.RTT <= 0 || v.Loss > 0 || f.Loss > 0 || f.Reordered != 0 {
+		return Interval
+	}
+	windowMS := float64(growthInterval / time.Millisecond)
+	if v.RTT+4*v.Jitter > windowMS/4 || f.Queue+f.Jitter >= 3 {
+		return Interval
+	}
+	if f.Delivery >= .8*route.InitialRate && f.Delivery > 1.2*previous {
+		return growthInterval
+	}
+	return Interval
 }
 
 func (m *Window) record(ok bool) {

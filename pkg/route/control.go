@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+// MinReportInterval bounds the sampling error of bursts in short windows.
+const MinReportInterval = 50 * time.Millisecond
+
 // Receiver measures a sliding 64-packet window on one transport. Recent
 // sequence numbers remain provisional while reordered packets can arrive.
 type Receiver struct {
@@ -84,7 +87,7 @@ func (r *Receiver) resume(seq uint64, sentMicros int64, at time.Time) {
 func (r *Receiver) Snapshot(at time.Time) Report {
 	f := Report{Queue: r.queue, Jitter: r.variation, Reordered: r.reordered}
 	if !r.start.IsZero() {
-		f.Delivery = float64(r.bytes) / max(.05, at.Sub(r.start).Seconds())
+		f.Delivery = float64(r.bytes) / max(MinReportInterval, at.Sub(r.start)).Seconds()
 	}
 	r.start = at
 	r.bytes = 0
