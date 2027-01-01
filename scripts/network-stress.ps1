@@ -36,7 +36,10 @@ try {
 
     if ($Flow) {
         $env:LOSUTE_FLOW = '1'
-        go test -count=1 -v -run '^TestCapacitySweep
+        go test -count=1 -v -run '^TestCapacitySweep$' ./pkg/netsim
+        go test -count=1 -v -run '^TestSaturatedLoopback$' ./internal/direct
+    }
+    if ($Deep) {
         $env:LOSUTE_DEEP = '1'
         go test -count=1 -v -run '^TestDeep(Topology|MixedProfiles|RecoverySoak)$' ./pkg/netsim
     }
@@ -51,40 +54,5 @@ try {
     $env:LOSUTE_CHAOS_SIZE = $previousSize
     $env:LOSUTE_DEEP = $previousDeep
     $env:LOSUTE_FLOW = $previousFlow
-    Pop-Location
-}
- ./pkg/netsim
-        go test -count=1 -v -run '^TestSaturatedLoopback
-        $env:LOSUTE_DEEP = '1'
-        go test -count=1 -v -run '^TestDeep(Topology|MixedProfiles|RecoverySoak)$' ./pkg/netsim
-    }
-    if ($Bench) {
-        $benchmarks = @(
-            'UnicastTick', 'RoomRefresh', 'MeshRouting', 'RoomSelection', 'ChangingSelector',
-            'ReceiverLossFeedback', 'HeartbeatFeedback', 'WorldOutage'
-        )
-        go test -run '^$' -bench ('^Benchmark(' + ($benchmarks -join '|') + ')$') -benchmem -count=3 -benchtime=150ms -p=1 -cpu=1 @packages
-    }
-} finally {
-    $env:LOSUTE_CHAOS_SIZE = $previousSize
-    $env:LOSUTE_DEEP = $previousDeep
-    Pop-Location
-}
- ./internal/direct
-    }
-    if ($Deep) {
-        $env:LOSUTE_DEEP = '1'
-        go test -count=1 -v -run '^TestDeep(Topology|MixedProfiles|RecoverySoak)$' ./pkg/netsim
-    }
-    if ($Bench) {
-        $benchmarks = @(
-            'UnicastTick', 'RoomRefresh', 'MeshRouting', 'RoomSelection', 'ChangingSelector',
-            'ReceiverLossFeedback', 'HeartbeatFeedback', 'WorldOutage'
-        )
-        go test -run '^$' -bench ('^Benchmark(' + ($benchmarks -join '|') + ')$') -benchmem -count=3 -benchtime=150ms -p=1 -cpu=1 @packages
-    }
-} finally {
-    $env:LOSUTE_CHAOS_SIZE = $previousSize
-    $env:LOSUTE_DEEP = $previousDeep
     Pop-Location
 }
