@@ -105,7 +105,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum Losute-Android-arm64.apk Losute-Windows-amd64.zip > SHA256SUMS.txt
+          assets="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Losute $GITHUB_REF_NAME" --generate-notes \
-            --notes 'Windows x64 请完整解压 ZIP 后运行 losute.exe。Android 8.0 及以上 ARM64 设备请安装正式签名的 APK。两端使用相同版本的组网协议，请一起升级。' \
+            --notes "[Windows x64]($assets/Losute-Windows-amd64.zip) · [Android ARM64]($assets/Losute-Android-arm64.apk) · [SHA-256]($assets/SHA256SUMS.txt)" \
             Losute-Android-arm64.apk Losute-Windows-amd64.zip SHA256SUMS.txt

@@ -6,7 +6,7 @@ import (
 	"net/http"
 )
 
-//go:embed build
+//go:embed build/*
 var bundle embed.FS
 
 func Handler() http.Handler {
