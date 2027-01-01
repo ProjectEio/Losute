@@ -126,13 +126,21 @@ func (e Endpoint) Build(buf []byte, src byte, group bool, s Segment) []byte {
 	return b
 }
 
-func checksum(b []byte, sum uint32) uint16 {
+// Each 32-bit word contributes two 16-bit summands after end-around
+// carry. An entire IPv4 datagram fits in the 64-bit accumulator.
+func checksum(b []byte, initial uint32) uint16 {
+	sum := uint64(initial)
+	for len(b) >= 16 {
+		sum += uint64(binary.BigEndian.Uint32(b)) + uint64(binary.BigEndian.Uint32(b[4:])) +
+			uint64(binary.BigEndian.Uint32(b[8:])) + uint64(binary.BigEndian.Uint32(b[12:]))
+		b = b[16:]
+	}
 	for len(b) >= 2 {
-		sum += uint32(binary.BigEndian.Uint16(b))
+		sum += uint64(binary.BigEndian.Uint16(b))
 		b = b[2:]
 	}
 	if len(b) > 0 {
-		sum += uint32(b[0]) << 8
+		sum += uint64(b[0]) << 8
 	}
 	for sum > 0xffff {
 		sum = sum&0xffff + sum>>16

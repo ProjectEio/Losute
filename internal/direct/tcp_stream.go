@@ -1,6 +1,7 @@
 package direct
 
 import (
+	"bufio"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -14,19 +15,25 @@ const maxTCPPacket = 2048
 
 type tcpStream struct {
 	net.Conn
-	frame [maxTCPPacket + 2]byte
+	reader *bufio.Reader
+	length [2]byte
+	frame  [maxTCPPacket + 2]byte
 }
 
 func (c *tcpStream) Read(p []byte) (int, error) {
-	var header [2]byte
-	if _, err := io.ReadFull(c.Conn, header[:]); err != nil {
+	// Keep coalesced packets across reads, including the transition from
+	// authentication to live data. Never wait for a second packet.
+	if c.reader == nil {
+		c.reader = bufio.NewReader(c.Conn)
+	}
+	if _, err := io.ReadFull(c.reader, c.length[:]); err != nil {
 		return 0, err
 	}
-	n := int(binary.BigEndian.Uint16(header[:]))
+	n := int(binary.BigEndian.Uint16(c.length[:]))
 	if n == 0 || n > maxTCPPacket || n > len(p) {
 		return 0, errTCPFrame
 	}
-	return io.ReadFull(c.Conn, p[:n])
+	return io.ReadFull(c.reader, p[:n])
 }
 
 func (c *tcpStream) Write(p []byte) (int, error) {
