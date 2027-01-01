@@ -1,5 +1,4 @@
 import { useMemo } from 'react'
-import type { AuthProvider } from '../model/dashboard'
 import type { InviteProvider, PortShare } from '../model/room'
 import type { PreferenceChange, Requests } from '../api/requests'
 
@@ -20,10 +19,12 @@ export function useActions(submit: Submit, setPreference: (change: PreferenceCha
         submit('settings', { Nickname: nickname, HideAvatar: hidden, Photo: photo }, report),
       setSystemAccess: (enabled: boolean) => setPreference({ Wintun: enabled }),
       setAutoOpen: (enabled: boolean) => setPreference({ AutoOpen: enabled }),
-      login: (provider: AuthProvider, report?: Report) => submit('login', { Provider: provider }, report),
-      logout: (report?: Report) => submit('logout', {}, report),
-      host: (name: string, provider: InviteProvider, report?: Report) =>
-        submit('room', { Action: 'host', Name: name, Provider: provider }, report),
+      host: (name: string, provider: InviteProvider, report?: Report, code?: string, server?: string) =>
+        submit(
+          'room',
+          { Action: 'host', Name: name, Provider: provider, Code: code, Server: server },
+          report,
+        ),
       join: (name: string, code: string, report?: Report) =>
         submit('room', { Action: 'join', Name: name, Code: code }, report),
       reconnect: (name?: string, report?: Report) =>

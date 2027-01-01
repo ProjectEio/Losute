@@ -1,4 +1,4 @@
-// Package signaling handles the invitation HTTP transport. It never sees
+// Package signaling handles the loopback test transport. It never sees
 // a room's secret or interprets the encrypted membership records.
 package signaling
 
@@ -20,12 +20,12 @@ const Path = "/v" + Version + "/ice"
 var client = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func request(ctx context.Context, base string, provider tunnel.Provider, method string, body io.Reader) (*http.Request, error) {
+	if provider != tunnel.ProviderLocal {
+		return nil, errors.New("仅限本机测试")
+	}
 	req, err := http.NewRequestWithContext(ctx, method, base+Path, body)
 	if err != nil {
 		return nil, err
-	}
-	if provider == tunnel.ProviderDevTunnel {
-		req.Header.Set("X-Tunnel-Skip-AntiPhishing-Page", "true")
 	}
 	return req, nil
 }

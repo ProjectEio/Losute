@@ -3,6 +3,7 @@ package direct
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"time"
@@ -15,24 +16,18 @@ func (s *Session) openDirectory(provider tunnel.Provider) error {
 	if provider != tunnel.ProviderLocal && s.opts.LoopbackOnly {
 		return errors.New("本机测试模式不开放公网邀请")
 	}
+	if provider.Public() {
+		return s.openChannel()
+	}
+	if provider != tunnel.ProviderLocal {
+		return errors.New("无效的邀请方式")
+	}
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	timeout := time.AfterFunc(30*time.Second, cancel)
-	url, wait, err := tunnel.Open(ctx, provider, ln.Addr().(*net.TCPAddr).Port, s.opts.DevAccount)
-	if expired := !timeout.Stop(); err != nil || expired || ctx.Err() != nil {
-		cancel()
-		ln.Close()
-		if wait != nil {
-			_ = wait()
-		}
-		if err == nil || expired {
-			err = errors.New("创建邀请已取消或超时")
-		}
-		return err
-	}
+	url := fmt.Sprintf("http://127.0.0.1:%d", ln.Addr().(*net.TCPAddr).Port)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -43,13 +38,11 @@ func (s *Session) openDirectory(provider tunnel.Provider) error {
 	s.inviteError = ""
 	s.inviteCtx, s.stopInvite = ctx, cancel
 	s.invite.base, s.invite.provider = url, provider
-	s.checkPublicSignal(ctx, url, provider)
+	s.publicSignal = ""
+	s.inviteExpires = time.Time{}
 	listener := &http.Server{Handler: s.book, ReadTimeout: 6 * time.Second, WriteTimeout: 6 * time.Second, MaxHeaderBytes: 8192}
 	s.workers.Go(func() { defer cancel(); _ = listener.Serve(ln) })
 	s.workers.Go(func() { <-ctx.Done(); _ = listener.Close() })
-	if wait != nil {
-		s.workers.Go(func() { defer cancel(); _ = wait() })
-	}
 	return nil
 }
 

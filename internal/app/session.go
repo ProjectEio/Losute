@@ -121,10 +121,6 @@ func (a *app) reconnect(name string) error {
 	if strings.TrimSpace(name) == "" {
 		name = a.prefs.name(a.windowsName)
 	}
-	if rec.Action == "host" && rec.Provider == tunnel.ProviderDevTunnel && !a.account.Status().Connected {
-		a.deactivateRecent()
-		return errors.New("请先登录微软或 GitHub 账号")
-	}
 	err := a.enter(roomRequest{Action: rec.Action, Name: name, Provider: rec.Provider, Code: rec.Code})
 	if err != nil {
 		a.deactivateRecent()

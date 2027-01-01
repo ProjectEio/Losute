@@ -68,8 +68,7 @@
   justify-content: space-between;
   margin-block: 6px 15px;
 }
-.mAddress .mCopy,
-.mAuth .mCopy {
+.mAddress .mCopy {
   flex: none;
   max-width: 100%;
 }

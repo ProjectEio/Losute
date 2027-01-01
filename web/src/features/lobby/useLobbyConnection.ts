@@ -4,12 +4,12 @@ import { defaultProvider } from '../invitations/providers'
 import { nicknameForSettings } from '../profile/profile'
 
 type Entry =
-  | { action: 'host'; nickname: string }
+  | { action: 'host'; nickname: string; code?: string; server?: string }
   | { action: 'join'; nickname: string; code: string }
   | { action: 'reconnect'; nickname: string }
 
 // Manual entry and automatic recovery share the same save-before-connect
-// operation. An invite code belongs only to a join request.
+// operation. An optional token reopens a previous channel.
 export function useLobbyConnection() {
   const { actions, state, busy: dashboardBusy } = useControls()
   const [error, report] = useState('')
@@ -36,7 +36,7 @@ export function useLobbyConnection() {
           await actions.join(nickname, entry.code, report)
           break
         case 'host':
-          await actions.host(nickname, defaultProvider, report)
+          await actions.host(nickname, defaultProvider, report, entry.code, entry.server)
           break
       }
     } finally {

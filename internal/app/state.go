@@ -6,7 +6,6 @@ import (
 
 	"losute/internal/direct"
 	"losute/internal/update"
-	"losute/pkg/tunnel"
 )
 
 type localProfile struct {
@@ -26,16 +25,19 @@ func (a *app) state(w http.ResponseWriter, _ *http.Request) {
 	a.mu.Unlock()
 	v := struct {
 		Update           update.Status
+		Servers          []string
 		Profile          localProfile
 		Room             *direct.Status
 		Recent           *RecentSession `json:",omitempty"`
 		AutoOpen, Wintun bool
 		Android          bool
 		SettingsWarning  string
-		Login            tunnel.LoginStatus
-	}{Profile: profile, Recent: recent, AutoOpen: prefs.AutoOpen, Wintun: prefs.Wintun, Android: a.mobile != nil, SettingsWarning: warning, Login: a.account.Status()}
+	}{Profile: profile, Recent: recent, AutoOpen: prefs.AutoOpen, Wintun: prefs.Wintun, Android: a.mobile != nil, SettingsWarning: warning}
 	if a.updates != nil {
 		v.Update = a.updates.Status()
+		for _, node := range a.updates.Servers() {
+			v.Servers = append(v.Servers, node.ID)
+		}
 	}
 	if session != nil {
 		snapshot := session.Status()

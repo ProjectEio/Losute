@@ -6,7 +6,6 @@ import (
 
 	"losute/internal/direct"
 	"losute/internal/update"
-	"losute/pkg/tunnel"
 )
 
 type app struct {
@@ -27,7 +26,6 @@ type app struct {
 	identity                    [32]byte
 	quit                        context.CancelFunc
 	actions                     sync.Mutex
-	account                     tunnel.Account
 }
 
 func (a *app) currentRoom() *direct.Session {

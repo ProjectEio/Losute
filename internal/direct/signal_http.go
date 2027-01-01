@@ -31,28 +31,22 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad record", http.StatusBadRequest)
 		return
 	}
-	in, ok := decodeSignalRequest(raw)
-	if !ok || in.ID == h.self || !in.valid() {
-		http.Error(w, "bad record", http.StatusBadRequest)
-		return
-	}
-	records := h.update(in)
-	if records != nil && len(records) == 0 && in.Cursor != 0 {
-		http.Error(w, "expired", http.StatusGone)
-		return
-	}
-	if records == nil {
-		http.Error(w, "room full", http.StatusConflict)
+	status, body := h.respond(raw)
+	if status != http.StatusOK {
+		w.WriteHeader(status)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(encodeSignalResponse(records))
+	_, _ = w.Write(body)
 }
 
 var errExpired = errors.New("成员租期已过，重新注册")
 
 func (i Invitation) exchange(ctx context.Context, rec record) (map[string]record, error) {
+	if i.provider.Public() {
+		return i.remote(ctx, rec)
+	}
 	res, err := signaling.Post(ctx, i.base, i.provider, i.token, encodeSignalRequest(rec))
 	if err != nil {
 		return nil, err

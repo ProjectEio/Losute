@@ -4,7 +4,6 @@ import { Avatar } from '@/features/profile/Avatar'
 import { Flower } from '@/shared/ui/Mascot'
 import { Toggle } from '@/shared/ui/Toggle'
 import { AccessPicker } from './AccessPicker'
-import { DevLogin } from './DevLogin'
 import { UpdatePanel } from '@/features/update/UpdatePanel'
 
 export function Preferences() {
@@ -32,7 +31,6 @@ export function Preferences() {
         </button>
         <Toggle label="启动时打开浏览器" on={state.AutoOpen} toggle={() => void flip()} />
         <AccessPicker />
-        <DevLogin />
       </fieldset>
       {state.Room && <small>接入设置在下次连接时生效</small>}
       <UpdatePanel />

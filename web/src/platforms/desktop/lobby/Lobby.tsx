@@ -4,14 +4,12 @@ import { Avatar } from '@/features/profile/Avatar'
 import { MeshHero } from '@/features/lobby/MeshHero'
 import { useLobby } from '@/features/lobby/useLobby'
 import { StatusLine } from '@/shared/ui/StatusLine'
-import { DevLogin } from '../settings/DevLogin'
 import { AccessPicker } from '../settings/AccessPicker'
 
 export function Lobby() {
   const { state } = useControls()
   const lobby = useLobby()
-  const { joining, join, name, code, fill, busy, login, submit, submitting, error, report, inviteField } =
-    lobby
+  const { joining, join, name, code, fill, busy, submit, submitting, error, report, inviteField } = lobby
   return (
     <div className="entry">
       <MeshHero name={name || state.Profile.Name} joining={joining} tunnel={state.Wintun} android={false} />
@@ -27,6 +25,19 @@ export function Lobby() {
         </div>
         <form onSubmit={submit}>
           <fieldset disabled={busy}>
+            {!joining && lobby.servers.length > 1 && (
+              <label className="row">
+                信令服务器
+                <select value={lobby.server} onChange={(e) => lobby.choose(e.target.value)}>
+                  {lobby.servers.map((id) => (
+                    <option key={id} value={id}>
+                      {id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             <NicknameField lobby={lobby} />
             {joining ? (
               <label className="row">
@@ -34,9 +45,9 @@ export function Lobby() {
                 <KeyRound />
                 <input
                   required
-                  type="url"
+                  type="text"
                   ref={inviteField}
-                  inputMode="url"
+                  inputMode="text"
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
@@ -46,14 +57,17 @@ export function Lobby() {
                   placeholder="粘贴邀请码"
                 />
               </label>
-            ) : (
-              login && <DevLogin />
-            )}
+            ) : null}
             <AccessPicker />
+            {joining && code.trim().startsWith('L2.') && (
+              <button type="button" disabled={busy} onClick={lobby.reopen}>
+                用此令牌重建房间
+              </button>
+            )}
           </fieldset>
           <StatusLine message={error} clear={() => report('')} />
           <footer>
-            <button className="primary" disabled={busy || login}>
+            <button className="primary" disabled={busy}>
               <Sparkles />
               {submitting ? '连接中…' : joining ? '加入' : '创建'}
               <ArrowRight />

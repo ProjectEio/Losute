@@ -26,7 +26,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.TextView;
-import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
 import java.lang.ref.WeakReference;
@@ -156,20 +155,7 @@ public final class MainActivity extends Activity {
             }
 
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                if (local(uri)) return false;
-                String target = uri.toString();
-                if (request.isForMainFrame() && ("https://github.com/login/device".equals(target)
-                        || "https://login.microsoft.com/device".equals(target)
-                        || "https://www.microsoft.com/link".equals(target))) {
-                    try {
-                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
-                    } catch (ActivityNotFoundException noBrowser) {
-                        String host = uri.getHost() + uri.getPath();
-                        Toast.makeText(MainActivity.this, "请在浏览器打开 " + host, Toast.LENGTH_LONG).show();
-                    }
-                }
-                return true;
+                return !local(request.getUrl());
             }
 
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {

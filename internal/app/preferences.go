@@ -47,7 +47,7 @@ func (p *profilePhoto) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*[]byte)(p))
 }
 
-// Persist user preferences only. Room keys and login credentials stay in memory.
+// Persist user preferences only. Room secrets are kept out of preferences.
 type preferences struct {
 	Nickname               string       `json:",omitempty"`
 	Photo                  profilePhoto `json:",omitempty"`

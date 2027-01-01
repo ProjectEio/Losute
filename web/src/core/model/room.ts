@@ -1,6 +1,6 @@
 import type { Peer } from './network'
 
-export type InviteProvider = 'devtunnel'
+export type InviteProvider = 'server'
 
 export type MappingObservation = {
   Pattern: string
@@ -78,6 +78,7 @@ export type Room = {
   ID: string
   Name: string
   Code: string
+  InviteExpiresAt?: number
   Provider: InviteProvider
   Warning: string
   InviteError: string

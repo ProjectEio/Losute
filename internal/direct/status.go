@@ -41,7 +41,10 @@ func (s *Session) Status() Status {
 	}
 	if s.inviteCtx != nil {
 		if s.inviteCtx.Err() == nil {
-			v.Code = s.invite.base + "#" + s.invite.secret
+			v.Code = s.invite.code()
+			if !s.inviteExpires.IsZero() {
+				v.InviteExpiresAt = s.inviteExpires.UnixMilli()
+			}
 		} else {
 			v.PublicSignal, v.SignalHTTP = "", 0
 		}

@@ -34,7 +34,6 @@ test('Only the shell selected by the service loads its JavaScript and CSS', asyn
 test('A temporary service failure retains the current form and disables mutations until refresh succeeds', async (t) => {
   let failed = false
   const { page, button, refresh } = await desktop(t, null, {
-    initial: { Login: { Connected: true, UserCode: '', Error: '' } },
     respond: ({ path }) =>
       failed && path === '/api/state' ? { status: 503, body: 'unavailable' } : undefined,
   })
@@ -85,7 +84,6 @@ test('An initial locked session does not load a platform or try a privileged act
 test('An expired refresh between nickname save and room entry cancels the second command', async (t) => {
   let expired = false
   const { page, button, posts } = await desktop(t, null, {
-    initial: { Login: { Connected: true, UserCode: '', Error: '' } },
     respond: ({ path }) => {
       if (path === '/api/settings') expired = true
       if (path === '/api/state' && expired) return { status: 403 }

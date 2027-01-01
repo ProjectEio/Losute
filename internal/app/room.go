@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/ProjectEio/LosuteServer/channel"
 	"net/http"
 	"strings"
 	"time"
@@ -16,10 +17,10 @@ import (
 )
 
 type roomRequest struct {
-	Action, Name, Text, Code, PeerID string
-	ListenPort, TargetPort           uint16
-	Protocol                         string
-	Provider                         tunnel.Provider
+	Action, Name, Text, Code, PeerID, Server string
+	ListenPort, TargetPort                   uint16
+	Protocol                                 string
+	Provider                                 tunnel.Provider
 }
 
 func validProvider(provider tunnel.Provider, loopback bool) bool {
@@ -104,7 +105,10 @@ func (a *app) enter(req roomRequest) error {
 	}
 	opts := a.prefs.options()
 	opts.Name = req.Name
-	opts.Identity, opts.DevAccount = a.identity, &a.account
+	opts.Identity = a.identity
+	if err := a.inviteOptions(req, &opts); err != nil {
+		return err
+	}
 	if !a.prefs.HideAvatar {
 		opts.Avatar = a.avatar
 	}
@@ -114,7 +118,7 @@ func (a *app) enter(req roomRequest) error {
 	var invitation direct.Invitation
 	var err error
 	if req.Action == "join" {
-		invitation, err = direct.ParseInvitation(req.Code, opts.LoopbackOnly)
+		invitation, err = direct.ParseInvitation(req.Code, opts.LoopbackOnly, opts.Servers...)
 		if err != nil {
 			return err
 		}
@@ -189,8 +193,39 @@ func (req roomRequest) savedSession(room *direct.Session) *savedSession {
 	}}
 	if req.Action == "host" {
 		rec.Provider = req.Provider
+		if req.Provider.Public() {
+			rec.Code = room.RecoveryCode()
+		}
 	} else {
 		rec.Code = strings.TrimSpace(req.Code)
 	}
 	return &rec
+}
+
+func (a *app) inviteOptions(req roomRequest, opts *direct.Options) error {
+	if a.updates != nil {
+		opts.Servers = a.updates.Servers()
+	}
+	if req.Action == "host" {
+		opts.Reopen = strings.TrimSpace(req.Code)
+		if req.Server != "" && opts.Reopen == "" {
+			matched := false
+			for _, node := range opts.Servers {
+				if node.ID == req.Server {
+					opts.Servers = []channel.Server{node}
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				return errors.New("服务器已不在受信任的目录中")
+			}
+		}
+		if opts.Reopen != "" {
+			if _, err := direct.ParseInvitation(opts.Reopen, opts.LoopbackOnly, opts.Servers...); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

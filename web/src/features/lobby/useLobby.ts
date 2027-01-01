@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from 'react'
 import { useControls } from '@/core/dashboard/controls'
 import type { RecentSession } from '@/core/model/dashboard'
-import { defaultProvider, providers, requiresLogin } from '../invitations/providers'
+import { providers } from '../invitations/providers'
 import { useLobbyConnection } from './useLobbyConnection'
 
 function recentSummary(recent: RecentSession, android: boolean) {
@@ -22,11 +22,12 @@ export function useLobby() {
     rename(state.Profile.Name)
   }
   const [code, fill] = useState('')
+  const [chosen, choose] = useState('')
+  const servers = state.Servers ?? []
+  const server = servers.includes(chosen) ? chosen : servers[0]
   const { error, report, busy, connect, submitting, recovering } = useLobbyConnection()
   const nicknameField = useRef<HTMLInputElement>(null)
   const inviteField = useRef<HTMLInputElement>(null)
-  const hostNeedsLogin = requiresLogin(defaultProvider, state.Login.Connected)
-  const login = !joining && hostNeedsLogin
 
   function change<T>(set: (value: T) => void) {
     return (value: T) => {
@@ -37,7 +38,7 @@ export function useLobby() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (login || busy) return
+    if (busy) return
     const nickname = name.trim()
     if (!nickname) {
       nicknameField.current?.focus()
@@ -49,16 +50,15 @@ export function useLobby() {
       return report('请粘贴邀请码')
     }
     dismissKeyboard()
-    void connect(joining ? { action: 'join', nickname, code: invite } : { action: 'host', nickname })
+    void connect(
+      joining
+        ? { action: 'join', nickname, code: invite }
+        : { action: 'host', nickname, server: servers.length > 1 ? server : undefined },
+    )
   }
 
   function quickReconnect() {
     if (!recent || busy) return
-    if (recent.Action === 'host' && hostNeedsLogin) {
-      join(false)
-      report('')
-      return
-    }
     dismissKeyboard()
     void connect({ action: 'reconnect', nickname: name.trim() || state.Profile.Name })
   }
@@ -70,6 +70,9 @@ export function useLobby() {
   }
 
   return {
+    servers,
+    server,
+    choose,
     joining,
     join: change<boolean>(join),
     name,
@@ -78,7 +81,10 @@ export function useLobby() {
     code,
     fill: change<string>(fill),
     inviteField,
-    login,
+    reopen: () => {
+      if (!busy && name.trim() && code.trim())
+        void connect({ action: 'host', nickname: name.trim(), code: code.trim() })
+    },
     summary: recent && recentSummary(recent, state.Android),
     recovering,
     quickReconnect,

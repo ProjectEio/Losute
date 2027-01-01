@@ -1,3 +1,4 @@
+import { ChannelExpiry } from '@/features/invitations/ChannelExpiry'
 import { useState } from 'react'
 import { Share2 } from 'lucide-react'
 import type { Room } from '@/core/model/room'
@@ -6,7 +7,6 @@ import { useInvitation } from '@/features/invitations/useInvitation'
 import { Confirm, Dialog } from '@/shared/ui/Dialog'
 import { StatusLine } from '@/shared/ui/StatusLine'
 import { shareInvite } from '../native/channel'
-import { Login } from '../settings/Login'
 import { Busy } from '../ui/Title'
 import { CopyButton } from '../ui/CopyButton'
 
@@ -19,10 +19,7 @@ export function InvitationSheet({
   settings: boolean
   close: () => void
 }) {
-  const { busy, needsLogin, error, report, confirm, stop, disabled, opening, label } = useInvitation(
-    room,
-    close,
-  )
+  const { busy, error, report, confirm, stop, disabled, opening, label } = useInvitation(room, close)
   const [confirmStop, ask] = useState(false)
   return (
     <Dialog title={settings ? '网络设置' : '邀请成员'} close={close}>
@@ -39,7 +36,7 @@ export function InvitationSheet({
         </dl>
       )}
       {room.Code && <ReadyInvitation room={room} report={report} />}
-      {needsLogin && <Login />}
+      <ChannelExpiry room={room} />
       {room.Code && (
         <button className="mStopInvite" disabled={busy} onClick={() => ask(true)}>
           关闭邀请通道

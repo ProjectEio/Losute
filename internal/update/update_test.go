@@ -1,6 +1,7 @@
 package update
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto"
@@ -30,12 +31,16 @@ func fixture(t *testing.T, key *rsa.PrivateKey, version string, seq int64, body 
 	t.Helper()
 	h := sha256.Sum256([]byte(body))
 	a := asset{int64(len(body)), hex.EncodeToString(h[:])}
-	m := manifest{1, "ProjectEio/Losute", version, seq, []string{"https://mirror.example"}, map[string]asset{androidFile: a, windowsFile: a}}
+	root, err := unpack(builtin, pinnedKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := manifest{2, "ProjectEio/Losute", version, seq, []string{"https://mirror.example"}, root.Servers, map[string]asset{androidFile: a, windowsFile: a}}
 	data, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hash := sha256.Sum256(append([]byte("Losute/update/v1\n"), data...))
+	hash := sha256.Sum256(append([]byte("Losute/update/v2\n"), data...))
 	sig, err := rsa.SignPSS(rand.Reader, key, crypto.SHA256, hash[:], &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash})
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +49,19 @@ func fixture(t *testing.T, key *rsa.PrivateKey, version string, seq int64, body 
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rawData
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	f, err := z.CreateHeader(&zip.FileHeader{Name: "update.json", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.Write(rawData); err != nil {
+		t.Fatal(err)
+	}
+	if err = z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
 
 func testKey(t *testing.T) *rsa.PrivateKey {
@@ -59,19 +76,19 @@ func testKey(t *testing.T) *rsa.PrivateKey {
 func TestManifestTrust(t *testing.T) {
 	key := testKey(t)
 	data := fixture(t, key, "2.0.0", 1, "binary")
-	if _, err := verify(data, &key.PublicKey); err != nil {
+	if _, err := unpack(data, &key.PublicKey); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"mirror.example", "2.0.0", "ProjectEio", "SHA256"} {
 		altered := bytes.Replace(data, []byte(name), []byte("modified"), 1)
-		if _, err := verify(altered, &key.PublicKey); err == nil {
+		if _, err := unpack(altered, &key.PublicKey); err == nil {
 			t.Fatalf("accepted changed %s", name)
 		}
 	}
-	if _, err := verify(data, pinnedKey()); err == nil {
+	if _, err := unpack(data, pinnedKey()); err == nil {
 		t.Fatal("untrusted key")
 	}
-	if _, err := verify(bytes.Repeat([]byte(" "), maxManifest+1), &key.PublicKey); err == nil {
+	if _, err := unpack(bytes.Repeat([]byte(" "), maxManifest+1), &key.PublicKey); err == nil {
 		t.Fatal("oversize")
 	}
 	for _, bad := range []string{"v1.0.1", "01.1.1", "0.0.0", "1.0.0-pre", "1/../2", "1.1.1000", "2100.0.0", "1.1.-1"} {
@@ -101,7 +118,7 @@ func TestRejectReplayAndPoisonedMirrors(t *testing.T) {
 			return response(valid), nil
 		}
 	})
-	c.refresh(t.Context(), nil)
+	c.refresh(t.Context(), c.latest)
 	if s := c.Status(); s.Latest != "2.0.0" || s.Offline {
 		t.Fatal(s)
 	}
@@ -112,11 +129,11 @@ func TestRejectReplayAndPoisonedMirrors(t *testing.T) {
 			}
 			return response(bad), nil
 		})
-		c.refresh(t.Context(), nil)
+		c.refresh(t.Context(), c.latest)
 		if s := c.Status(); s.Latest != "2.0.0" || !s.Offline {
 			t.Fatal(s)
 		}
-		stored, err := os.ReadFile(filepath.Join(c.dir, "update.json"))
+		stored, err := os.ReadFile(filepath.Join(c.dir, "LosuteApplication.zip"))
 		if err != nil || !bytes.Equal(stored, valid) {
 			t.Fatal("trusted cache overwritten")
 		}
@@ -125,7 +142,7 @@ func TestRejectReplayAndPoisonedMirrors(t *testing.T) {
 
 func TestDownloadRequiresExactBytesAndSize(t *testing.T) {
 	key := testKey(t)
-	m, err := verify(fixture(t, key, "2.0.0", 1, "valid"), &key.PublicKey)
+	m, err := unpack(fixture(t, key, "2.0.0", 1, "valid"), &key.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,6 +181,9 @@ func TestLiveRelease(t *testing.T) {
 	if os.Getenv("LOSUTE_CHECK_LIVE_RELEASE") != "1" {
 		t.Skip("opt in to GitHub release download")
 	}
+	prev := Version
+	Version = "0.0.1"
+	defer func() { Version = prev }()
 	c := New(t.TempDir())
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
@@ -179,9 +199,6 @@ func TestLiveRelease(t *testing.T) {
 		t.Fatal("no verified release")
 	}
 	t.Log("Verified version", c.latest.Version, "mirrors", len(c.latest.Mirrors))
-	prev := Version
-	Version = "0.0.1"
-	defer func() { Version = prev }()
 	for _, android := range []bool{false, true} {
 		f, name, err := c.Download(ctx, android)
 		if err != nil {

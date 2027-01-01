@@ -23,11 +23,6 @@ func (a *app) handler(clientKey string) http.Handler {
 	}
 	for path, action := range map[string]func(*http.Request) error{
 		"room": a.roomAction, "settings": a.saveSettings,
-		"login": a.loginAction,
-		"logout": func(r *http.Request) error {
-			a.account.Logout()
-			return nil
-		},
 		"quit": func(r *http.Request) error {
 			a.quit()
 			return nil

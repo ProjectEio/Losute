@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	latest   = "https://github.com/ProjectEio/LosuteServer/releases/latest/download/update.json"
-	raw      = "https://raw.githubusercontent.com/ProjectEio/LosuteServer/main/update.json"
+	latest   = "https://github.com/ProjectEio/LosuteServer/releases/latest/download/LosuteApplication.zip"
+	raw      = "https://raw.githubusercontent.com/ProjectEio/LosuteServer/main/LosuteApplication.zip"
 	upstream = "https://github.com/ProjectEio/Losute/releases/download/v"
 )
 

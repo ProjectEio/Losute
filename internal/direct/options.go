@@ -5,13 +5,13 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/ProjectEio/LosuteServer/channel"
 	"github.com/pion/ice/v4"
 	"github.com/pion/transport/v5"
 	"losute/internal/network/inventory"
 	"losute/internal/network/portmap"
 	"losute/internal/network/stunpool"
 	"losute/internal/vnet"
-	"losute/pkg/tunnel"
 )
 
 // Access selects how a local application reaches the virtual subnet.
@@ -25,7 +25,8 @@ const (
 
 type Options struct {
 	Avatar      []byte
-	DevAccount  *tunnel.Account
+	Servers     []channel.Server
+	Reopen      string
 	Access      Access
 	OpenDevice  func(context.Context, vnet.Endpoint, int) (vnet.Device, error)
 	OnPeerEvent func(joined bool, name, ip string)

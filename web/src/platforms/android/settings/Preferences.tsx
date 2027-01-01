@@ -5,7 +5,6 @@ import { Avatar } from '@/features/profile/Avatar'
 import { Flower } from '@/shared/ui/Mascot'
 import { Confirm } from '@/shared/ui/Dialog'
 import { Title } from '../ui/Title'
-import { Login } from './Login'
 import { ModePicker } from './ModePicker'
 import { saveUpdate } from '../native/channel'
 import { UpdatePanel } from '@/features/update/UpdatePanel'
@@ -33,12 +32,6 @@ export function Preferences() {
       </div>
       <div className="mPanel">
         <ModePicker expanded />
-      </div>
-      <div className="mSectionTitle">
-        <h2>邀请服务</h2>
-      </div>
-      <div className="mPanel">
-        <Login settings />
       </div>
       <UpdatePanel saveUpdate={saveUpdate} />
       <button className="mExit" onClick={() => ask(true)} disabled={busy}>

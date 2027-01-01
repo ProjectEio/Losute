@@ -1,10 +1,10 @@
+import { ChannelExpiry } from '@/features/invitations/ChannelExpiry'
 import type { Room } from '@/core/model/room'
 import { useInvitation } from '@/features/invitations/useInvitation'
 import { Dialog } from '@/shared/ui/Dialog'
-import { DevLogin } from '../settings/DevLogin'
 
 export function RoomOptions({ room, close }: { room: Room; close: () => void }) {
-  const { error, busy, needsLogin, disabled, label, confirm, stop } = useInvitation(room, close)
+  const { error, busy, disabled, label, confirm, stop } = useInvitation(room, close)
   return (
     <Dialog title="网络设置" close={close}>
       <form
@@ -20,7 +20,7 @@ export function RoomOptions({ room, close }: { room: Room; close: () => void }) 
               <input aria-label="当前邀请码" value={room.Code} readOnly onFocus={(e) => e.target.select()} />
             </label>
           )}
-          {needsLogin && <DevLogin />}
+          <ChannelExpiry room={room} />
           {error && (
             <p className="warning" role="alert">
               {error}

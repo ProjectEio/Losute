@@ -27,8 +27,8 @@ export function InviteField({ input, code, change, report }: Props) {
         <input
           ref={input}
           id="mInvite"
-          type="url"
-          inputMode="url"
+          type="text"
+          inputMode="text"
           required
           autoComplete="off"
           autoCapitalize="none"

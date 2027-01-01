@@ -5,12 +5,6 @@
   min-height: 46px;
   color: inherit;
 }
-.loginActions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
 .component a {
   font-size: 13px;
   color: var(--blue);

@@ -2,6 +2,7 @@
 package update
 
 import (
+	"archive/zip"
 	"bytes"
 	"crypto"
 	"crypto/rsa"
@@ -12,6 +13,8 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"github.com/ProjectEio/LosuteServer/channel"
+	"io"
 	"regexp"
 	"strconv"
 	"strings"
@@ -19,7 +22,7 @@ import (
 )
 
 // The tag build overrides this with -X. Never infer a version from the mirror.
-var Version = "1.0.1"
+var Version = "1.0.2"
 
 //go:embed release.pem
 var publicPEM []byte
@@ -42,6 +45,7 @@ type manifest struct {
 	Version  string
 	IssuedAt int64
 	Mirrors  []string
+	Servers  []channel.Server
 	Assets   map[string]asset
 }
 
@@ -93,7 +97,7 @@ func verify(data []byte, key *rsa.PublicKey) (*manifest, error) {
 	if json.Unmarshal(data, &e) != nil || len(e.Signature) != key.Size() {
 		return nil, errInvalid
 	}
-	hash := sha256.Sum256(append([]byte("Losute/update/v1\n"), e.Payload...))
+	hash := sha256.Sum256(append([]byte("Losute/update/v2\n"), e.Payload...))
 	if rsa.VerifyPSS(key, crypto.SHA256, hash[:], e.Signature, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}) != nil {
 		return nil, errInvalid
 	}
@@ -107,10 +111,20 @@ func verify(data []byte, key *rsa.PublicKey) (*manifest, error) {
 }
 
 func (m *manifest) valid() bool {
-	if m.Schema != 1 || m.Project != "ProjectEio/Losute" || versionCode(m.Version) == 0 ||
+	if m.Schema != 2 || m.Project != "ProjectEio/Losute" || versionCode(m.Version) == 0 ||
 		m.IssuedAt <= 0 || m.IssuedAt > time.Now().Add(24*time.Hour).Unix() ||
 		len(m.Mirrors) > maxMirrors || len(m.Assets) != 2 {
 		return false
+	}
+	if len(m.Servers) == 0 || len(m.Servers) > 24 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, s := range m.Servers {
+		if !s.Valid() || seen[s.ID] {
+			return false
+		}
+		seen[s.ID] = true
 	}
 	for _, prefix := range m.Mirrors {
 		if len(prefix) > 260 || !origin.MatchString(prefix) {
@@ -137,4 +151,28 @@ func (m *manifest) newer(old *manifest) bool {
 	}
 	return m.IssuedAt > old.IssuedAt && m.Assets[androidFile] == old.Assets[androidFile] &&
 		m.Assets[windowsFile] == old.Assets[windowsFile]
+}
+
+//go:embed LosuteApplication.zip
+var builtin []byte
+
+// Read one bounded entry in memory. No paths are extracted to disk.
+func unpack(data []byte, key *rsa.PublicKey) (*manifest, error) {
+	if len(data) > maxManifest+1024 {
+		return nil, errInvalid
+	}
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil || len(z.File) != 1 || z.File[0].Name != "update.json" || z.File[0].UncompressedSize64 > maxManifest {
+		return nil, errInvalid
+	}
+	f, err := z.File[0].Open()
+	if err != nil {
+		return nil, errInvalid
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxManifest+1))
+	if err != nil {
+		return nil, errInvalid
+	}
+	return verify(b, key)
 }

@@ -6,14 +6,13 @@ import { useLobby } from '@/features/lobby/useLobby'
 import { StatusLine } from '@/shared/ui/StatusLine'
 import { Busy } from '../ui/Title'
 import { ModePicker } from '../settings/ModePicker'
-import { Login } from '../settings/Login'
 import { InviteField } from './InviteField'
 import { LobbyHeader } from './LobbyHeader'
 
 export function Lobby() {
   const { state } = useControls()
   const lobby = useLobby()
-  const { busy, joining, join, code, fill, login, submit, submitting, error, report, inviteField } = lobby
+  const { busy, joining, join, code, fill, submit, submitting, error, report, inviteField } = lobby
   const failed = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (error) failed.current?.scrollIntoView({ block: 'nearest' })
@@ -41,24 +40,41 @@ export function Lobby() {
 
       <form className="mLobbyForm" noValidate onSubmit={submit}>
         <fieldset disabled={busy}>
+          {!joining && lobby.servers.length > 1 && (
+            <label className="mFormRow">
+              信令服务器
+              <select value={lobby.server} onChange={(e) => lobby.choose(e.target.value)}>
+                {lobby.servers.map((id) => (
+                  <option key={id} value={id}>
+                    {id}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+
           {joining && <InviteField code={code} input={inviteField} change={fill} report={report} />}
           <div className="mFormRow">
             <span>接入模式</span>
             <ModePicker />
           </div>
+          {joining && code.trim().startsWith('L2.') && (
+            <button type="button" disabled={busy} onClick={lobby.reopen}>
+              用此令牌重建房间
+            </button>
+          )}
         </fieldset>
         {error && (
           <div ref={failed}>
             <StatusLine message={error} clear={() => report('')} />
           </div>
         )}
-        <button className="primary mConnect" disabled={busy || login}>
+        <button className="primary mConnect" disabled={busy}>
           {submitting ? <Busy /> : <Sparkles />}
           {submitting ? '连接中…' : joining ? '加入网络' : '创建网络'}
           <ArrowRight />
         </button>
       </form>
-      {login && <Login />}
     </div>
   )
 }

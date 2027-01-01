@@ -60,12 +60,6 @@
   .mLobby fieldset {
     gap: 8px;
   }
-  .mLobby .mLoginRow {
-    padding: 4px 10px;
-  }
-  .mLobby .mLoginRow small {
-    display: none;
-  }
   .androidApp .mConnect {
     min-height: 48px;
     margin-top: 8px;
@@ -73,13 +67,11 @@
 }
 @media (max-width: 350px) {
   .androidApp .mModes:not(.expanded) button,
-  .androidApp .mAuthChoices button,
   .androidApp .mJoinTabs button {
     font-size: 13px;
     gap: 4px;
   }
-  .mModes:not(.expanded) .lucide,
-  .mAuthChoices .lucide {
+  .mModes:not(.expanded) .lucide {
     width: 15px;
     height: 15px;
   }
@@ -124,10 +116,6 @@
   .mRecent {
     grid-column: 1;
     padding: 8px 10px;
-  }
-  .mLobby > .mLogin {
-    grid-column: 1;
-    align-self: start;
   }
   .mJoinTabs {
     grid-column: 2;

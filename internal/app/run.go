@@ -105,7 +105,6 @@ func Start(parent context.Context, dir, displayName string, mobile *Mobile) (*Da
 	a := &app{ctx: ctx, quit: cancel, prefs: prefs, configFile: file, settingsWarning: warning,
 		mobile: mobile, recent: loadRecent(file, prefs.LoopbackOnly)}
 	a.updates = update.New(filepath.Dir(file))
-	a.initAuth()
 	a.avatar = prefs.picture(a.systemAvatar)
 	name := []rune(strings.TrimSpace(displayName))
 	if display := string(name[:min(len(name), profile.MaxName)]); profile.ValidName(display) {
@@ -120,7 +119,6 @@ func Start(parent context.Context, dir, displayName string, mobile *Mobile) (*Da
 		defer close(d.stopped)
 		<-ctx.Done()
 		d.Disconnect()
-		a.account.Close()
 		shutdown, done := context.WithTimeout(context.Background(), 3*time.Second)
 		defer done()
 		if server.Shutdown(shutdown) != nil {

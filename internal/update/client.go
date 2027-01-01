@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rsa"
+	"github.com/ProjectEio/LosuteServer/channel"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -30,7 +31,25 @@ type Client struct {
 }
 
 func New(dir string) *Client {
-	return &Client{dir: dir, http: &http.Client{CheckRedirect: redirect}, key: pinnedKey()}
+	c := &Client{dir: dir, http: &http.Client{CheckRedirect: redirect}, key: pinnedKey()}
+	c.latest, _ = unpack(builtin, c.key)
+	path := filepath.Join(dir, "LosuteApplication.zip")
+	if st, err := os.Stat(path); err == nil && st.Size() <= maxManifest+1024 {
+		if data, err := os.ReadFile(path); err == nil {
+			if cached, err := unpack(data, c.key); err == nil && cached.newer(c.latest) {
+				c.latest = cached
+			}
+		}
+	}
+	return c
+}
+func (c *Client) Servers() []channel.Server {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.latest == nil {
+		return nil
+	}
+	return c.latest.Servers
 }
 
 func (c *Client) Status() Status {
@@ -58,10 +77,10 @@ type candidate struct {
 
 func (c *Client) read(ctx context.Context, url string) candidate {
 	var b bytes.Buffer
-	if c.fetch(ctx, url, maxManifest, &b) != nil {
+	if c.fetch(ctx, url, maxManifest+1024, &b) != nil {
 		return candidate{}
 	}
-	m, _ := verify(b.Bytes(), c.key)
+	m, _ := unpack(b.Bytes(), c.key)
 	return candidate{m, b.Bytes()}
 }
 
@@ -109,12 +128,7 @@ func (c *Client) Check(parent context.Context) {
 }
 
 func (c *Client) refresh(parent context.Context, old *manifest) {
-	path := filepath.Join(c.dir, "update.json")
-	if old == nil {
-		if data, err := os.ReadFile(path); err == nil {
-			old, _ = verify(data, c.key)
-		}
-	}
+	path := filepath.Join(c.dir, "LosuteApplication.zip")
 	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 	best, ok := c.probe(ctx, old)

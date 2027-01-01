@@ -70,6 +70,13 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ProjectEio/LosuteServer
+          ref: ff91fb9409bb05cfc6d48db316908628a0db9cdb
+          persist-credentials: false
+          sparse-checkout: servers
+          path: registry
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android
@@ -91,7 +98,7 @@ jobs:
           name: signed-apk
           path: |
             bin/Losute-Android-arm64.apk
-            bin/update.json
+            bin/LosuteApplication.zip
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -118,7 +125,7 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "Losute $GITHUB_REF_NAME" --generate-notes \
             --notes "[Windows x64]($assets/Losute-Windows-amd64.zip) · [Android ARM64]($assets/Losute-Android-arm64.apk) · [SHA-256]($assets/SHA256SUMS.txt)" \
-            Losute-Android-arm64.apk Losute-Windows-amd64.zip SHA256SUMS.txt update.json
+            Losute-Android-arm64.apk Losute-Windows-amd64.zip SHA256SUMS.txt LosuteApplication.zip
 
   sync:
     needs: publish

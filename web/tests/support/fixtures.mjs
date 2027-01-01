@@ -1,4 +1,4 @@
-export const invite = 'https://losute-demo-8080.devtunnels.ms#' + '1234'.repeat(11)
+export const invite = 'L2.hq1.12345678.' + '1234'.repeat(11)
 export function member(index) {
   return {
     ID: String(index),
@@ -22,7 +22,7 @@ export function network() {
     ID: 'test',
     Name: 'Android',
     Access: 'mapping',
-    Provider: 'devtunnel',
+    Provider: 'server',
     LAN: {
       IP: '10.0.255.1',
       Subnet: '10.0.255.0/24',

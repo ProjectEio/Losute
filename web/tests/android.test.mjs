@@ -213,23 +213,6 @@ test('History position and unread count survive navigation and identical timesta
   assert.ok(await history.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop < 2))
 })
 
-test('Device code stays visible on a compact screen with large text', async (t) => {
-  const { page, tap } = await open(t)
-  await page.setViewportSize({ width: 320, height: 600 })
-  await page.addStyleTag({ content: '* { -webkit-text-size-adjust: 150% !important; }' })
-  await tap('设置')
-  await tap('微软登录')
-  const copy = page.getByRole('button', { name: '复制验证码' })
-  await copy.waitFor()
-  await page.waitForFunction(
-    () =>
-      document.querySelector('.mAuth a').getBoundingClientRect().bottom <=
-      document.querySelector('.mStage').getBoundingClientRect().bottom,
-  )
-  assert.ok(await copy.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
-  assert.ok((await copy.boundingBox()).y >= 0)
-})
-
 test('A full network can be searched, inspected and navigated back in place', async (t) => {
   const room = network()
   room.Peers = Array.from({ length: 253 }, (_, i) => member(i + 2))
@@ -361,7 +344,7 @@ test('Android shows route evidence and measured STUN results separately at 320px
   assert.equal(await stats.evaluate((el) => el.scrollWidth > el.clientWidth), false)
 })
 
-test('Android quick reconnect, auto-resume and dual Dev Tunnels login work smoothly', async (t) => {
+test('Android quick reconnect and clearing the recent session', async (t) => {
   const { page, tap, posts } = await open(t, null, {
     initial: {
       Profile: {
@@ -386,17 +369,9 @@ test('Android quick reconnect, auto-resume and dual Dev Tunnels login work smoot
   await tap('重连')
   await page.waitForFunction(() => document.querySelectorAll('.mRecent button:disabled').length === 0)
   await tap('清除上次会话')
-  await tap('微软登录')
-  await page.getByRole('link', { name: /在微软页面输入验证码/ }).waitFor()
-  await tap('取消授权')
-  await tap('GitHub 登录')
-  await page.getByRole('link', { name: /在 GitHub 输入验证码/ }).waitFor()
   assert.deepEqual(posts, [
     { path: '/api/room', body: { Action: 'reconnect', Name: 'Xiaomi 15 Pro' } },
     { path: '/api/room', body: { Action: 'forget' } },
-    { path: '/api/login', body: { Provider: 'microsoft' } },
-    { path: '/api/logout', body: {} },
-    { path: '/api/login', body: { Provider: 'github' } },
   ])
 })
 
@@ -420,4 +395,14 @@ test('Android auto-resumes an active session once on launch without looping on f
   })
   await page.getByRole('alert').getByText('邀请已过期').waitFor()
   assert.deepEqual(posts, [{ path: '/api/room', body: { Action: 'reconnect', Name: 'Android' } }])
+})
+
+test('Android reopens an expired channel with the original token', async (t) => {
+  const { page, tap, posts } = await open(t)
+  await tap('加入网络')
+  await page.getByLabel('邀请码', { exact: true }).fill(invite)
+  await tap('用此令牌重建房间')
+  await page.waitForFunction(() => !document.querySelector('.mLobby fieldset:disabled'))
+  assert.equal(posts.at(-1).body.Action, 'host')
+  assert.equal(posts.at(-1).body.Code, invite)
 })

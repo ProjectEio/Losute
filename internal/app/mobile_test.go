@@ -47,9 +47,9 @@ func TestMobileNetworkLifecycle(t *testing.T) {
 	for _, body := range []string{
 		`{"Action":"host","Name":"test","Provider":"local"}`,
 		`{"Action":"host","Name":"test","Provider":"later"}`,
-		`{"Action":"host","Name":"test","Provider":"devtunnel","SignalIP":"192.168.1.2"}`,
-		`{"Action":"host","Name":"test","Provider":"devtunnel","Seats":4}`,
-		`{"Action":"host","Name":"test","Provider":"devtunnel","ForwardPort":25565}`,
+		`{"Action":"host","Name":"test","Provider":"server","SignalIP":"192.168.1.2"}`,
+		`{"Action":"host","Name":"test","Provider":"server","Seats":4}`,
+		`{"Action":"host","Name":"test","Provider":"server","ForwardPort":25565}`,
 		`{"Action":"join","Name":"test","Code":"http://192.168.1.1:80#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`,
 		`{"Action":"join","Name":"test","Code":"http://127.0.0.1:80#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}`,
 	} {
@@ -60,7 +60,7 @@ func TestMobileNetworkLifecycle(t *testing.T) {
 	if requests.Load() != 0 {
 		t.Fatal("requested permission on invalid input")
 	}
-	const host = `{"Action":"host","Name":"test","Provider":"devtunnel"}`
+	const host = `{"Action":"host","Name":"test","Provider":"server"}`
 	a.prefs.Wintun = true
 	if err := request(host); err == nil || a.currentRoom() != nil || releases.Load() != 1 || observations.Load() != 0 {
 		t.Fatal("permission denial", err)
@@ -115,7 +115,7 @@ func TestMobileNetworkLifecycle(t *testing.T) {
 }
 
 func TestInvitationFailureKeepsNetwork(t *testing.T) {
-	s, err := direct.Host(t.Context(), direct.Options{Name: "host", Access: direct.Mapping}, tunnel.ProviderDevTunnel)
+	s, err := direct.Host(t.Context(), direct.Options{Name: "host", Access: direct.Mapping}, tunnel.ProviderServer)
 	if err != nil {
 		t.Fatal(err)
 	}

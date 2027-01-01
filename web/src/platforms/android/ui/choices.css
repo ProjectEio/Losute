@@ -22,8 +22,7 @@
   right: -7px;
   bottom: -5px;
 }
-.mProfileLink > span:nth-child(2),
-.mLoginRow > div {
+.mProfileLink > span:nth-child(2) {
   min-width: 0;
   flex: 1;
 }
@@ -35,8 +34,7 @@
   font-size: 20px;
   font-weight: 740;
 }
-.mProfileLink small,
-.mLoginRow small {
+.mProfileLink small {
   display: block;
   font-weight: 440;
   font-size: 13px;
@@ -44,8 +42,7 @@
   margin-top: 3px;
 }
 .androidApp .mModes.expanded button,
-.androidApp .mChoiceList button,
-.mLoginRow {
+.androidApp .mChoiceList button {
   padding: 16px 14px;
   width: 100%;
   border: 0;
@@ -69,8 +66,7 @@
   border-top: 1px solid var(--line);
 }
 .mChoiceList .mSymbol,
-.mModes.expanded .mSymbol,
-.mLoginRow .mSymbol {
+.mModes.expanded .mSymbol {
   width: 40px;
   height: 40px;
   display: grid;
@@ -80,8 +76,7 @@
   color: #2c78b2;
 }
 .mModes.expanded button:last-child .mSymbol,
-.mChoiceList button:nth-child(2) .mSymbol,
-.mLoginRow .mSymbol {
+.mChoiceList button:nth-child(2) .mSymbol {
   background: #ffe9f0;
   color: #a74770;
 }
@@ -113,18 +108,12 @@
   height: 9px;
 }
 @media (max-width: 350px) {
-  .androidApp .mModes.expanded button,
-  .mLoginRow {
+  .androidApp .mModes.expanded button {
     padding-inline: 11px;
     gap: 9px;
   }
-  .mLoginRow .mSymbol,
   .mModes.expanded .mSymbol {
     width: 33px;
     height: 36px;
-  }
-  .mLoginRow button {
-    min-width: 56px;
-    padding: 0 8px;
   }
 }

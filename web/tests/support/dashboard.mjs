@@ -62,7 +62,6 @@ export async function open(t, room = null, options = {}) {
     AutoOpen: false,
     Profile: { Name: 'Android', WindowsName: 'Android', Version: 1, Custom: false, Hidden: false },
     SettingsWarning: '',
-    Login: { Connected: false, Provider: '', UserCode: '', Error: '' },
     Room: room,
     ...initial,
   }
@@ -91,19 +90,6 @@ export async function open(t, room = null, options = {}) {
     if (response) return route.fulfill(response)
     if (path === '/api/state') return route.fulfill({ json: state })
     if (path.startsWith('/api/avatar/')) return route.fulfill({ status: 204 })
-    if (path === '/api/login') {
-      state.Login = {
-        Connected: false,
-        Provider: body?.Provider || 'microsoft',
-        UserCode: 'ABCD-EFGH',
-        ExpiresAt: Date.now() + 60000,
-      }
-      return route.fulfill({ status: 204 })
-    }
-    if (path === '/api/logout') {
-      state.Login = { Connected: false, Provider: '', UserCode: '', Error: '' }
-      return route.fulfill({ status: 204 })
-    }
     if (path === '/api/settings') {
       if ('Nickname' in body) state.Profile.Name = body.Nickname || state.Profile.WindowsName
       if ('HideAvatar' in body) state.Profile.Hidden = body.HideAvatar

@@ -23,43 +23,18 @@ test('Desktop member detail stacks below the list when the window narrows', asyn
 })
 
 test('A desktop host persists the nickname before creating a room', async (t) => {
-  const { page, button, posts } = await desktop(t, null, {
-    initial: { Login: { Connected: true, Provider: 'microsoft', UserCode: '', Error: '' } },
-  })
+  const { page, button, posts } = await desktop(t, null, {})
   await page.getByRole('textbox', { name: '昵称' }).fill('  白云  ')
   await button('创建').click()
   await button('创建').waitFor()
   assert.deepEqual(posts, [
     { path: '/api/settings', body: { Nickname: '白云' } },
-    { path: '/api/room', body: { Action: 'host', Name: '白云', Provider: 'devtunnel' } },
-  ])
-})
-
-test('Desktop Dev Tunnels login supports both Microsoft and GitHub device flows', async (t) => {
-  const { page, button, posts } = await desktop(t)
-  await button('微软登录').click()
-  await page.getByRole('link', { name: /在微软页面输入验证码/ }).waitFor()
-  assert.equal(
-    await page.getByRole('link', { name: /在微软页面输入验证码/ }).getAttribute('href'),
-    'https://login.microsoft.com/device',
-  )
-  await button('取消授权').click()
-  await button('GitHub 登录').click()
-  await page.getByRole('link', { name: /在 GitHub 输入验证码/ }).waitFor()
-  assert.equal(
-    await page.getByRole('link', { name: /在 GitHub 输入验证码/ }).getAttribute('href'),
-    'https://github.com/login/device',
-  )
-  assert.deepEqual(posts, [
-    { path: '/api/login', body: { Provider: 'microsoft' } },
-    { path: '/api/logout', body: {} },
-    { path: '/api/login', body: { Provider: 'github' } },
+    { path: '/api/room', body: { Action: 'host', Name: '白云', Provider: 'server' } },
   ])
 })
 
 test('A failed nickname update stops room creation and leaves the form editable', async (t) => {
   const { page, button, posts } = await desktop(t, null, {
-    initial: { Login: { Connected: true, UserCode: '', Error: '' } },
     respond: ({ path }) => (path === '/api/settings' ? { status: 400, body: '未能保存昵称' } : undefined),
   })
   const field = page.getByRole('textbox', { name: '昵称' })
@@ -295,4 +270,12 @@ test('Desktop network statistics show local capability and mapping evidence', as
     if (width > 960) assert.ok(second.x > first.x + first.width)
     else assert.ok(second.y > first.y + first.height)
   }
+})
+
+test('Hosts can choose a signed server without an account', async (t) => {
+  const { page, button, posts } = await desktop(t, null, { initial: { Servers: ['hq1', 'hq2'] } })
+  await page.getByLabel('信令服务器').selectOption('hq2')
+  await button('创建').click()
+  await page.waitForFunction(() => !document.querySelector('.lobby fieldset:disabled'))
+  assert.equal(posts.at(-1).body.Server, 'hq2')
 })

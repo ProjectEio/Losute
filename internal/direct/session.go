@@ -47,6 +47,7 @@ type Session struct {
 	inviteCtx                 context.Context
 	publicSignal, inviteError string
 	signalHTTP                int
+	inviteExpires             time.Time
 	peers                     map[string]*peer
 	messages                  []Message
 	warning                   string
@@ -106,14 +107,21 @@ func Host(ctx context.Context, o Options, provider tunnel.Provider) (*Session, e
 	if err != nil {
 		return nil, err
 	}
-	s.invite, err = newInvitation(o.Access == System && o.OpenDevice == nil)
+	if publish && o.Reopen != "" {
+		s.invite, err = ParseInvitation(o.Reopen, false, o.Servers...)
+	} else {
+		s.invite, err = newInvitation(o.Access == System && o.OpenDevice == nil)
+		if publish && len(o.Servers) > 0 {
+			s.invite.server = o.Servers[0]
+		}
+	}
 	if err != nil {
 		s.Close()
 		return nil, err
 	}
 	s.book = newBook(s.id, s.invite.token, s.wake)
 	s.invite.provider = provider
-	// A rate limit or expired login must not take down the network.
+	// A busy or unreachable server must not take down the network.
 	if publish {
 		s.publicSignal = "opening"
 	} else {
@@ -142,7 +150,7 @@ func Host(ctx context.Context, o Options, provider tunnel.Provider) (*Session, e
 }
 
 func (i Invitation) Join(ctx context.Context, o Options) (*Session, error) {
-	if i.aead == nil {
+	if i.aead == nil || (i.provider.Public() && !i.server.Valid()) {
 		return nil, errors.New("请粘贴完整邀请码")
 	}
 	s, err := newSession(ctx, o)

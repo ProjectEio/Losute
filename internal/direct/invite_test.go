@@ -20,16 +20,15 @@ func Join(ctx context.Context, opts Options, code string) (*Session, error) {
 }
 
 func TestFailedPublicationKeepsListener(t *testing.T) {
-	// No account is attached. The provider fails after binding a new local
-	// socket and before making any external request.
+	// No signed server directory was supplied.
 	s, err := Host(t.Context(), Options{Name: "host", Networks: []ice.NetworkType{ice.NetworkTypeUDP4}}, tunnel.ProviderLocal)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
 	before := s.Status().Code
-	if err := s.Switch(tunnel.ProviderDevTunnel); err == nil {
-		t.Fatal("published without GitHub login")
+	if err := s.Switch(tunnel.ProviderServer); err == nil {
+		t.Fatal("published without a trusted server")
 	}
 	if s.Status().Code != before || signaling.Check(t.Context(), s.invite.base, tunnel.ProviderLocal).State != "ready" {
 		t.Fatal("failed replacement closed the existing listener")
@@ -164,35 +163,25 @@ func TestBootstrapCodeStaysPrivate(t *testing.T) {
 }
 
 func TestPublicInvitationBoundaries(t *testing.T) {
-	const suffix = "#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	for _, origin := range []string{"https://losute-demo-2030.use.devtunnels.ms", "https://losute-demo-12345.devtunnels.ms"} {
-		if _, err := ParseInvitation(origin+suffix, false); err != nil {
-			t.Error("valid public invitation declined", origin)
-		}
+
+	i, err := newInvitation(false)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, origin := range []string{
-		"http://127.0.0.1:4567", "http://192.168.0.1:1234", "https://192.168.0.1",
-		"https://test-tunnel.trycloudflare.com", "https://test.devtunnels.ms:",
-		"https://test.devtunnels.ms:1234", "https://foo@abc.devtunnels.ms",
-		"https://abc.devtunnels.ms/path", "https://abc.devtunnels.ms?", "https://.devtunnels.ms",
-		"https://a..devtunnels.ms", "https://other.org", "https://[::1]",
-	} {
-		if _, err := ParseInvitation(origin+suffix, false); err == nil {
-			t.Error("accepted non-public invitation", origin)
-		}
+	i.provider = tunnel.ProviderServer
+	i.server.ID = "hq1"
+	token := i.code()
+	if j, err := ParseInvitation(token, false); err != nil || j.secret != i.secret {
+		t.Fatal(err)
 	}
-	for _, code := range []string{
-		"plain text", "https://abc.devtunnels.ms" + suffix[0:44],
-		"https://abc.devtunnels.ms" + suffix + "x", "https://abc.devtunnels.ms" + suffix[:43] + "\r\n",
-		"https://abc.devtunnels.ms" + suffix[:44] + "!", "http://abc.devtunnels.ms" + suffix,
-	} {
+	for _, code := range []string{"plain text", "http://127.0.0.1:80#" + i.secret, token + "!", token[:len(token)-1], "L2.https://example.org.00000000." + i.secret, "L2.hq1.123." + i.secret} {
 		if _, err := ParseInvitation(code, false); err == nil {
-			t.Error("invalid clipboard text accepted")
+			t.Fatal("accepted invalid token")
 		}
 	}
-	for _, origin := range []string{"http://127.0.0.1:0", "http://127.0.0.1:65536", "http://127.0.0.1:1234/", "http://localhost:1234", "https://abc.devtunnels.ms"} {
-		if _, err := ParseInvitation(origin+suffix, true); err == nil {
-			t.Errorf("invalid test origin accepted: %s", origin)
+	for _, base := range []string{"http://127.0.0.1:0", "http://127.0.0.1:65536", "http://localhost:1234", "http://127.0.0.1:1234/"} {
+		if _, err := ParseInvitation(base+"#"+i.secret, true); err == nil {
+			t.Fatal("invalid local address")
 		}
 	}
 }
