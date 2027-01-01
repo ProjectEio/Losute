@@ -16,6 +16,7 @@ export type RecentSession = {
   UpdatedAt: number
 } & ({ Action: 'host'; Provider: InviteProvider } | { Action: 'join' })
 export type Dashboard = {
+  Update?: { Current: string; Latest: string; Checking: boolean; Offline: boolean }
   Profile: Profile
   Login: LoginStatus
   AutoOpen: boolean

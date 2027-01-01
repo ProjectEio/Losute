@@ -17,6 +17,7 @@ import (
 	"losute/internal/desktop"
 	"losute/internal/network/inventory"
 	"losute/internal/profile"
+	"losute/internal/update"
 	"losute/internal/vnet"
 )
 
@@ -45,6 +46,7 @@ func Run() error {
 	if err != nil {
 		return err
 	}
+	d.CheckUpdates()
 	err = desktop.Run(d.a.ctx, d.base, d.key, d.autoOpen)
 	d.a.quit()
 	return errors.Join(err, d.Wait())
@@ -102,6 +104,7 @@ func Start(parent context.Context, dir, displayName string, mobile *Mobile) (*Da
 	ctx, cancel := context.WithCancel(parent)
 	a := &app{ctx: ctx, quit: cancel, prefs: prefs, configFile: file, settingsWarning: warning,
 		mobile: mobile, recent: loadRecent(file, prefs.LoopbackOnly)}
+	a.updates = update.New(filepath.Dir(file))
 	a.initAuth()
 	a.avatar = prefs.picture(a.systemAvatar)
 	name := []rune(strings.TrimSpace(displayName))

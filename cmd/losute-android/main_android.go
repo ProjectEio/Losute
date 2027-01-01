@@ -46,6 +46,7 @@ func startDashboard(dir *C.char, deviceName *C.uint16_t, length C.int) *C.char {
 	mu.Lock()
 	defer mu.Unlock()
 	if current != nil {
+		current.CheckUpdates()
 		return C.CString(current.URL())
 	}
 	name := string(utf16.Decode(unsafe.Slice((*uint16)(unsafe.Pointer(deviceName)), length)))
@@ -64,6 +65,7 @@ func startDashboard(dir *C.char, deviceName *C.uint16_t, length C.int) *C.char {
 		return nil
 	}
 	current = d
+	d.CheckUpdates()
 	go func() {
 		_ = d.Wait()
 		mu.Lock()

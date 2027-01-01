@@ -66,7 +66,7 @@ export function listenForAndroid() {
   }
 }
 
-function nativeRequest(action: 'paste' | 'copy' | 'share', text: string, sensitive: boolean) {
+function nativeRequest(action: 'paste' | 'copy' | 'share' | 'saveUpdate', text: string, sensitive: boolean) {
   const port = channel
   if (!port) return Promise.reject(Error('系统操作不可用'))
   const id = ++sequence
@@ -87,5 +87,6 @@ function nativeRequest(action: 'paste' | 'copy' | 'share', text: string, sensiti
 }
 
 export const pasteInvite = () => nativeRequest('paste', '', false)
+export const saveUpdate = () => nativeRequest('saveUpdate', '', false)
 export const copyText = (text: string, sensitive = false) => nativeRequest('copy', text, sensitive)
 export const shareInvite = (text: string) => nativeRequest('share', text, true)

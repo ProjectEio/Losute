@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"losute/internal/direct"
+	"losute/internal/update"
 	"losute/pkg/tunnel"
 )
 
@@ -24,6 +25,7 @@ func (a *app) state(w http.ResponseWriter, _ *http.Request) {
 	profile := localProfile{Name: prefs.name(a.windowsName), WindowsName: a.windowsName, Custom: len(prefs.Photo) > 0, Hidden: prefs.HideAvatar, Version: a.profileVersion}
 	a.mu.Unlock()
 	v := struct {
+		Update           update.Status
 		Profile          localProfile
 		Room             *direct.Status
 		Recent           *RecentSession `json:",omitempty"`
@@ -32,6 +34,9 @@ func (a *app) state(w http.ResponseWriter, _ *http.Request) {
 		SettingsWarning  string
 		Login            tunnel.LoginStatus
 	}{Profile: profile, Recent: recent, AutoOpen: prefs.AutoOpen, Wintun: prefs.Wintun, Android: a.mobile != nil, SettingsWarning: warning, Login: a.account.Status()}
+	if a.updates != nil {
+		v.Update = a.updates.Status()
+	}
 	if session != nil {
 		snapshot := session.Status()
 		v.Room = &snapshot

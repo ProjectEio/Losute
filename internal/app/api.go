@@ -14,6 +14,13 @@ func (a *app) handler(clientKey string) http.Handler {
 	mux.Handle("GET /", web.Handler())
 	mux.HandleFunc("GET /api/state", a.state)
 	mux.HandleFunc("GET /api/avatar/{id}", a.avatarImage)
+	if a.updates != nil {
+		mux.HandleFunc("POST /api/update/download", a.downloadUpdate)
+		mux.HandleFunc("POST /api/update/check", func(w http.ResponseWriter, _ *http.Request) {
+			a.updates.Check(a.ctx)
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 	for path, action := range map[string]func(*http.Request) error{
 		"room": a.roomAction, "settings": a.saveSettings,
 		"login": a.loginAction,

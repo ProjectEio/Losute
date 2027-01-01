@@ -1,0 +1,143 @@
+package update
+
+import (
+	"bytes"
+	"context"
+	"crypto/rsa"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type Status struct {
+	Current  string
+	Latest   string
+	Checking bool
+	Offline  bool
+}
+
+type Client struct {
+	dir               string
+	http              *http.Client
+	key               *rsa.PublicKey
+	mu                sync.Mutex
+	latest            *manifest
+	checking, offline bool
+	downloading       atomic.Bool
+}
+
+func New(dir string) *Client {
+	return &Client{dir: dir, http: &http.Client{CheckRedirect: redirect}, key: pinnedKey()}
+}
+
+func (c *Client) Status() Status {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := Status{Current: Version, Checking: c.checking, Offline: c.offline}
+	if c.latest != nil && versionCode(c.latest.Version) > versionCode(Version) {
+		s.Latest = c.latest.Version
+	}
+	return s
+}
+
+func sources(target string, mirrors []string) []string {
+	out := []string{target}
+	for _, prefix := range mirrors {
+		out = append(out, prefix+"/"+target)
+	}
+	return out
+}
+
+type candidate struct {
+	parsed *manifest
+	data   []byte
+}
+
+func (c *Client) read(ctx context.Context, url string) candidate {
+	var b bytes.Buffer
+	if c.fetch(ctx, url, maxManifest, &b) != nil {
+		return candidate{}
+	}
+	m, _ := verify(b.Bytes(), c.key)
+	return candidate{m, b.Bytes()}
+}
+
+func (c *Client) probe(ctx context.Context, old *manifest) (candidate, bool) {
+	// Bootstrap origins are compiled in. Only a verified manifest may replace them.
+	prefixes := []string{"https://gh-proxy.com", "https://gh-proxy.org"}
+	if old != nil {
+		prefixes = old.Mirrors
+	}
+	urls := append(sources(latest, prefixes), raw)
+	results := make(chan candidate, len(urls))
+	for _, url := range urls {
+		go func() { results <- c.read(ctx, url) }()
+	}
+	best := candidate{parsed: old}
+	found := false
+	for range urls {
+		result := <-results
+		m := result.parsed
+		if m == nil || versionCode(m.Version) < versionCode(Version) {
+			continue
+		}
+		if m.newer(best.parsed) {
+			best = result
+			found = true
+		} else if best.parsed != nil && m.Version == best.parsed.Version && m.IssuedAt == best.parsed.IssuedAt &&
+			m.Assets[androidFile] == best.parsed.Assets[androidFile] && m.Assets[windowsFile] == best.parsed.Assets[windowsFile] {
+			found = true
+		}
+	}
+	return best, found
+}
+
+// Check coalesces repeated foreground events. Never wait for a mirror on the app startup path.
+func (c *Client) Check(parent context.Context) {
+	c.mu.Lock()
+	if c.checking {
+		c.mu.Unlock()
+		return
+	}
+	c.checking = true
+	old := c.latest
+	c.mu.Unlock()
+	go c.refresh(parent, old)
+}
+
+func (c *Client) refresh(parent context.Context, old *manifest) {
+	path := filepath.Join(c.dir, "update.json")
+	if old == nil {
+		if data, err := os.ReadFile(path); err == nil {
+			old, _ = verify(data, c.key)
+		}
+	}
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
+	defer cancel()
+	best, ok := c.probe(ctx, old)
+	if len(best.data) > 0 {
+		save(path, best.data)
+	}
+	c.mu.Lock()
+	c.checking, c.offline, c.latest = false, !ok, best.parsed
+	c.mu.Unlock()
+}
+
+func save(path string, data []byte) {
+	dir := filepath.Dir(path)
+	if os.MkdirAll(dir, 0700) != nil {
+		return
+	}
+	f, err := os.CreateTemp(dir, ".update-*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if f.Close() == nil && err == nil {
+		_ = os.Rename(f.Name(), path)
+	}
+}

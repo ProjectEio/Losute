@@ -3,6 +3,8 @@ import { useControls } from '@/core/dashboard/controls'
 import { DialogMountContext } from '@/shared/ui/dialogContext'
 import { StatusLine } from '@/shared/ui/StatusLine'
 import { mountSheet } from './native/sheet'
+import { saveUpdate } from './native/channel'
+import { UpdatePanel } from '@/features/update/UpdatePanel'
 import { BottomNavigation } from './navigation/BottomNavigation'
 import { useNavigation } from './navigation/useNavigation'
 import { Lobby } from './lobby/Lobby'
@@ -27,6 +29,7 @@ export default function AndroidApp({ children }: { children: ReactNode }) {
   return (
     <DialogMountContext.Provider value={mountSheet}>
       <div className="androidApp">
+        <UpdatePanel notice hidden={page === 'settings'} saveUpdate={saveUpdate} />
         <StatusLine message={warning} clear={dismissWarning} />
         <div ref={stage} className="mStage">
           <section className="mScroll mHome" hidden={!homeVisible} aria-label="组网">

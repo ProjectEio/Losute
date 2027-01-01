@@ -7,6 +7,8 @@ import { Confirm } from '@/shared/ui/Dialog'
 import { Title } from '../ui/Title'
 import { Login } from './Login'
 import { ModePicker } from './ModePicker'
+import { saveUpdate } from '../native/channel'
+import { UpdatePanel } from '@/features/update/UpdatePanel'
 
 export function Preferences() {
   const { state, editProfile, busy, quit } = useControls()
@@ -38,6 +40,7 @@ export function Preferences() {
       <div className="mPanel">
         <Login settings />
       </div>
+      <UpdatePanel saveUpdate={saveUpdate} />
       <button className="mExit" onClick={() => ask(true)} disabled={busy}>
         <Power />
         退出 Losute

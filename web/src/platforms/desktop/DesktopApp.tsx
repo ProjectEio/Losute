@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Power, Settings2, UsersRound } from 'lucide-react'
 import { useControls } from '@/core/dashboard/controls'
+import { UpdatePanel } from '@/features/update/UpdatePanel'
 import { StatusLine } from '@/shared/ui/StatusLine'
 import { Confirm } from '@/shared/ui/Dialog'
 import { usePage } from './usePage'
@@ -42,6 +43,7 @@ export default function DesktopApp({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main className="shell">
+        {page !== 'settings' && <UpdatePanel notice />}
         <StatusLine message={warning} clear={dismissWarning} />
         {page === 'settings' ? (
           <Preferences />

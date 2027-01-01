@@ -30,7 +30,22 @@ export function createClient(key: string) {
       body: JSON.stringify(data),
     })
   }
-  return { snapshot, avatar, post }
+  async function update(action: 'check' | 'download') {
+    const result = await request('update/' + action, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: '{}',
+    })
+    if (result.status === 204) return
+    if (result.headers.get('content-type') !== 'application/zip') throw Error('下载文件无效')
+    const url = URL.createObjectURL(await result.blob())
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = 'Losute-Windows-amd64.zip'
+    anchor.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000)
+  }
+  return { snapshot, avatar, post, update }
 }
 
 export type Client = ReturnType<typeof createClient>

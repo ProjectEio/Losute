@@ -145,6 +145,9 @@ final class DashboardBridge {
     private String dispatch(JSONObject request) throws JSONException {
         String text = request.optString("text");
         switch (request.getString("action")) {
+            case "saveUpdate":
+                UpdateExport.choose(activity);
+                return "ok";
             case "paste":
                 return readInvitation();
             case "copy":

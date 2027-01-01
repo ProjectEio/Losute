@@ -83,7 +83,11 @@ try {
     $packages = @('./cmd/...', './internal/...', './pkg/...', './web')
     go vet @packages
     go test -count=1 @packages
-    go build -trimpath -ldflags '-s -w -H=windowsgui' -o bin/losute.exe ./cmd/losute
+    $link = '-s -w -H=windowsgui'
+    if ($env:GITHUB_REF_NAME -cmatch '^v([0-9]+\.[0-9]+\.[0-9]+)$') {
+        $link += " -X losute/internal/update.Version=$($Matches[1])"
+    }
+    go build -trimpath -ldflags $link -o bin/losute.exe ./cmd/losute
 
     $env:LOSUTE_VERIFY_APP = Join-Path $PSScriptRoot 'bin/losute.exe'
     go test ./internal/desktop -count=1 -run '^TestPackagedApp$' -v

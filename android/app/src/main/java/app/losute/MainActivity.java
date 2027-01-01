@@ -228,6 +228,9 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == UpdateExport.REQUEST && result == RESULT_OK && data != null) {
+            UpdateExport.save(this, data.getData());
+        }
         if (code == VPN && permission != null) {
             Core.Pending request = permission;
             permission = null;

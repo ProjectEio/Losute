@@ -5,10 +5,12 @@ import (
 	"sync"
 
 	"losute/internal/direct"
+	"losute/internal/update"
 	"losute/pkg/tunnel"
 )
 
 type app struct {
+	updates                     *update.Client
 	mobile                      *Mobile
 	cancelRoom                  context.CancelFunc
 	windowsName                 string

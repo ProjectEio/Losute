@@ -1,0 +1,47 @@
+.updatePanel {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: white;
+  margin-block: 14px;
+}
+.updatePanel > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.updatePanel small {
+  display: block;
+  color: var(--muted);
+}
+.updatePanel button:not(.icon) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--light);
+  color: var(--blue);
+  font-size: 13px;
+  padding-inline: 10px;
+}
+.updatePanel svg {
+  width: 16px;
+  height: 16px;
+}
+.updateNotice {
+  background: #f6fbff;
+  border-color: #bfdef4;
+}
+.androidApp > .updateNotice {
+  margin: calc(var(--inset-top, 0px) + 6px) 10px 0;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+@media (max-width: 365px) {
+  .updatePanel button:not(.icon) svg {
+    display: none;
+  }
+}

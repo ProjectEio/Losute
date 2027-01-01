@@ -61,6 +61,7 @@ export function useDashboard(client: Client) {
     controls: {
       actions,
       avatar: client.avatar,
+      update: client.update,
       refresh,
       quit,
       clearError,

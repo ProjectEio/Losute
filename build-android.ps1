@@ -29,6 +29,7 @@ $clang = (Resolve-Path -LiteralPath (Join-Path $Ndk 'toolchains/llvm/prebuilt/wi
 $target = 'arm64-v8a'
 # Pion uses anet's Android interface enumeration, which requires -checklinkname=0.
 $link = '-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384'
+if ($ReleaseVersion) { $link += " -X losute/internal/update.Version=$ReleaseVersion" }
 . (Join-Path $PSScriptRoot 'scripts/notices.ps1')
 
 function Test-LosuteUsb([string]$Package, [string]$Filter) {
