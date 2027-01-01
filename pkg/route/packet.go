@@ -11,12 +11,14 @@ import (
 // Large datagrams use the existing erasure-code reassembly window even
 // without parity. The outer packet size stays below IPv6's minimum MTU.
 const MaxPayload = 1500 - 20 + 2
-const maxShardBytes = 1153
-const maxWirePayload = MaxPayload + maxRelayOverhead
-const header = 13 // sequence, original size, K, M, shard index
-var ErrFrame = errors.New("invalid datagram or no direct path")
+const (
+	header         = 13 // sequence, original size, K, M, shard index
+	maxShardBytes  = 1153
+	maxShards      = 6 // Up to six data shards and six parity shards per packet.
+	maxWirePayload = MaxPayload + maxRelayOverhead
+)
 
-const maxShards = 6 // Up to six data shards and six parity shards per packet.
+var ErrFrame = errors.New("invalid datagram or no direct path")
 
 // The encoder and decoder share these read-only matrices.
 var coders = func() [maxShards + 1][maxShards + 1]*fec.RSCoder {

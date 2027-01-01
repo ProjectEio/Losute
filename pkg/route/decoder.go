@@ -20,8 +20,10 @@ type block struct {
 }
 
 // Push consumes a frame and returns a complete datagram at most once.
-// Reject malformed frames before they can advance the replay window.
+// A single shard or duplicate can borrow the input frame. Reassembled
+// packets own their data and remain valid when their window slot is reused.
 func (d *Decoder) Push(frame []byte) ([]byte, int) {
+	// Validate the entire frame before advancing the replay window.
 	if len(frame) <= header || len(frame) > header+maxShardBytes {
 		return nil, 0
 	}
