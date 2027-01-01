@@ -24,15 +24,16 @@ import (
 )
 
 type Device struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	link     *channel.Endpoint
-	net      *stack.Stack
-	mtu      int
-	mu       sync.Mutex
-	ip       netip.Addr
-	incoming map[*incoming]struct{}
-	workers  sync.WaitGroup
+	ctx       context.Context
+	cancel    context.CancelFunc
+	link      *channel.Endpoint
+	net       *stack.Stack
+	mtu       int
+	mu        sync.Mutex
+	ip        netip.Addr
+	incoming  map[*incoming]struct{}
+	listeners map[uint16]*listener
+	workers   sync.WaitGroup
 }
 
 func Open(parent context.Context, ep vnet.Endpoint, mtu int) (vnet.Device, error) {
@@ -119,6 +120,11 @@ func (d *Device) Close() {
 func (d *Device) DropPeer(slot byte) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	for _, l := range d.listeners {
+		if l.destination.Addr().As4()[3] == slot {
+			l.stop()
+		}
+	}
 	for f := range d.incoming {
 		if f.slot == slot {
 			f.cancel()
@@ -127,6 +133,9 @@ func (d *Device) DropPeer(slot byte) {
 }
 
 func (d *Device) clear() {
+	for _, l := range d.listeners {
+		l.stop()
+	}
 	for f := range d.incoming {
 		f.cancel()
 	}

@@ -25,6 +25,12 @@ func (s *Session) Status() Status {
 	}
 	if d := s.lan.device; d != nil && d.mapper != nil {
 		v.ActiveServices = d.mapper.Active()
+		v.Shares = d.mapper.Shares()
+		if len(v.Shares) > 0 {
+			for _, subnet := range s.localNetworks() {
+				v.LocalIPs = append(v.LocalIPs, subnet.Addr().String())
+			}
+		}
 	}
 	// The switch index already gives a stable numeric IP order.
 	space := s.viewSpace()

@@ -10,12 +10,15 @@ import (
 
 	"losute/internal/desktop"
 	"losute/internal/direct"
+	"losute/internal/loopback"
 	"losute/internal/profile"
 	"losute/pkg/tunnel"
 )
 
 type roomRequest struct {
 	Action, Name, Text, Code, PeerID string
+	ListenPort, TargetPort           uint16
+	Protocol                         string
 	Provider                         tunnel.Provider
 }
 
@@ -53,6 +56,14 @@ func (a *app) roomAction(r *http.Request) error {
 		}
 	}
 	switch req.Action {
+	case "open_port", "close_port":
+		if a.mobile == nil {
+			return errors.New("仅 Android 支持局域网端口映射")
+		}
+		if req.Action == "close_port" {
+			return room.ClosePort(req.PeerID, req.ListenPort)
+		}
+		return room.OpenPort(loopback.Share{PeerID: req.PeerID, ListenPort: req.ListenPort, TargetPort: req.TargetPort, Protocol: req.Protocol})
 	case "send":
 		return room.SendMessage(req.PeerID, req.Text)
 	case "invite":

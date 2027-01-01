@@ -5,6 +5,7 @@
 @import './network/identity.css';
 @import './members/members.css';
 @import './network/peer.css';
+@import './network/ports.css';
 @import './network/statistics.css';
 @import './messages/messages.css';
 @import './ui/choices.css';

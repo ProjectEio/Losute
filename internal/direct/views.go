@@ -1,6 +1,9 @@
 package direct
 
-import "losute/pkg/route"
+import (
+	"losute/internal/loopback"
+	"losute/pkg/route"
+)
 
 // HopView describes the link arriving at ID. A relayed path includes the
 // destination, so its length is also the number of links traversed.
@@ -32,6 +35,8 @@ type Message struct {
 	Mine                       bool
 }
 type Status struct {
+	Shares                            []loopback.Share `json:",omitempty"`
+	LocalIPs                          []string         `json:",omitempty"`
 	Network                           NetworkView
 	LAN                               LANView
 	UplinkGuard                       bool

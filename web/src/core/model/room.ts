@@ -39,7 +39,17 @@ export type Message = {
   Time: number
   Mine: boolean
 }
+export type PortProtocol = 'both' | 'tcp' | 'udp'
+export type PortShare = {
+  PeerID: string
+  ListenPort: number
+  TargetPort: number
+  Protocol: PortProtocol
+}
+
 export type Room = {
+  Shares?: PortShare[]
+  LocalIPs?: string[]
   LAN: {
     Adapter: string
     AdapterError: string

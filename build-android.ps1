@@ -125,12 +125,12 @@ try {
         Test-LosuteUsb 'traversal' '^Test.*$'
         Test-LosuteUsb 'tcpopen' '^Test.*$'
         Test-LosuteUsb 'vnet' '^(Test.*|FuzzRoomPacket)$'
-        Test-LosuteUsb 'app' '^(TestAllServicesOnVirtualIP|TestMobileNetworkLifecycle|TestInvitationFailureKeepsNetwork)$'
+        Test-LosuteUsb 'app' '^(TestAllServicesOnVirtualIP|TestMobilePortAction|TestMobileNetworkLifecycle|TestInvitationFailureKeepsNetwork)$'
         $directTests = @(
             'TCP.*', 'Network.*', 'PairedUDP.*', 'LoopbackNetwork', 'LoopbackMultipleMembers',
             'MessageDirection', 'MessageHistory', 'VNetOverICE', 'GenericIPNetwork',
             'WriterHandoff.*', 'Handoff.*', 'FirstPacketAfterIdle.*', 'LateHeartbeat.*', 'Live.*PayloadBlackhole',
-            'ReceiveReady', 'DeviceFairness', 'DeviceQueueBoundAndLease', 'DeviceWriterBackpressure', 'PacedBurstUsesFeedbackWindow',
+            'LANPort.*', 'ReceiveReady', 'DeviceFairness', 'DeviceQueueBoundAndLease', 'DeviceWriterBackpressure', 'PacedBurstUsesFeedbackWindow',
             'FirstPongResumesIdleWriter', 'RepeatedProfileStillAcceptsChanges', 'RosterPreservesNewLettersOnly'
         )
         Test-LosuteUsb 'direct' ('^Test(' + ($directTests -join '|') + ')$')

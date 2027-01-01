@@ -23,6 +23,7 @@ type Link struct {
 // Inventory is local-only, including its addresses and device names. An
 // unavailable routing API must not turn into a negative connectivity result.
 type Inventory struct {
+	LAN         []netip.Prefix // Local interface addresses with their on-link prefix lengths.
 	Links       []Link
 	RoutesKnown bool
 }
@@ -43,6 +44,7 @@ type Summary struct {
 
 type Snapshot struct {
 	Summary
+	LAN   []netip.Prefix
 	links []Link
 }
 
@@ -61,7 +63,7 @@ func Capture(source Source) Snapshot {
 }
 
 func summarize(raw Inventory) Snapshot {
-	s := Snapshot{Summary: Summary{Known: true, RoutesKnown: raw.RoutesKnown}}
+	s := Snapshot{LAN: raw.LAN, Summary: Summary{Known: true, RoutesKnown: raw.RoutesKnown}}
 	for _, link := range raw.Links {
 		if strings.HasPrefix(strings.ToLower(link.Name), "losute-") {
 			continue
@@ -134,7 +136,7 @@ func unique(input []netip.Addr, gateway bool) []netip.Addr {
 // Equal includes private addresses so a handover between two networks with
 // the same number of routes still invalidates observations on old sockets.
 func (s Snapshot) Equal(other Snapshot) bool {
-	return s.Summary == other.Summary && slices.EqualFunc(s.links, other.links, func(a, b Link) bool {
+	return s.Summary == other.Summary && slices.Equal(s.LAN, other.LAN) && slices.EqualFunc(s.links, other.links, func(a, b Link) bool {
 		return a.Name == b.Name && a.Default4 == b.Default4 && a.Default6 == b.Default6 &&
 			a.DHCPv4 == b.DHCPv4 && a.Server4 == b.Server4 && a.Server6 == b.Server6 &&
 			slices.Equal(a.Addresses, b.Addresses) && slices.Equal(a.Gateways, b.Gateways)

@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { AuthProvider } from '../model/dashboard'
-import type { InviteProvider } from '../model/room'
+import type { InviteProvider, PortShare } from '../model/room'
 import type { PreferenceChange, Requests } from '../api/requests'
 
 type Report = (message: string) => void
@@ -33,6 +33,10 @@ export function useActions(submit: Submit, setPreference: (change: PreferenceCha
         submit('room', { Action: 'invite', Provider: provider }, report),
       closeInvite: (report?: Report) => submit('room', { Action: 'close_invite' }, report),
       leave: () => submit('room', { Action: 'leave' }),
+      openPort: (share: PortShare, report: Report) =>
+        submit('room', { Action: 'open_port', ...share }, report),
+      closePort: (share: PortShare, report: Report) =>
+        submit('room', { Action: 'close_port', PeerID: share.PeerID, ListenPort: share.ListenPort }, report),
       send: (text: string, id: string) => submit('room', { Action: 'send', Text: text, PeerID: id }),
     }),
     [submit, setPreference],

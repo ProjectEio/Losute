@@ -101,6 +101,10 @@ func TestCellularAndIncompleteObservation(t *testing.T) {
 	if !s.IPv4.DefaultRoute || !s.IPv6.DefaultRoute || s.IPv4.Gateways != 0 || s.DHCPGateways != 0 {
 		t.Fatal(s.Summary)
 	}
+	inv, err := FromAndroid([]byte(`{"Links":[],"LAN":["192.168.43.1/24"]}`))
+	if err != nil || len(inv.LAN) != 1 || inv.LAN[0].String() != "192.168.43.1/24" || summarize(inv).Equal(summarize(Inventory{})) {
+		t.Fatal("hotspot address missing from local network snapshot", inv, err)
+	}
 	if _, err := FromAndroid([]byte("not JSON")); err == nil {
 		t.Fatal("malformed Android snapshot accepted")
 	}

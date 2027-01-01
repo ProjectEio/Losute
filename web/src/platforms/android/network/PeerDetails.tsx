@@ -4,6 +4,7 @@ import type { Room } from '@/core/model/room'
 import { Avatar } from '@/features/profile/Avatar'
 import { connectionLabel, reachable } from '@/features/members/peers'
 import { Inspector } from '@/features/diagnostics/Inspector'
+import { PortSharing } from './PortSharing'
 import { Title } from '../ui/Title'
 import { CopyButton } from '../ui/CopyButton'
 
@@ -35,6 +36,7 @@ export function PeerDetails({
             消息
           </button>
         </div>
+        {room.Access === 'mapping' && <PortSharing key={peer.ID} room={room} peer={peer} />}
         <div className="mSectionTitle">
           <h2>连接路径</h2>
           <span className={reachable(peer) ? 'good' : ''}>{connectionLabel(peer)}</span>

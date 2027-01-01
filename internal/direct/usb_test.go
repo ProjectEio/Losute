@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+	"losute/internal/loopback"
 	"losute/pkg/tunnel"
 )
 
@@ -189,8 +190,25 @@ func checkUSBServices(t *testing.T, s *Session) {
 
 func checkMappedServices(t *testing.T, s *Session, peer PeerView, transport string) {
 	t.Helper()
+	dial := func(protocol string) (net.Conn, error) {
+		return dialMember(t, s, peer.IP, protocol, usbService)
+	}
+	if runtime.GOOS == "android" && transport == "USB ICE" {
+		// Exercise the actual wildcard listeners and the virtual member link
+		// without requiring Wi-Fi or putting any traffic on the cellular LAN.
+		rule := loopback.Share{PeerID: peer.ID, ListenPort: freeLANPort(t), TargetPort: usbService, Protocol: "both"}
+		if err := s.OpenPort(rule); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.ClosePort(peer.ID, rule.ListenPort) }()
+		address := "127.0.0.1:" + strconv.Itoa(int(rule.ListenPort))
+		transport += " via Android 0.0.0.0"
+		dial = func(protocol string) (net.Conn, error) {
+			return net.DialTimeout(protocol+"4", address, 4*time.Second)
+		}
+	}
 	for _, protocol := range []string{"tcp", "udp"} {
-		c, err := dialMember(t, s, peer.IP, protocol, usbService)
+		c, err := dial(protocol)
 		if err != nil {
 			t.Fatal(err)
 		}

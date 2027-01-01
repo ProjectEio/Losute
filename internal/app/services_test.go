@@ -2,12 +2,14 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,5 +101,52 @@ func TestAllServicesOnVirtualIP(t *testing.T) {
 		if res.StatusCode != tc.want {
 			t.Errorf("%s %s got %d want %d", tc.method, tc.path, res.StatusCode, tc.want)
 		}
+	}
+}
+
+func TestMobilePortAction(t *testing.T) {
+	opts := direct.Options{Name: "phone", Access: direct.Mapping, LoopbackOnly: true, Networks: []ice.NetworkType{ice.NetworkTypeUDP4}}
+	session, err := direct.Host(t.Context(), opts, tunnel.ProviderLocal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	opts.Name = "target"
+	invitation, err := direct.ParseInvitation(session.Status().Code, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := invitation.Join(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	end := time.Now().Add(5 * time.Second)
+	for len(session.Status().Peers) == 0 {
+		if time.Now().After(end) {
+			t.Fatal("member missing")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	a := app{ctx: t.Context(), room: session}
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4zero})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	post := func(action string) error {
+		body := fmt.Sprintf(`{"Action":%q,"PeerID":%q,"ListenPort":%d,"TargetPort":8080,"Protocol":"tcp"}`, action, target.Status().ID, port)
+		return a.roomAction(httptest.NewRequest("POST", "/api/room", strings.NewReader(body)))
+	}
+	if post("open_port") == nil {
+		t.Fatal("desktop accepted Android-only listener")
+	}
+	a.mobile = &Mobile{}
+	if err := post("open_port"); err != nil || len(session.Status().Shares) != 1 {
+		t.Fatal("open", err)
+	}
+	if err := post("close_port"); err != nil || len(session.Status().Shares) != 0 {
+		t.Fatal("close", err)
 	}
 }

@@ -3,6 +3,61 @@ import { test } from 'node:test'
 import { invite, member, message, network, withDiscovery } from './support/fixtures.mjs'
 import { attachBridge, open } from './support/dashboard.mjs'
 
+test('Android publishes a member port on the LAN and closes it from the room', async (t) => {
+  const { page, tap, button, posts, back } = await open(t, network(), {
+    viewport: { width: 320, height: 560 },
+    respond({ body, state }) {
+      if (body?.Action === 'open_port') {
+        state.Room.Shares = [body]
+        state.Room.LocalIPs = ['192.168.43.1']
+      }
+      if (body?.Action === 'close_port') state.Room.Shares = []
+    },
+  })
+  await page.locator('.mMember').first().tap()
+  await page.locator('.mPortToggle').tap()
+  await page.getByLabel('成员端口').fill('65536')
+  assert.ok(await button('开启映射').isDisabled())
+  await page.getByLabel('成员端口').fill('8080')
+  await page.getByLabel('手机端口').fill('18080')
+  assert.equal(await page.locator('.mPortSharing').evaluate((e) => e.scrollWidth <= e.clientWidth), true)
+  await tap('开启映射')
+  await button('复制电脑连接地址 192.168.43.1:18080').waitFor()
+  assert.deepEqual(posts.at(-1).body, {
+    Action: 'open_port',
+    PeerID: '2',
+    TargetPort: 8080,
+    ListenPort: 18080,
+    Protocol: 'both',
+  })
+  await back()
+  await page.locator('.mSharedLink').tap()
+  await tap('关闭映射 18080')
+  await page.locator('.mSharedPort').waitFor({ state: 'hidden' })
+  assert.deepEqual(posts.at(-1).body, { Action: 'close_port', PeerID: '2', ListenPort: 18080 })
+  await page.locator('.mPortToggle').tap()
+  await page.getByLabel('成员端口').fill('9000')
+  await tap('UDP')
+  await tap('开启映射')
+  await button('关闭映射 9000').waitFor()
+  assert.deepEqual(posts.at(-1).body, {
+    Action: 'open_port',
+    PeerID: '2',
+    TargetPort: 9000,
+    ListenPort: 9000,
+    Protocol: 'udp',
+  })
+})
+
+test('Android VPN member details do not offer LAN listeners', async (t) => {
+  const room = network()
+  room.Access = 'system'
+  const { page } = await open(t, room)
+  await page.locator('.mMember').first().tap()
+  await page.locator('.mPeerCard').waitFor()
+  assert.equal(await page.locator('.mPortSharing').count(), 0)
+})
+
 test('Android launcher keeps actions reachable in portrait, landscape and compact windows', async (t) => {
   const { page, tap, back, notify } = await open(t)
   for (const [width, height] of [

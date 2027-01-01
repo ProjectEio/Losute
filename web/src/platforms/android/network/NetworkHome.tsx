@@ -37,6 +37,14 @@ export function NetworkHome({
         </button>
       </Title>
       <IdentityCard room={room} invite={() => show('invite')} leave={() => show('leave')} />
+      {room.Shares?.map((rule) => (
+        <button className="mSharedLink" key={rule.ListenPort} onClick={() => inspect(rule.PeerID)}>
+          <span>局域网 · {rule.ListenPort}</span>
+          <b>
+            {peers.find((p) => p.ID === rule.PeerID)?.Name} · {rule.TargetPort}
+          </b>
+        </button>
+      ))}
       <StatusLine message={networkWarning(room)} />
       {room.InviteError && (
         <div className="warning" role="alert">

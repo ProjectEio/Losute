@@ -1,0 +1,121 @@
+.androidApp .mPortSharing {
+  margin-top: 14px;
+  padding: 4px 15px;
+}
+.androidApp .mPortToggle {
+  padding: 0;
+  width: 100%;
+  background: none;
+  border: 0;
+  color: var(--ink);
+  gap: 9px;
+}
+.mPortToggle b {
+  flex: 1;
+  text-align: start;
+  font-size: 15px;
+}
+.mPortToggle svg:first-child {
+  color: var(--blue);
+}
+.mPortSharing form {
+  display: grid;
+  gap: 12px;
+  padding-block: 10px 12px;
+}
+.mPortSharing p {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.mPortSharing > p {
+  margin: 4px 0 10px;
+}
+.mPortSharing p[role='alert'] {
+  color: #a82b43;
+}
+.mPortInputs,
+.mPortProtocols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.mPortInputs input {
+  min-width: 0;
+  width: 100%;
+  min-height: 46px;
+  font-size: 16px;
+  padding: 0 10px;
+  border-radius: 14px;
+  border: var(--rule);
+  background: #fff;
+}
+.mPortInputs input::placeholder {
+  font-size: 13px;
+}
+.mPortProtocols {
+  grid-template-columns: 1.55fr 1fr 1fr;
+  gap: 4px;
+  border-radius: 16px;
+  background: var(--light);
+  padding: 4px;
+}
+.androidApp .mPortProtocols button {
+  font-size: 13px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 12px;
+  color: var(--muted);
+  background: none;
+}
+.mPortProtocols button[aria-pressed='true'] {
+  background: white;
+  color: var(--blue);
+  box-shadow: var(--shadow);
+}
+.mSharedPort {
+  border-top: 1px solid var(--line);
+}
+.mSharedPort > div,
+.androidApp .mSharedLink {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.mSharedPort .bare {
+  color: #a82b43;
+  padding: 0;
+  gap: 3px;
+  font-size: 13px;
+}
+.mSharedPort .bare svg {
+  width: 15px;
+}
+.androidApp .mSharedPort .mCopy {
+  width: 100%;
+  gap: 6px;
+  color: var(--blue);
+}
+.mSharedPort code {
+  font:
+    620 16px Inter,
+    sans-serif;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.androidApp .mSharedLink {
+  margin-top: 10px;
+  width: 100%;
+  padding: 8px 14px;
+  background: var(--light);
+}
+.mSharedLink span {
+  flex: none;
+}
+.mSharedLink b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

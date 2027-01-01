@@ -33,9 +33,14 @@ func (d *Device) forwardServices() {
 	d.net.SetTransportProtocolHandler(udp.ProtocolNumber, u.HandlePacket)
 }
 
-func (d *Device) admit(id stack.TransportEndpointID) *incoming {
+func (d *Device) admit(id stack.TransportEndpointID, protocol string) *incoming {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	// Two members can publish the same port back to each other. Never
+	// feed a virtual request back into our own wildcard listener.
+	if l := d.listeners[id.Local.Port()]; l != nil && (l.Protocol == "both" || l.Protocol == protocol) {
+		return nil
+	}
 	remote := id.Remote.Addr()
 	if d.ctx.Err() != nil || len(d.incoming) >= maxIncoming || id.Local.Addr() != d.ip ||
 		!validPeer(d.ip, remote, id.Local.Port()) {
@@ -65,7 +70,7 @@ func (f *incoming) dial(protocol string, port uint16) (net.Conn, error) {
 // Refuse a closed destination before acknowledging the virtual connection.
 func (d *Device) acceptTCP(r *tcp.ForwarderRequest) {
 	id := r.ID()
-	f := d.admit(id)
+	f := d.admit(id, "tcp")
 	if f == nil {
 		r.Complete(d.ctx.Err() == nil)
 		return
@@ -96,7 +101,7 @@ func (d *Device) acceptTCP(r *tcp.ForwarderRequest) {
 // use one socket. The first datagram is queued by CreateEndpoint.
 func (d *Device) acceptUDP(r *udp.ForwarderRequest) bool {
 	id := r.ID()
-	f := d.admit(id)
+	f := d.admit(id, "udp")
 	if f == nil {
 		return false
 	}
