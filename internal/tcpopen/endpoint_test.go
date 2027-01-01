@@ -83,7 +83,7 @@ func TestRetryEndpointContinuesAfterInterruptedHandshake(t *testing.T) {
 	defer ln.Close()
 	served := make(chan error, 1)
 	go func() {
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			c, err := ln.AcceptTCP()
 			if err != nil {
 				served <- err

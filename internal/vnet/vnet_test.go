@@ -63,7 +63,7 @@ func TestRebuild(t *testing.T) {
 
 func TestAddressIsolation(t *testing.T) {
 	raw := b.Build(make([]byte, 1500), 2, false, datagram(32900, []byte("discovery")))
-	for i := range len(raw) {
+	for i := range raw {
 		if _, s := a.Parse(bytes.Clone(raw[:i])); s != nil {
 			t.Fatal("truncated packet", i)
 		}

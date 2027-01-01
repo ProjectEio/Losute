@@ -66,3 +66,16 @@ func TestDesktopLifecycle(t *testing.T) {
 		t.Fatal("tray window leaked")
 	}
 }
+
+func TestCopyUTF16KeepsWholeCharacters(t *testing.T) {
+	var short [3]uint16
+	copyUTF16(short[:], "A😀B")
+	if short != [3]uint16{'A', 0, 0} {
+		t.Fatalf("split surrogate pair: %x", short)
+	}
+	var exact [4]uint16
+	copyUTF16(exact[:], "A😀B")
+	if exact != [4]uint16{'A', 0xd83d, 0xde00, 0} {
+		t.Fatalf("truncated complete pair: %x", exact)
+	}
+}

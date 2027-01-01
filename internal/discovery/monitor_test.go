@@ -33,7 +33,7 @@ func TestWatchUDPRecheckAndCancellation(t *testing.T) {
 			go func() {
 				defer close(serviceDone)
 				var buf [512]byte
-				for round := 0; round < 2; round++ {
+				for round := range 2 {
 					n, src, err := srv.ReadFromUDP(buf[:])
 					if err != nil {
 						return
@@ -73,7 +73,7 @@ func TestWatchUDPRecheckAndCancellation(t *testing.T) {
 				defer close(stopped)
 				pool.WatchUDP(ctx, m, func(view stun.MappingView) { updates <- view })
 			}()
-			for round := 0; round < 2; round++ {
+			for round := range 2 {
 				select {
 				case <-ctx.Done():
 					t.Fatal("monitor ignored recheck")

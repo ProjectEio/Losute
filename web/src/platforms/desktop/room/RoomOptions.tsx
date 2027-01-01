@@ -1,4 +1,5 @@
 import type { Room } from '@/core/model/room'
+import { invitationLabel } from '@/features/invitations/providers'
 import { useInvitation } from '@/features/invitations/useInvitation'
 import { Dialog } from '@/shared/ui/Dialog'
 import { DevLogin } from '../settings/DevLogin'
@@ -48,7 +49,7 @@ export function RoomOptions({
             取消
           </button>
           <button className="primary" disabled={busy || needLogin}>
-            {busy ? '应用中…' : !r.Code ? '生成邀请码' : invite ? '重新生成邀请码' : '完成'}
+            {busy ? '应用中…' : invitationLabel(r, invite)}
           </button>
         </footer>
       </form>

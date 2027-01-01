@@ -18,7 +18,7 @@ function recentSummary(recent: RecentSession, android: boolean) {
 }
 
 export function useLobby() {
-  const { actions, state, busy: dashboardBusy } = useControls()
+  const { actions, state } = useControls()
   const recent = state.Recent
   const [joining, join] = useState(false)
   const [name, rename] = useState(state.Profile.Name)
@@ -29,54 +29,15 @@ export function useLobby() {
   }
   const provider: InviteProvider = 'devtunnel'
   const [code, fill] = useState('')
-  const [error, report] = useState('')
-  const [pending, setPending] = useState<'enter' | 'recover' | null>(null)
-  const busy = dashboardBusy || pending !== null
-  const attempted = useRef<number | null>(null)
+  const { error, report, pending, busy, connect } = useLobbyConnection(code, provider)
   const nicknameField = useRef<HTMLInputElement>(null)
   const inviteField = useRef<HTMLInputElement>(null)
   const login = !joining && requiresLogin(provider, state.Login.Connected)
-
-  // Only one automatic attempt per saved session, even if polling repeats it.
-  useEffect(() => {
-    if (!recent?.Active || busy || attempted.current === recent.UpdatedAt) return
-    attempted.current = recent.UpdatedAt
-    let active = true
-    void Promise.resolve().then(() => {
-      if (!active) return
-      setPending('recover')
-      report('')
-      return actions.reconnect(state.Profile.Name, report).finally(() => setPending(null))
-    })
-    return () => {
-      active = false
-    }
-  }, [actions, busy, recent, state.Profile.Name])
 
   function change<T>(set: (value: T) => void) {
     return (value: T) => {
       report('')
       set(value)
-    }
-  }
-
-  async function connect(action: 'host' | 'join' | 'reconnect', nickname: string) {
-    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
-    report('')
-    setPending(action === 'reconnect' ? 'recover' : 'enter')
-    try {
-      if (nickname !== state.Profile.Name) {
-        const saved = await actions.saveProfile(
-          { nickname: nicknameForSettings(state.Profile, nickname) },
-          report,
-        )
-        if (!saved) return
-      }
-      if (action === 'reconnect') await actions.reconnect(nickname, report)
-      else if (action === 'join') await actions.join(nickname, code.trim(), report)
-      else await actions.host(nickname, provider, report)
-    } finally {
-      setPending(null)
     }
   }
 
@@ -117,7 +78,6 @@ export function useLobby() {
     name,
     rename: change<string>(rename),
     nicknameField,
-    provider,
     code,
     fill: change<string>(fill),
     inviteField,
@@ -132,4 +92,51 @@ export function useLobby() {
     error,
     report,
   }
+}
+
+function useLobbyConnection(code: string, provider: InviteProvider) {
+  const { actions, state, busy: dashboardBusy } = useControls()
+  const recent = state.Recent
+  const [error, report] = useState('')
+  const [pending, setPending] = useState<'enter' | 'recover' | null>(null)
+  const busy = dashboardBusy || pending !== null
+  const attempted = useRef<number | null>(null)
+
+  // Only one automatic attempt per saved session, even if polling repeats it.
+  useEffect(() => {
+    if (!recent?.Active || busy || attempted.current === recent.UpdatedAt) return
+    let active = true
+    void Promise.resolve().then(() => {
+      if (!active) return
+      attempted.current = recent.UpdatedAt
+      setPending('recover')
+      report('')
+      return actions.reconnect(state.Profile.Name, report).finally(() => setPending(null))
+    })
+    return () => {
+      active = false
+    }
+  }, [actions, busy, recent, state.Profile.Name])
+
+  async function connect(action: 'host' | 'join' | 'reconnect', nickname: string) {
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur()
+    report('')
+    setPending(action === 'reconnect' ? 'recover' : 'enter')
+    try {
+      if (nickname !== state.Profile.Name) {
+        const saved = await actions.saveProfile(
+          { nickname: nicknameForSettings(state.Profile, nickname) },
+          report,
+        )
+        if (!saved) return
+      }
+      if (action === 'reconnect') await actions.reconnect(nickname, report)
+      else if (action === 'join') await actions.join(nickname, code.trim(), report)
+      else await actions.host(nickname, provider, report)
+    } finally {
+      setPending(null)
+    }
+  }
+
+  return { error, report, pending, busy, connect }
 }

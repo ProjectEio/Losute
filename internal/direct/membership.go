@@ -58,21 +58,9 @@ func (s *Session) reconcile(self record, changes map[string]member, full bool) [
 			p.dirty++
 			s.wake.send()
 		}
-		if p.slot != m.slot || p.MAC != m.MAC || p.absent {
+		if p.updateMember(m) {
 			rebuild = true
 		}
-		p.Name = m.Name
-		if !m.card.AvatarSet && p.order == m.order {
-			m.card.Avatar, m.card.AvatarSet = p.card.Avatar, p.card.AvatarSet
-		} else {
-			p.AvatarVersion++
-			p.avatar = m.avatar
-			p.HasAvatar = len(p.avatar) > 0
-		}
-		p.card = m.card
-		p.absent = false
-		p.slot, p.order = m.slot, m.order
-		p.MAC = m.MAC
 		if len(m.offers) > 0 {
 			s.activate(p)
 			s.consumeOffers(p, m.offers)
@@ -95,6 +83,24 @@ func (s *Session) reconcile(self record, changes map[string]member, full bool) [
 	s.refreshPressure(now)
 	s.reroute(now)
 	return events
+}
+
+// updateMember reports whether the virtual address index needs rebuilding.
+func (p *peer) updateMember(m member) bool {
+	reindex := p.slot != m.slot || p.MAC != m.MAC || p.absent
+	p.Name = m.Name
+	if !m.card.AvatarSet && p.order == m.order {
+		m.card.Avatar, m.card.AvatarSet = p.card.Avatar, p.card.AvatarSet
+	} else {
+		p.AvatarVersion++
+		p.avatar = m.avatar
+		p.HasAvatar = len(p.avatar) > 0
+	}
+	p.card = m.card
+	p.absent = false
+	p.slot, p.order = m.slot, m.order
+	p.MAC = m.MAC
+	return reindex
 }
 
 // A departure can reach us via another member before the direct goodbye,

@@ -34,7 +34,8 @@ try {
         $golangci = Resolve-GolangciLint
         $args = @('run')
         if ($Fix) { $args += '--fix' }
-        & $golangci @args './...'
+        # web/node_modules may itself contain Go sources. Only lint the embedded UI package.
+        & $golangci @args './cmd/...' './internal/...' './pkg/...' './web'
 
         $prevGOOS = $env:GOOS
         $prevGOARCH = $env:GOARCH
@@ -43,7 +44,7 @@ try {
             $env:GOOS = 'linux'
             $env:GOARCH = 'amd64'
             $env:CGO_ENABLED = '0'
-            & $golangci @args './internal/...' './pkg/...' './web/...'
+            & $golangci @args './internal/...' './pkg/...' './web'
         } finally {
             $env:GOOS = $prevGOOS
             $env:GOARCH = $prevGOARCH

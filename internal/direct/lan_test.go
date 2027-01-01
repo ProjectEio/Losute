@@ -191,7 +191,7 @@ func TestStormControl(t *testing.T) {
 	if got, _ := s.unpackGroup(p, frame(10001), now.Add(time.Second)); got == nil {
 		t.Fatal("rate recovery")
 	}
-	for n := 0; n < 43; n++ {
+	for n := range 43 {
 		b := make([]byte, n)
 		if n > 0 {
 			b[0] = groupRequest

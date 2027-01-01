@@ -124,15 +124,31 @@ func (a *app) enter(req roomRequest) error {
 			}
 		}
 	}()
+	if err := a.prepareAccess(&opts); err != nil {
+		return err
+	}
+	var room *direct.Session
+	if req.Action == "host" {
+		room, err = direct.Host(ctx, opts, req.Provider)
+	} else {
+		room, err = invitation.Join(ctx, opts)
+	}
+	if err != nil {
+		return err
+	}
+	a.publishRoom(room, req.savedSession(room))
+	joined = true
+	return nil
+}
+
+func (a *app) prepareAccess(opts *direct.Options) error {
+	notify := desktop.Notify
 	if a.mobile != nil {
 		if err := a.mobile.Prepare(opts.Access == direct.System); err != nil {
 			return err
 		}
 		opts.OpenDevice = a.mobile.OpenVPN
 		opts.NetworkSource = a.mobile.NetworkSource
-	}
-	notify := desktop.Notify
-	if a.mobile != nil {
 		notify = a.mobile.Notify
 	}
 	if notify != nil {
@@ -148,15 +164,10 @@ func (a *app) enter(req roomRequest) error {
 			notify(title, body)
 		}
 	}
-	var room *direct.Session
-	if req.Action == "host" {
-		room, err = direct.Host(ctx, opts, req.Provider)
-	} else {
-		room, err = invitation.Join(ctx, opts)
-	}
-	if err != nil {
-		return err
-	}
+	return nil
+}
+
+func (req roomRequest) savedSession(room *direct.Session) *savedSession {
 	status := room.Status()
 	rec := savedSession{RecentSession: RecentSession{
 		Action:    req.Action,
@@ -170,7 +181,5 @@ func (a *app) enter(req roomRequest) error {
 	} else {
 		rec.Code = strings.TrimSpace(req.Code)
 	}
-	a.publishRoom(room, &rec)
-	joined = true
-	return nil
+	return &rec
 }

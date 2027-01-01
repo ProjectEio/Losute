@@ -26,7 +26,7 @@ func TestMeshWireFormat(t *testing.T) {
 	d := exampleChanges()
 	for _, v := range []meshDelta{d, {Have: d.Beats}} {
 		raw := v.encode()
-		for n := 0; n < len(raw); n++ {
+		for n := range raw {
 			var bad meshDelta
 			if bad.decode(raw[:n], v.Have != nil) {
 				t.Fatal("accepted truncated transfer", n)

@@ -162,7 +162,7 @@ func TestLoopbackNetwork(t *testing.T) {
 		c.SetDeadline(time.Now().Add(5 * time.Second))
 		clients[i] = c
 	}
-	for j := 0; j < 2; j++ {
+	for j := range 2 {
 		var packets [len(clients)][]byte
 		for i, c := range clients {
 			packets[i] = bytes.Repeat([]byte{byte(1 + i + j)}, roomMTU-28-i)

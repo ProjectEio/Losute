@@ -13,13 +13,16 @@ linters:
     - gocritic
     - govet
     - ineffassign
+    - intrange
     - misspell
     - nilerr
+    - nilnesserr
     - nolintlint
     - staticcheck
     - unconvert
     - unparam
     - unused
+    - wastedassign
   settings:
     errcheck:
       exclude-functions:

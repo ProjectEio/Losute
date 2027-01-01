@@ -52,6 +52,12 @@ func compareRelayCandidates(a, b relayCandidate) int {
 	return cmp.Or(cmp.Compare(b.breadth, a.breadth), cmp.Compare(a.order, b.order), cmp.Compare(a.id, b.id))
 }
 
+func (best *relayCandidate) consider(candidate relayCandidate) {
+	if compareRelayCandidates(candidate, *best) < 0 {
+		*best = candidate
+	}
+}
+
 func (s *Session) connectRoom(self record) {
 	s.bootstrapSpare = ""
 	if len(s.peers) < meshSize {
@@ -184,18 +190,13 @@ func (s *Session) spareNeighbor(now time.Time) *peer {
 			continue
 		}
 		v := relayCandidate{p.ID, p.order, p.networks.breadth()}
-		if unreachable && compareRelayCandidates(v, uncovered) < 0 {
-			uncovered = v
+		if unreachable {
+			uncovered.consider(v)
 		}
-		if compareRelayCandidates(v, best) < 0 {
-			best = v
-		}
+		best.consider(v)
 	}
 	if s.book == nil {
-		if standby != nil {
-			return standby
-		}
-		return s.peers[best.id]
+		return cmp.Or(standby, s.peers[best.id])
 	}
 	// Two live volunteers may cover exactly the same side of a NAT
 	// partition. Target missing members first. Once all such pairs

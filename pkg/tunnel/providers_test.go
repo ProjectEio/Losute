@@ -7,10 +7,10 @@ import (
 
 func TestProviderOrigins(t *testing.T) {
 	for origin, want := range map[string]Provider{
-		"https://demo-8080.devtunnels.ms":                            ProviderDevTunnel,
-		"https://demo-8080.euw-1.devtunnels.ms":                      ProviderDevTunnel,
-		"https://" + strings.Repeat("s", 63) + ".devtunnels.ms":      ProviderDevTunnel,
-		"https://losute-demo-2030.use.devtunnels.ms":                 ProviderDevTunnel,
+		"https://demo-8080.devtunnels.ms":                       ProviderDevTunnel,
+		"https://demo-8080.euw-1.devtunnels.ms":                 ProviderDevTunnel,
+		"https://" + strings.Repeat("s", 63) + ".devtunnels.ms": ProviderDevTunnel,
+		"https://losute-demo-2030.use.devtunnels.ms":            ProviderDevTunnel,
 	} {
 		if got := PublicProvider(origin); got != want {
 			t.Errorf("%q got %q, want %q", origin, got, want)

@@ -34,6 +34,11 @@ export function requiresLogin(provider: InviteProvider, connected: boolean) {
   return provider === 'devtunnel' && !connected
 }
 
+export function invitationLabel(room: Room, regenerate: boolean) {
+  if (!room.Code) return '生成邀请码'
+  return regenerate ? '重新生成邀请码' : '完成'
+}
+
 export function inviteStatus(room: Room) {
   switch (room.PublicSignal) {
     case 'opening':

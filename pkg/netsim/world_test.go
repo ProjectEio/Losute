@@ -37,6 +37,22 @@ func readVirtual(t *testing.T, c *VirtualConn, want []byte) net.Addr {
 	return src
 }
 
+func TestWriteToSnapshotsDestinationAndPayload(t *testing.T) {
+	w := NewWorld(LinkProfile{BaseDelay: 20 * time.Millisecond})
+	t.Cleanup(w.Close)
+	open := func(ip string) *VirtualConn {
+		return w.AddNode(NATConfig{Type: NATOpen, PublicIP: ip, LocalIP: ip, LocalPort: 5000})
+	}
+	src, dst := open("192.0.2.1"), open("192.0.2.2")
+	addr := &net.UDPAddr{IP: net.IPv4(192, 0, 2, 2), Port: 5000}
+	payload := []byte("first")
+	writeVirtual(t, src, addr, payload)
+	clear(addr.IP)
+	addr.Port++
+	clear(payload)
+	readVirtual(t, dst, []byte("first"))
+}
+
 func waitNetwork(t *testing.T, w *World, done func(WorldStats) bool) {
 	t.Helper()
 	for end := time.Now().Add(time.Second); time.Now().Before(end); {

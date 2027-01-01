@@ -14,23 +14,13 @@ export function useLogin() {
   const [error, report] = useState('')
   const activeProvider = authProviderInfo(login.Provider)
 
-  async function signIn(provider: AuthProvider) {
+  async function update(provider?: AuthProvider) {
     if (busy || waiting) return
     wait(true)
     report('')
     try {
-      await actions.login(provider, report)
-    } finally {
-      wait(false)
-    }
-  }
-
-  async function signOut() {
-    if (busy || waiting) return
-    wait(true)
-    report('')
-    try {
-      await actions.logout(report)
+      if (provider) await actions.login(provider, report)
+      else await actions.logout(report)
     } finally {
       wait(false)
     }
@@ -42,8 +32,8 @@ export function useLogin() {
     waiting,
     error: error || login.Error,
     busy: busy || waiting,
-    signIn,
-    signOut,
+    signIn: (provider: AuthProvider) => update(provider),
+    signOut: () => update(),
     expiry: login.UserCode ? shortTime(login.ExpiresAt) : '',
   }
 }

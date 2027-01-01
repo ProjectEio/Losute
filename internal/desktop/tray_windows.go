@@ -46,6 +46,10 @@ func copyUTF16(dst []uint16, text string) {
 	if len(v) > len(dst) {
 		v = v[:len(dst)]
 		v[len(v)-1] = 0
+		// Leave a complete UTF-16 string even when an emoji crosses the limit.
+		if n := len(v); n >= 2 && v[n-2] >= 0xd800 && v[n-2] <= 0xdbff {
+			v[n-2] = 0
+		}
 	}
 	copy(dst, v)
 }
@@ -129,6 +133,84 @@ func trayIcon(instance win.HINSTANCE) win.HICON {
 	return win.HICON(icon)
 }
 
+// All callbacks run on the window's locked OS thread.
+type trayWindow struct {
+	icon       *win.NOTIFYICONDATA
+	restored   uint32
+	lastLaunch time.Time
+	open       func(string)
+}
+
+func (t *trayWindow) launch(page string) {
+	if time.Since(t.lastLaunch) < 400*time.Millisecond {
+		return
+	}
+	t.lastLaunch = time.Now()
+	go t.open(page)
+}
+
+func (t *trayWindow) click(hwnd win.HWND, l uintptr) {
+	switch uint32(l) {
+	case win.WM_LBUTTONUP, win.NIN_KEYSELECT, win.NIN_BALLOONUSERCLICK:
+		t.launch("room")
+	case win.WM_RBUTTONUP, win.WM_CONTEXTMENU:
+		switch menu(hwnd) {
+		case 1:
+			t.launch("room")
+		case 2:
+			t.launch("settings")
+		case 4:
+			win.PostMessage(hwnd, win.WM_CLOSE, 0, 0)
+		}
+	}
+}
+
+func showPending(hwnd win.HWND, uid uint32) {
+	trayNoticeState.mu.Lock()
+	batch := trayNoticeState.pending
+	trayNoticeState.pending = nil
+	trayNoticeState.mu.Unlock()
+	for _, n := range batch {
+		info := win.NOTIFYICONDATA{
+			HWnd:        hwnd,
+			UID:         uid,
+			UFlags:      win.NIF_INFO,
+			DwInfoFlags: win.NIIF_USER | win.NIIF_RESPECT_QUIET_TIME,
+		}
+		info.CbSize = uint32(unsafe.Sizeof(info))
+		copyUTF16(info.SzInfoTitle[:], n.title)
+		copyUTF16(info.SzInfo[:], n.body)
+		win.Shell_NotifyIcon(win.NIM_MODIFY, &info)
+	}
+}
+
+func (t *trayWindow) dispatch(hwnd win.HWND, msg uint32, w, l uintptr) uintptr {
+	switch msg {
+	case notify:
+		t.click(hwnd, l)
+	case activate:
+		t.launch("room")
+	case peerNotify:
+		showPending(hwnd, t.icon.UID)
+	case t.restored:
+		if t.restored != 0 && t.icon.HWnd != 0 {
+			win.Shell_NotifyIcon(win.NIM_ADD, t.icon)
+		}
+	case win.WM_CLOSE:
+		win.DestroyWindow(hwnd)
+	case win.WM_ENDSESSION:
+		if w != 0 {
+			win.DestroyWindow(hwnd)
+		}
+	case win.WM_DESTROY:
+		win.Shell_NotifyIcon(win.NIM_DELETE, t.icon)
+		win.PostQuitMessage(0)
+	default:
+		return win.DefWindowProc(hwnd, msg, w, l)
+	}
+	return 0
+}
+
 func serveTray(ctx context.Context, autoOpen bool, open func(string)) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -141,68 +223,8 @@ func serveTray(ctx context.Context, autoOpen bool, open func(string)) error {
 	tray := win.NOTIFYICONDATA{UID: 1, UFlags: win.NIF_MESSAGE | win.NIF_ICON | win.NIF_TIP, UCallbackMessage: notify, HIcon: icon}
 	tray.CbSize = uint32(unsafe.Sizeof(tray))
 	copy(tray.SzTip[:], windows.StringToUTF16("Losute"))
-	var last time.Time
-	launch := func(page string) {
-		if time.Since(last) < 400*time.Millisecond {
-			return
-		}
-		last = time.Now()
-		go open(page)
-	}
-	dispatch := func(hwnd win.HWND, msg uint32, w, l uintptr) uintptr {
-		switch msg {
-		case notify:
-			switch uint32(l) {
-			case win.WM_LBUTTONUP, win.NIN_KEYSELECT, win.NIN_BALLOONUSERCLICK:
-				launch("room")
-			case win.WM_RBUTTONUP, win.WM_CONTEXTMENU:
-				switch menu(hwnd) {
-				case 1:
-					launch("room")
-				case 2:
-					launch("settings")
-				case 4:
-					win.PostMessage(hwnd, win.WM_CLOSE, 0, 0)
-				}
-			}
-		case activate:
-			launch("room")
-		case peerNotify:
-			trayNoticeState.mu.Lock()
-			batch := trayNoticeState.pending
-			trayNoticeState.pending = nil
-			trayNoticeState.mu.Unlock()
-			for _, n := range batch {
-				info := win.NOTIFYICONDATA{
-					HWnd:        hwnd,
-					UID:         tray.UID,
-					UFlags:      win.NIF_INFO,
-					DwInfoFlags: win.NIIF_USER | win.NIIF_RESPECT_QUIET_TIME,
-				}
-				info.CbSize = uint32(unsafe.Sizeof(info))
-				copyUTF16(info.SzInfoTitle[:], n.title)
-				copyUTF16(info.SzInfo[:], n.body)
-				win.Shell_NotifyIcon(win.NIM_MODIFY, &info)
-			}
-		case restored:
-			if restored != 0 && tray.HWnd != 0 {
-				win.Shell_NotifyIcon(win.NIM_ADD, &tray)
-			}
-		case win.WM_CLOSE:
-			win.DestroyWindow(hwnd)
-		case win.WM_ENDSESSION:
-			if w != 0 {
-				win.DestroyWindow(hwnd)
-			}
-		case win.WM_DESTROY:
-			win.Shell_NotifyIcon(win.NIM_DELETE, &tray)
-			win.PostQuitMessage(0)
-		default:
-			return win.DefWindowProc(hwnd, msg, w, l)
-		}
-		return 0
-	}
-	cls := win.WNDCLASSEX{HInstance: instance, LpszClassName: wide(className), LpfnWndProc: windows.NewCallback(dispatch)}
+	window := trayWindow{icon: &tray, restored: restored, open: open}
+	cls := win.WNDCLASSEX{HInstance: instance, LpszClassName: wide(className), LpfnWndProc: windows.NewCallback(window.dispatch)}
 	cls.CbSize = uint32(unsafe.Sizeof(cls))
 	if win.RegisterClassEx(&cls) == 0 {
 		return errors.New("托盘窗口注册失败")
@@ -231,7 +253,7 @@ func serveTray(ctx context.Context, autoOpen bool, open func(string)) error {
 	stop := context.AfterFunc(ctx, func() { win.PostMessage(hwnd, win.WM_CLOSE, 0, 0) })
 	defer stop()
 	if autoOpen {
-		launch("room")
+		window.launch("room")
 	}
 	var msg win.MSG
 	for {

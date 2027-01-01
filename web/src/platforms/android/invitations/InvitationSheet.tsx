@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Share2 } from 'lucide-react'
 import type { Room } from '@/core/model/room'
-import { inviteStatus } from '@/features/invitations/providers'
+import { invitationLabel, inviteStatus } from '@/features/invitations/providers'
 import { useInvitation } from '@/features/invitations/useInvitation'
 import { Confirm, Dialog } from '@/shared/ui/Dialog'
 import { StatusLine } from '@/shared/ui/StatusLine'
@@ -19,8 +19,8 @@ export function InvitationSheet({
   settings: boolean
   close: () => void
 }) {
-  const { busy, opening, waiting, needsCode, needsLogin, error, report, submit } = useInvitation(room, close)
-  const login = needsCode && needsLogin
+  const invitation = useInvitation(room, close)
+  const { busy, needsCode, needsLogin, error, report, submit } = invitation
   const [confirm, ask] = useState(false)
   return (
     <Dialog title={settings ? '网络设置' : '邀请成员'} close={close}>
@@ -36,54 +36,15 @@ export function InvitationSheet({
           </div>
         </dl>
       )}
-      {room.Code && (
-        <div className="mInviteReady">
-          <span>{inviteStatus(room) || '当前邀请码'}</span>
-          <div>
-            <CopyButton label="复制邀请码" value={room.Code} sensitive />
-            <button
-              onClick={async () => {
-                try {
-                  await shareInvite(room.Code)
-                } catch (e) {
-                  if (!(e instanceof DOMException && e.name === 'AbortError'))
-                    report('无法打开分享面板，请复制邀请码')
-                }
-              }}
-            >
-              <Share2 />
-              分享
-            </button>
-          </div>
-        </div>
-      )}
-      {login && <Login />}
+      {room.Code && <ReadyInvitation room={room} report={report} />}
+      {needsCode && needsLogin && <Login />}
       {room.Code && (
         <button className="mStopInvite" disabled={busy} onClick={() => ask(true)}>
           关闭邀请通道
         </button>
       )}
       <StatusLine message={error || room.InviteError} />
-      <footer>
-        <button
-          disabled={busy || login || opening}
-          className="primary"
-          onClick={() => (needsCode ? submit('invite') : close())}
-        >
-          {waiting || opening ? (
-            <>
-              <Busy />
-              正在申请入口…
-            </>
-          ) : !room.Code ? (
-            '生成邀请码'
-          ) : !needsCode ? (
-            '完成'
-          ) : (
-            '重新生成邀请码'
-          )}
-        </button>
-      </footer>
+      <InvitationAction room={room} invitation={invitation} close={close} />
       {confirm && (
         <Confirm
           title="关闭邀请通道？"
@@ -93,5 +54,59 @@ export function InvitationSheet({
         />
       )}
     </Dialog>
+  )
+}
+
+function ReadyInvitation({ room, report }: { room: Room; report: (message: string) => void }) {
+  async function share() {
+    try {
+      await shareInvite(room.Code)
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return
+      report('无法打开分享面板，请复制邀请码')
+    }
+  }
+  return (
+    <div className="mInviteReady">
+      <span>{inviteStatus(room) || '当前邀请码'}</span>
+      <div>
+        <CopyButton label="复制邀请码" value={room.Code} sensitive />
+        <button onClick={() => void share()}>
+          <Share2 />
+          分享
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function InvitationAction({
+  room,
+  invitation,
+  close,
+}: {
+  room: Room
+  invitation: ReturnType<typeof useInvitation>
+  close: () => void
+}) {
+  const { busy, opening, waiting, needsCode, needsLogin, submit } = invitation
+  const login = needsCode && needsLogin
+  return (
+    <footer>
+      <button
+        disabled={busy || login || opening}
+        className="primary"
+        onClick={() => (needsCode ? submit('invite') : close())}
+      >
+        {waiting || opening ? (
+          <>
+            <Busy />
+            正在申请入口…
+          </>
+        ) : (
+          invitationLabel(room, needsCode)
+        )}
+      </button>
+    </footer>
   )
 }

@@ -10,7 +10,8 @@ import { CopyButton } from '../ui/CopyButton'
 const authIcons = { microsoft: UserRound, github: Github }
 
 export function Login({ settings = false }: { settings?: boolean }) {
-  const { login, activeProvider, expiry, error, busy, waiting, signIn, signOut } = useLogin()
+  const session = useLogin()
+  const { login, activeProvider, expiry, error, busy, waiting, signIn, signOut } = session
   const [confirm, ask] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
   const active = login.Connected || !!login.UserCode
@@ -18,29 +19,9 @@ export function Login({ settings = false }: { settings?: boolean }) {
     if (login.UserCode || error) panel.current?.scrollIntoView({ block: 'nearest' })
   }, [login.UserCode, error])
 
-  const SymbolIcon = activeProvider ? authIcons[activeProvider.value] : KeyRound
-  const statusText = login.Connected
-    ? `已登录${activeProvider?.label ?? '账号'}`
-    : login.UserCode
-      ? `等待${activeProvider?.label ?? ''}浏览器授权`
-      : '支持微软账号或 GitHub'
-
   return (
     <div className="mLogin" ref={panel}>
-      <div className="mLoginRow">
-        <span className="mSymbol">
-          <SymbolIcon />
-        </span>
-        <div>
-          <b>{settings ? 'Dev Tunnels' : 'Dev Tunnels 授权'}</b>
-          <small className={login.Connected ? 'good' : ''}>{statusText}</small>
-        </div>
-        {active && (
-          <button type="button" disabled={busy} onClick={() => (login.Connected ? ask(true) : signOut())}>
-            {waiting ? <Busy /> : login.Connected ? '退出登录' : '取消授权'}
-          </button>
-        )}
-      </div>
+      <LoginRow session={session} settings={settings} confirm={() => ask(true)} />
       {!active && (
         <div className="mAuthChoices">
           {authProviderOptions.map((option) => {
@@ -75,6 +56,43 @@ export function Login({ settings = false }: { settings?: boolean }) {
           close={() => ask(false)}
           accept={signOut}
         />
+      )}
+    </div>
+  )
+}
+
+type Session = ReturnType<typeof useLogin>
+
+function loginStatus({ login, activeProvider }: Session) {
+  if (login.Connected) return `已登录${activeProvider?.label ?? '账号'}`
+  if (login.UserCode) return `等待${activeProvider?.label ?? ''}浏览器授权`
+  return '支持微软账号或 GitHub'
+}
+
+function LoginRow({
+  session,
+  settings,
+  confirm,
+}: {
+  session: Session
+  settings: boolean
+  confirm: () => void
+}) {
+  const { login, activeProvider, busy, waiting, signOut } = session
+  const SymbolIcon = activeProvider ? authIcons[activeProvider.value] : KeyRound
+  return (
+    <div className="mLoginRow">
+      <span className="mSymbol">
+        <SymbolIcon />
+      </span>
+      <div>
+        <b>{settings ? 'Dev Tunnels' : 'Dev Tunnels 授权'}</b>
+        <small className={login.Connected ? 'good' : ''}>{loginStatus(session)}</small>
+      </div>
+      {(login.Connected || login.UserCode) && (
+        <button type="button" disabled={busy} onClick={() => (login.Connected ? confirm() : signOut())}>
+          {waiting ? <Busy /> : login.Connected ? '退出登录' : '取消授权'}
+        </button>
       )}
     </div>
   )

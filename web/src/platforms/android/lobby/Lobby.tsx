@@ -12,23 +12,8 @@ import { LobbyHeader } from './LobbyHeader'
 
 export function Lobby() {
   const { state } = useControls()
-  const {
-    busy,
-    joining,
-    join,
-    code,
-    fill,
-    login,
-    summary,
-    recovering,
-    quickReconnect,
-    forgetRecent,
-    submit,
-    submitting,
-    error,
-    report,
-    inviteField,
-  } = useLobby()
+  const lobby = useLobby()
+  const { busy, joining, join, code, fill, login, submit, submitting, error, report, inviteField } = lobby
   const failed = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (error) failed.current?.scrollIntoView({ block: 'nearest' })
@@ -38,35 +23,7 @@ export function Lobby() {
       <LobbyHeader />
       <MeshHero name={state.Profile.Name} joining={joining} tunnel={state.Wintun} android />
 
-      {summary && (
-        <div className="mRecent">
-          <button
-            type="button"
-            className="mRecentMain"
-            aria-label="重连"
-            disabled={busy}
-            onClick={() => void quickReconnect()}
-          >
-            <span className="mRecentPill">{recovering ? <Busy /> : summary.title}</span>
-            <span className="mRecentInfo">
-              <b>{summary.detail || '上次会话'}</b>
-            </span>
-            <span className="mRecentTag">
-              <RotateCcw />
-              重连
-            </span>
-          </button>
-          <button
-            type="button"
-            className="icon mDismissRecent"
-            aria-label="清除上次会话"
-            disabled={busy}
-            onClick={forgetRecent}
-          >
-            <X />
-          </button>
-        </div>
-      )}
+      <RecentBanner lobby={lobby} />
 
       <div className="mJoinTabs" role="group" aria-label="组网方式">
         {['创建网络', '加入网络'].map((title, i) => (
@@ -102,6 +59,40 @@ export function Lobby() {
         </button>
       </form>
       {login && <Login />}
+    </div>
+  )
+}
+
+function RecentBanner({ lobby }: { lobby: ReturnType<typeof useLobby> }) {
+  const { summary, recovering, quickReconnect, forgetRecent, busy } = lobby
+  if (!summary) return null
+  return (
+    <div className="mRecent">
+      <button
+        type="button"
+        className="mRecentMain"
+        aria-label="重连"
+        disabled={busy}
+        onClick={quickReconnect}
+      >
+        <span className="mRecentPill">{recovering ? <Busy /> : summary.title}</span>
+        <span className="mRecentInfo">
+          <b>{summary.detail}</b>
+        </span>
+        <span className="mRecentTag">
+          <RotateCcw />
+          重连
+        </span>
+      </button>
+      <button
+        type="button"
+        className="icon mDismissRecent"
+        aria-label="清除上次会话"
+        disabled={busy}
+        onClick={forgetRecent}
+      >
+        <X />
+      </button>
     </div>
   )
 }

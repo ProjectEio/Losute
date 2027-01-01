@@ -134,11 +134,12 @@ func (s *relaySession) writeData(id uint32, stream *httpStream, payload []byte) 
 		return errRelay
 	}
 	_ = stream.SetWriteDeadline(time.Now().Add(time.Second))
-	if _, err := stream.Write(data); err != nil {
-		s.closeStream(id, stream)
-		return nil
+	if _, err := stream.Write(data); err == nil {
+		return s.reply(msgWindowAdjust, stream.peer, uint32(len(data)))
 	}
-	return s.reply(msgWindowAdjust, stream.peer, uint32(len(data)))
+	// A local HTTP write failure ends this stream only. Keep the relay alive.
+	s.closeStream(id, stream)
+	return nil
 }
 
 func (s *relaySession) closeStream(id uint32, stream *httpStream) {

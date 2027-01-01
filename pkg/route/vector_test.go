@@ -24,7 +24,7 @@ func TestFullRoomPathVector(t *testing.T) {
 	if len(b) != 1045 || !decoded.Decode(b) || decoded != tree {
 		t.Fatal("full path vector round trip", len(b))
 	}
-	for i := 0; i < len(b); i++ {
+	for i := range b {
 		var short Tree
 		if short.Decode(b[:i]) {
 			t.Fatal("truncated table", i)
@@ -162,7 +162,7 @@ func TestVectorConvergence(t *testing.T) {
 				var got [n + 1]float64
 				nodes[a].Walk(byte(a), 0, knownSlot, func(dst byte, v Vector) {
 					got[dst] = v.exportCost(len(v.Hops)) + penalty
-					for i := 0; i < len(v.Hops); i++ {
+					for i := range len(v.Hops) {
 						to := dst
 						if i+1 < len(v.Hops) {
 							to = v.Hops[i+1]
@@ -200,7 +200,7 @@ func FuzzRouteTree(f *testing.F) {
 		tree.Walk(1, 2, knownSlot, func(dst byte, v Vector) {
 			var seen [256]bool
 			seen[dst], seen[2] = true, true
-			for i := 0; i < len(v.Hops); i++ {
+			for i := range len(v.Hops) {
 				if slot := v.Hops[i]; !knownSlot(slot) || seen[slot] {
 					t.Fatal("invalid route")
 				} else {
@@ -262,7 +262,7 @@ func TestDeltaAtomicAndCanonical(t *testing.T) {
 	if len(patch) != DeltaSize(4) {
 		t.Fatal(len(patch))
 	}
-	for i := 0; i < len(patch); i++ {
+	for i := range patch {
 		trial := base
 		if trial.ApplyDelta(patch[:i]) || trial != base {
 			t.Fatal("truncated delta accepted", i)

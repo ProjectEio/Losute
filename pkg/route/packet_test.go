@@ -71,7 +71,7 @@ func BenchmarkScheduleAndDecode(b *testing.B) {
 			p := Plan{Primary: "udp4", Paths: []Sample{{Name: "udp4", Rate: 64000}, {Name: "udp6", Rate: 64000}}, K: tc.k, M: tc.m}
 			payload := make([]byte, 320)
 			b.ReportAllocs()
-			for i := 0; i < b.N; i++ {
+			for i := range b.N {
 				now = now.Add(40 * time.Millisecond)
 				packets, err := s.ScheduleInto(&batch, p, now, uint64(i+1), payload, nil)
 				if err != nil || len(packets) != tc.k+tc.m {

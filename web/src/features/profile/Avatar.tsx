@@ -11,6 +11,10 @@ function portraitId({ peer, windows, hidden }: Props) {
   return windows ? 'windows' : 'self'
 }
 
+function avatarInitial(label: string) {
+  return Array.from(label.trim())[0]?.toUpperCase() || <UserRound />
+}
+
 export function Avatar({ peer, name, windows, hidden }: Props) {
   const label = peer?.Name || name || ''
   const {
@@ -50,13 +54,12 @@ export function Avatar({ peer, name, windows, hidden }: Props) {
       if (url) URL.revokeObjectURL(url)
     }
   }, [avatar, id, key])
-  const initial = Array.from(label.trim())[0]?.toUpperCase()
   return (
     <span ref={el} aria-hidden className={'avatar tint' + (peer ? parseInt(peer.ID.slice(-2), 16) % 4 : 0)}>
       {picture?.id === key ? (
         <img src={picture.url} alt="" onError={() => setPicture(undefined)} />
       ) : (
-        initial || <UserRound />
+        avatarInitial(label)
       )}
     </span>
   )

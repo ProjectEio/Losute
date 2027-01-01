@@ -192,7 +192,7 @@ func BenchmarkRenew254(b *testing.B) {
 	req := record{ID: "0000000000000000", Cursor: h.revision}
 	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for range b.N {
 		if len(h.update(req)) != 1 {
 			b.Fatal("idle roster")
 		}

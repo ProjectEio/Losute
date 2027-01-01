@@ -102,7 +102,7 @@ func TestRSCoderAllErasurePatterns(t *testing.T) {
 	}
 
 	// Test dropping any 3 out of 7 shards (including all-burst drops).
-	for drop1 := 0; drop1 < 7; drop1++ {
+	for drop1 := range 7 {
 		for drop2 := drop1 + 1; drop2 < 7; drop2++ {
 			for drop3 := drop2 + 1; drop3 < 7; drop3++ {
 				var shards [7][]byte
@@ -115,7 +115,7 @@ func TestRSCoderAllErasurePatterns(t *testing.T) {
 				if err := coder.ReconstructInto(shards[:], rec); err != nil {
 					t.Fatalf("reconstruct failed for drops (%d,%d,%d): %v", drop1, drop2, drop3, err)
 				}
-				for i := 0; i < 4; i++ {
+				for i := range 4 {
 					if !bytes.Equal(rec[i], data[i]) {
 						t.Fatalf("shard %d mismatch for drops (%d,%d,%d)", i, drop1, drop2, drop3)
 					}

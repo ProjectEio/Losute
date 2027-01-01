@@ -69,14 +69,23 @@ func (s *Session) run() {
 func (s *Session) waitingForOffers() bool {
 	for _, p := range s.peers {
 		for _, l := range p.paths {
-			if l.out == nil && len(l.local.Candidates) != 0 &&
-				(l.remote.Generation < l.local.Generation || !l.remote.Complete ||
-					((l.local.Punch.Valid() || l.ice.State == "tcp-discovery" || l.ice.State == "tcp-waiting") && !l.remote.Punch.Valid())) {
+			if l.waitingForOffer() {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func (l *path) waitingForOffer() bool {
+	if l.out != nil || len(l.local.Candidates) == 0 {
+		return false
+	}
+	if l.remote.Generation < l.local.Generation || !l.remote.Complete {
+		return true
+	}
+	needsPunch := l.local.Punch.Valid() || l.ice.State == "tcp-discovery" || l.ice.State == "tcp-waiting"
+	return needsPunch && !l.remote.Punch.Valid()
 }
 
 func (l *path) publishable() bool {
@@ -121,27 +130,41 @@ func (s *Session) refresh(mode syncMode) error {
 	} else {
 		items, err = pub.invite.exchange(s.ctx, pub.record)
 	}
-	if errors.Is(err, errExpired) {
-		s.mu.Lock()
-		s.signal.cursor = 0
-		for _, p := range s.peers {
-			p.dirty++
-		}
-		s.wake.send()
-		s.mu.Unlock()
-		return err
-	}
 	if err != nil {
+		if errors.Is(err, errExpired) {
+			s.resetPublication()
+		}
 		return err
 	}
 	self, peers, err := s.decodeMembership(pub, items)
 	if err != nil {
 		return err
 	}
-	s.mu.Lock()
-	if err := s.ctx.Err(); err != nil {
-		s.mu.Unlock()
+	events, err := s.applyPublication(pub, self, peers)
+	if err != nil {
 		return err
+	}
+	s.notifyPeers(events)
+	return nil
+}
+
+func (s *Session) resetPublication() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.signal.cursor = 0
+	for _, p := range s.peers {
+		p.dirty++
+	}
+	s.wake.send()
+}
+
+// Commit a single directory revision under the session lock. Platform
+// callbacks run in refresh after this method releases the lock.
+func (s *Session) applyPublication(pub publication, self record, peers map[string]member) ([]peerEvent, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ctx.Err(); err != nil {
+		return nil, err
 	}
 	s.lastSignal = time.Now()
 	full := self.Full
@@ -163,7 +186,5 @@ func (s *Session) refresh(mode syncMode) error {
 			p.dirty = 0
 		}
 	}
-	s.mu.Unlock()
-	s.notifyPeers(events)
-	return nil
+	return events, nil
 }
