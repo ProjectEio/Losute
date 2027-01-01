@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            file: Losute-Windows-amd64.zip
+          - platform: android
+            file: Losute-Android-arm64-unsigned.apk
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: Test and package Windows
+        if: matrix.platform == 'windows'
+        run: ./release.ps1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        if: matrix.platform == 'android'
+        with:
+          gradle-version: '8.13'
+          cache-disabled: true
+      - name: Build unsigned release APK
+        if: matrix.platform == 'android'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ndk = '28.2.13676358'
+          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "ndk;$ndk" 'platforms;android-36' 'build-tools;36.0.0'
+          ./build-android.ps1 -Ndk "$env:ANDROID_HOME/ndk/$ndk" -ReleaseVersion $env:GITHUB_REF_NAME.Substring(1)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.platform }}
+          path: bin/${{ matrix.file }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  sign:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 10
+    environment: apk-signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android
+          path: bin
+      - name: Sign APK and verify certificate
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: ./scripts/sign-android.ps1 -Version $env:GITHUB_REF_NAME.Substring(1)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-apk
+          path: bin/Losute-Android-arm64.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    needs: sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-apk
+      - name: Publish verified files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum Losute-Android-arm64.apk Losute-Windows-amd64.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Losute $GITHUB_REF_NAME" --generate-notes \
+            --notes 'Windows x64 请完整解压 ZIP 后运行 losute.exe。Android 8.0 及以上 ARM64 设备请安装正式签名的 APK。两端使用相同版本的组网协议，请一起升级。' \
+            Losute-Android-arm64.apk Losute-Windows-amd64.zip SHA256SUMS.txt

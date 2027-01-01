@@ -1,0 +1,132 @@
+.androidApp .mNavigation {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: none;
+  padding: 6px max(12px, (100% - 510px) / 2) calc(7px + var(--inset-bottom, 0px));
+  gap: 0;
+  justify-content: space-evenly;
+  background: rgba(255, 253, 254, 0.86);
+  backdrop-filter: blur(14px);
+  border-top: 1px solid #5948571c;
+  box-shadow: 0 -3px 20px #72517206;
+}
+.androidApp .mNavigation button {
+  color: var(--muted);
+  padding: 0;
+  flex: 1;
+  min-height: 58px;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 540;
+  border: 0;
+  background: transparent;
+}
+.mNavigation button span {
+  width: 60px;
+  min-height: 31px;
+  display: grid;
+  place-items: center;
+  position: relative;
+  border: 1.5px solid transparent;
+  border-radius: 22px;
+  transition: background 0.16s;
+}
+.androidApp .mNavigation button[aria-current] {
+  color: var(--ink);
+  font-weight: 750;
+}
+.mNavigation button[aria-current] span {
+  background: var(--sky);
+  border-color: var(--outline);
+  box-shadow:
+    0 1.5px 0 var(--outline),
+    inset 0 1.75px 0 #ffffffaa;
+}
+.mNavigation .lucide {
+  width: 22px;
+  height: 22px;
+}
+.mNavigation i {
+  position: absolute;
+  right: -1px;
+  top: -3px;
+  padding: 0 5px;
+  min-width: 18px;
+  border-radius: 14px;
+  font:
+    710 11px/18px Inter,
+    sans-serif;
+  background: var(--danger);
+  color: white;
+}
+@media (max-width: 550px) {
+  .androidApp .mNavigation {
+    font-size: 13px;
+  }
+}
+@media (orientation: landscape) and (min-width: 480px), (min-width: 800px) {
+  .androidApp {
+    display: grid;
+    grid-template:
+      'rail notice' auto
+      'rail stage' minmax(0, 1fr)
+      / auto minmax(0, 1fr);
+    --measure: 680px;
+    --side: clamp(15px, 3vw, 28px);
+  }
+  .androidApp .mNavigation {
+    flex-direction: column;
+    border-top: 0;
+    border-right: 1px solid var(--line);
+    grid-area: rail;
+    width: calc(clamp(70px, 11vw, 86px) + var(--inset-left, 0px));
+    padding: calc(12px + var(--inset-top, 0px)) 0 calc(12px + var(--inset-bottom, 0px)) var(--inset-left, 0px);
+    justify-content: center;
+    gap: clamp(4px, 3vh, 22px);
+  }
+  .androidApp .mNavigation button {
+    flex: 0 0 62px;
+    width: 100%;
+  }
+  .androidApp > .warning {
+    grid-area: notice;
+    max-height: 30vh;
+  }
+  .androidApp .mStage {
+    grid-area: stage;
+  }
+  .mScroll:not(.mHome),
+  .mPreferences,
+  .mChat {
+    --measure: 560px;
+  }
+}
+@media (orientation: landscape) and (max-height: 320px) {
+  .androidApp .mNavigation {
+    gap: 4px;
+    padding-block: 4px;
+    justify-content: safe center;
+    overflow-y: auto;
+  }
+  .androidApp .mNavigation button {
+    flex-basis: 54px;
+    min-height: 52px;
+  }
+}
+@media (max-height: 650px) {
+  .androidApp .mTitle,
+  .mLobbyHead {
+    min-height: 52px;
+    margin-bottom: 4px;
+  }
+}
+[data-ime='open'] .androidApp .mNavigation {
+  display: none;
+}
+@media (max-height: 490px) {
+  html:not([data-ime]) .androidApp:has(input:focus) .mNavigation {
+    display: none;
+  }
+}

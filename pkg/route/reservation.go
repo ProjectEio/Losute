@@ -1,0 +1,196 @@
+package route
+
+import (
+	"strings"
+	"time"
+)
+
+// A draft reserves queue slots and time on a copy of the pacer. Failed
+// admission leaves every transport free for the next datagram.
+type draft struct {
+	pending                    Pacer
+	plan                       Plan
+	now, admission, deadline   time.Time
+	packets                    []Packet
+	slots                      [4]int
+	size, jitterLimit          float64
+	spread, preferShort, split bool
+}
+
+func (s *Pacer) schedule(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [4]int) ([]Packet, error) {
+	d := draft{
+		pending: *s, plan: *p, slots: slots, now: now, admission: admission, deadline: now.Add(MaxQueue),
+		size: float64(p.shardSize(len(data)) + FrameOverhead), jitterLimit: max(18, 1.5*p.Paths[0].Jitter),
+		spread:      len(p.Paths) > 1 && p.frames() == 1,
+		split:       len(data) > maxShardBytes && p.K == 2,
+		preferShort: p.Cautious && s.demand < .45*p.Paths[0].rate(),
+	}
+	if batch != nil {
+		d.packets = batch[:0]
+	} else {
+		d.packets = make([]Packet, 0, p.frames())
+	}
+	d.prepare()
+	for range p.K {
+		if !d.reserve(nil, "", "", false) {
+			return nil, ErrBusy
+		}
+	}
+	avoid := ""
+	if p.K == 1 && len(p.Paths) > 1 {
+		avoid = d.packets[0].Path
+	}
+	for range p.M {
+		if !d.reserve(nil, avoid, "", true) {
+			break
+		}
+	}
+	if err := p.encode(seq, data, d.packets); err != nil {
+		return nil, err
+	}
+	if p.Duplicate {
+		d.addCopies()
+	}
+	*s = d.pending
+	return d.packets, nil
+}
+
+func (d *draft) prepare() {
+	p, s := &d.plan, &d.pending
+	if p.Ceiling == 0 {
+		s.global = time.Time{}
+	} else if p.Ceiling > s.lastCap && s.global.After(d.now) {
+		// A higher allowance repays the outstanding byte debt faster.
+		remaining := float64(s.global.Sub(d.now)) * s.lastCap / p.Ceiling
+		s.global = d.now.Add(time.Duration(remaining))
+	}
+	s.lastCap = p.Ceiling
+}
+
+func (d *draft) addCopies() {
+	p := &d.plan
+	other := ""
+	if p.K == 1 && p.M > 0 {
+		if len(d.packets) < 2 {
+			return
+		}
+		other = d.packets[1].Path
+	}
+	for _, pkt := range d.packets[:p.K] {
+		d.reserve(pkt.Frame, pkt.Path, other, true)
+	}
+}
+
+type candidate struct {
+	path, slot       int
+	start, end, send time.Time
+	score            float64
+}
+
+func (d *draft) reserve(frame []byte, avoid, other string, repair bool) bool {
+	p := &d.plan
+	best := candidate{path: -1}
+	for j := range p.Paths {
+		v := &p.Paths[j]
+		if v.Name == avoid || v.Name == other || d.slots[j] <= 0 {
+			continue
+		}
+		slot := d.pending.slot(v.Name, d.now)
+		if slot < 0 {
+			continue
+		}
+		next := d.pending.paths[slot].next
+		if d.pending.paths[slot].name != v.Name {
+			next = time.Time{}
+		}
+		start := d.now
+		if next.After(start) {
+			start = next
+		}
+		if d.pending.global.After(start) {
+			start = d.pending.global
+		}
+		send := start
+		if start.After(d.admission) {
+			// At a low rate the first half of a full-size virtual packet can
+			// consume a whole deadline. Admit its other half in the same
+			// burst, but retain the full serialization debt for later data.
+			if repair || !d.split || len(d.packets) != 1 {
+				continue
+			}
+			send = d.packets[0].At
+			if v.Name != d.packets[0].Path && next.After(send) {
+				send = next
+			}
+			if send.After(d.admission) {
+				continue
+			}
+		}
+		wait := start.Sub(d.now)
+		if repair && !p.canRepair(v, wait, isTCP(v.Name)) {
+			continue
+		}
+		tx := time.Duration(d.size / v.rate() * float64(time.Second))
+		score := d.cost(v, wait, tx, next, repair)
+		if best.path < 0 || score < best.score {
+			best = candidate{j, slot, start, start.Add(tx), send, score}
+		}
+	}
+	if best.path < 0 {
+		return false
+	}
+	name := p.Paths[best.path].Name
+	d.slots[best.path]--
+	d.pending.paths[best.slot] = reservation{name, best.end}
+	if p.Ceiling > 0 {
+		d.pending.global = best.start.Add(time.Duration(d.size / p.Ceiling * float64(time.Second)))
+	}
+	d.packets = append(d.packets, Packet{name, frame, best.send, d.deadline})
+	return true
+}
+
+func isTCP(name string) bool { return strings.HasPrefix(name, "tcp") }
+
+// A volatile TCP stream can hold a repair behind a retransmission.
+func (p *Plan) canRepair(v *Sample, wait time.Duration, tcp bool) bool {
+	if v.Queue > 20 || wait > 22*time.Millisecond {
+		return false
+	}
+	volatile := v.Jitter > 20 && v.Jitter > 1.6*p.Paths[0].Jitter
+	return !volatile || p.Duplicate || !tcp
+}
+
+func (d *draft) cost(v *Sample, wait, tx time.Duration, next time.Time, repair bool) float64 {
+	tcp := isTCP(v.Name)
+	score := float64(wait+tx)/1e6 + .5*v.RTT + 1.3*v.Jitter + v.Queue + v.Loss*110
+	score += 4 * max(0, v.Jitter-d.jitterLimit)
+	if d.spread && (d.pending.demand > v.rate()*.35 || d.pending.demand == 0) {
+		// Under load prefer an idle alternative without a fixed rate cap.
+		slack := min(26*time.Millisecond, 4*tx)
+		score += 1.5 * float64(max(0, next.Sub(d.now)+slack)) / 1e6
+	}
+	if d.preferShort {
+		score += .6 * v.RTT
+		if tcp {
+			score += min(90, 3*v.Jitter+250*v.Loss)
+		}
+	}
+	// Retransmissions can stall all later packets in the same TCP
+	// stream. Also account for volatile paths well above their floor.
+	if tcp && v.Jitter > 8 {
+		score += min(50, 1.2*v.Jitter+80*v.Loss)
+	}
+	if v.MinRTT > 0 && v.Jitter > 12 && v.RTT-v.MinRTT > v.Jitter {
+		score += .7 * (v.RTT - v.MinRTT)
+	}
+	if v.Name == d.plan.Primary {
+		return score
+	}
+	if tcp {
+		score += 8
+	}
+	if repair {
+		score -= 10
+	}
+	return score + 1
+}

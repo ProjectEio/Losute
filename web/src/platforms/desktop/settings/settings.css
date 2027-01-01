@@ -1,0 +1,86 @@
+.component,
+.editor .toggle {
+  width: 100%;
+  justify-content: space-between;
+  min-height: 46px;
+  color: inherit;
+}
+.component a {
+  font-size: 13px;
+  color: var(--blue);
+}
+.component .lucide {
+  width: 14px;
+}
+.editor {
+  padding-block: clamp(14px, 10vh, 115px);
+}
+.editor h1 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.editor .titleLine {
+  padding-bottom: 18px;
+  border-bottom: 2px solid var(--outline);
+}
+.editor fieldset {
+  padding-block: 18px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.editor .toggle {
+  font-size: 15px;
+}
+.editor .toggle span {
+  flex: none;
+}
+
+.editor .editProfile {
+  width: 100%;
+  justify-content: flex-start;
+  font-size: 16px;
+  margin: 12px 0;
+}
+.editor .editProfile span:last-child {
+  font-size: 13px;
+  margin-left: auto;
+  color: var(--blue);
+}
+.access [role='group'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 4px;
+  border-radius: 17px;
+  background: #f3ecf3;
+  border: 1px solid #e7dce8;
+  padding: 4px;
+}
+.access button {
+  border: 1.5px solid transparent;
+  background: none;
+  color: var(--muted);
+  min-height: 40px;
+  padding-inline: 5px;
+  border-radius: 13px;
+  font-size: 14px;
+}
+.access button[aria-pressed='true'] {
+  background: white;
+  border-color: var(--outline);
+  box-shadow: 1px 2px 0 var(--outline);
+  color: var(--ink);
+}
+.access button[aria-pressed='true'] svg {
+  color: var(--blue);
+}
+.editor .access {
+  margin-block: 16px;
+}
+@media (max-width: 550px) {
+  .access button {
+    font-size: 13px;
+    gap: 5px;
+  }
+}

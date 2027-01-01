@@ -1,0 +1,84 @@
+package direct
+
+import (
+	"errors"
+	"time"
+
+	"losute/pkg/route"
+)
+
+const idleAfter = 6 * interval
+
+// Only active senders contribute pressure. Idle paths may still have old
+// measurements from a burst that has already drained.
+func (s *Session) refreshPressure(now time.Time) {
+	if now.Sub(s.lastPressure) < 20*time.Millisecond {
+		return
+	}
+	s.lastPressure = now
+	var pressure route.Pressure
+	for _, p := range s.peers {
+		if p.Plan.Primary == "" || now.Sub(p.lastSend) >= idleAfter {
+			continue
+		}
+		for _, l := range p.paths {
+			pressure.Add(l.updated, l.sample)
+		}
+	}
+	s.guard.Observe(pressure)
+}
+
+func (s *Session) choose(p *peer) {
+	samples := p.Paths[:0]
+	for _, n := range s.opts.Networks {
+		samples = append(samples, p.paths[n.String()].sample)
+	}
+	p.Paths = samples
+	old := p.Plan.Primary
+	p.Plan = p.picker.Choose(samples, true, true)
+	now := time.Now()
+	s.refreshPressure(now)
+	if p.absent && !p.hasTransport() {
+		s.lan.recheck = true
+		s.wake.send()
+	}
+	if old != p.Plan.Primary || now.Sub(s.lastRoute) >= routeRefresh {
+		s.reroute(now)
+	}
+	if primary := p.Plan.Primary; primary != "" {
+		if p.last != "" && p.last != primary {
+			p.Switches++
+		}
+		p.last = primary
+	}
+}
+
+func (p *peer) freeSlots(name string) int {
+	out := p.paths[name].out
+	return cap(out) - len(out)
+}
+
+func (s *Session) sendDirect(p *peer, data []byte, forwarding bool) error {
+	if p.Plan.Primary == "" {
+		return errors.New("没有可用的直连路径")
+	}
+	p.seq++
+	now := time.Now()
+	p.lastSend = now
+	// Only this producer can enqueue while Session.mu is held. Consumers
+	// can free more slots. Saturated writers are skipped before admission.
+	plan := s.guard.Apply(now, p.Plan)
+	packets, err := p.pacer.ScheduleInto(&s.batch, plan, now, p.seq, data, p.freeSlots)
+	if err != nil {
+		p.Dropped++
+		return err
+	}
+	if forwarding {
+		s.forwardBytes += int64(route.WireBytes(packets))
+		s.forwarded++
+	}
+	for _, pkt := range packets {
+		p.paths[pkt.Path].out <- pkt
+	}
+	return nil
+}

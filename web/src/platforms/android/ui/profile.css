@@ -1,0 +1,38 @@
+.androidApp dialog .row {
+  grid-template-columns: 1fr;
+  margin: 8px 0 14px;
+  padding: 0;
+}
+.androidApp dialog .row span {
+  font-weight: 660;
+  font-size: 14px;
+}
+.androidApp dialog .row input,
+.androidApp .dialogContent > input {
+  width: 100%;
+  border: var(--rule);
+  min-height: 51px;
+  padding-inline: 16px;
+}
+.androidApp .profileEditor {
+  padding: 10px 0 0;
+}
+.androidApp dialog .picturePicker {
+  --size: 85px;
+  margin: 9px auto 20px;
+}
+.androidApp .picturePicker > .lucide {
+  width: 30px;
+  height: 30px;
+}
+.androidApp dialog .toggle {
+  min-height: 52px;
+  font-size: 15px;
+}
+.androidApp .profileEditor + footer {
+  border-top: 1px solid var(--line);
+  margin-top: 0;
+}
+.androidApp .profileEditor + footer .bare {
+  font-size: 14px;
+}

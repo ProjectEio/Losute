@@ -1,0 +1,193 @@
+package direct
+
+import (
+	"encoding/binary"
+	"io"
+	"time"
+
+	"losute/pkg/route"
+)
+
+// A live path has one writer. It owns the pacing timer, probe history,
+// transport counters and all reusable output buffers for this generation.
+type livePath struct {
+	room                         *Session
+	peer                         *peer
+	path                         *path
+	conn                         io.ReadWriteCloser
+	network                      string
+	generation                   int
+	tx, rx                       []byte
+	sealed, packet               []byte
+	probes                       measurements
+	receiver                     route.Receiver
+	controller                   route.Controller
+	serial, lastReport, checkSeq uint64
+}
+
+func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network string, gen int, rtt float64) {
+	// ICE has already checked the pair. No additional RTT before first data.
+	initial := route.Sample{Name: network, Up: true, RTT: rtt, MinRTT: rtt, Rate: route.InitialRate}
+	out := make(chan route.Packet, 128)
+	s.mu.Lock()
+	l.out, l.sample, l.updated = out, initial, time.Time{}
+	s.choose(p)
+	s.wake.send()
+	s.mu.Unlock()
+
+	epoch := binary.BigEndian.AppendUint64(nil, uint64(gen))
+	link := livePath{
+		room: s, peer: p, path: l, conn: c, network: network, generation: gen,
+		tx:     append([]byte("direct:"+s.id+p.ID+network), epoch...),
+		rx:     append([]byte("direct:"+p.ID+s.id+network), epoch...),
+		probes: measurements{pending: make(map[uint64]probeFlight), last: time.Now(), sample: initial},
+	}
+	link.run(out)
+}
+
+func (l *livePath) write(data []byte) error {
+	l.sealed = l.peer.pair.Seal(l.sealed[:0], nil, data, l.tx)
+	_, err := l.conn.Write(l.sealed)
+	return err
+}
+
+func (l *livePath) read(incoming chan<- []byte, done <-chan struct{}) {
+	defer close(incoming)
+	buf := make([]byte, 2048)
+	for {
+		n, err := l.conn.Read(buf)
+		if err != nil {
+			return
+		}
+		// A decrypted packet may outlive this read, including in the
+		// reassembly window or virtual adapter queue.
+		data, err := l.peer.pair.Open(nil, nil, buf[:n], l.rx)
+		if err != nil || len(data) < 2 {
+			continue
+		}
+		select {
+		case incoming <- data:
+		case <-done:
+			return
+		}
+	}
+}
+
+func (l *livePath) run(out <-chan route.Packet) {
+	done := make(chan struct{})
+	defer close(done)
+	incoming := make(chan []byte, 64)
+	l.room.workers.Go(func() { l.read(incoming, done) })
+	tick := time.NewTicker(interval)
+	defer tick.Stop()
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	defer timer.Stop()
+	var sendAt <-chan time.Time
+	var staged route.Packet
+	readOut := out
+	if l.heartbeat() != nil {
+		return
+	}
+	for {
+		select {
+		case <-l.peer.ctx.Done():
+			if l.room.ctx.Err() != nil {
+				_ = l.write([]byte{kindBye, 1})
+			}
+			return
+		case <-l.path.changed:
+			l.room.mu.Lock()
+			reset := l.path.remote.Generation > l.generation
+			l.room.mu.Unlock()
+			if reset {
+				return
+			}
+		case pkt := <-readOut:
+			if delay := time.Until(pkt.At); delay > 0 {
+				staged, readOut = pkt, nil
+				timer.Reset(delay)
+				sendAt = timer.C
+				continue
+			}
+			if l.transmit(pkt) != nil {
+				return
+			}
+		case <-sendAt:
+			readOut, sendAt = out, nil
+			if l.transmit(staged) != nil {
+				return
+			}
+		case <-tick.C:
+			if l.heartbeat() != nil || l.expired(time.Now()) {
+				return
+			}
+		case data, ok := <-incoming:
+			if !ok || l.handle(data) != nil {
+				return
+			}
+		}
+	}
+}
+
+func (l *livePath) transmit(pkt route.Packet) error {
+	now := time.Now()
+	if now.After(pkt.Deadline) {
+		l.room.mu.Lock()
+		l.peer.Dropped++
+		l.room.mu.Unlock()
+		return nil
+	}
+	l.serial++
+	b := binary.BigEndian.AppendUint64(append(l.packet[:0], kindData), l.serial)
+	b = binary.BigEndian.AppendUint64(b, uint64(now.UnixMicro()))
+	l.packet = append(b, pkt.Frame...)
+	if err := l.write(l.packet); err != nil {
+		return err
+	}
+	l.controller.Sent(time.Now(), len(pkt.Frame))
+	return nil
+}
+
+func (l *livePath) handle(data []byte) error {
+	s, p := l.room, l.peer
+	switch data[0] {
+	case kindPing:
+		return l.feedback(data)
+	case kindPong:
+		l.pong(data)
+	case kindSync:
+		s.mu.Lock()
+		book := s.book
+		s.mu.Unlock()
+		if book != nil && p.mesh.receive(book, p.ID, data) {
+			data[0] = kindAck
+			return l.write(data[:11])
+		}
+	case kindAck:
+		if next := p.mesh.confirm(data, time.Now()); next != nil {
+			return l.write(next)
+		}
+	case kindBye:
+		// Retire every route through this authenticated peer before another
+		// writer can select it, including paths learned from other neighbors.
+		var events []peerEvent
+		s.mu.Lock()
+		if s.book != nil && s.peers[p.ID] == p {
+			s.book.depart(p.ID)
+			events = s.reconcile(s.seat, nil, false)
+		}
+		s.mu.Unlock()
+		s.notifyPeers(events)
+	case kindData:
+		if len(data) <= dataHeader {
+			return nil
+		}
+		frame := data[dataHeader:]
+		seq := binary.BigEndian.Uint64(data[1:])
+		sent := int64(binary.BigEndian.Uint64(data[9:]))
+		l.receiver.Observe(seq, sent, len(frame)+route.Overhead, time.Now())
+		s.receive(p, frame)
+	}
+	return nil
+}

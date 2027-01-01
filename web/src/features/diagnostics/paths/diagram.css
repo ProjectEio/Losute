@@ -1,0 +1,239 @@
+.pathMap {
+  position: relative;
+  isolation: isolate;
+  margin: 0 0 14px;
+  background:
+    radial-gradient(ellipse 37% 66% at 12% 50%, #d6eeffaa, transparent 85%),
+    radial-gradient(ellipse 37% 66% at 88% 50%, #ffe3f095, transparent 85%);
+}
+.pathMap:before,
+.routeTrace:before {
+  position: absolute;
+  inset: 0;
+  content: '';
+  pointer-events: none;
+  background: radial-gradient(#83668022 1px, transparent 1.25px) center/18px 18px;
+  mask-image: radial-gradient(ellipse, #000 28%, transparent 76%);
+}
+.pathMap > svg {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.pathMap .main,
+.pathFacts .main {
+  color: #226fae;
+  --start: #51adff;
+  --end: #81a9f3;
+  --tint: #dcf1ff;
+}
+.pathMap .second,
+.pathFacts .second {
+  color: #b54676;
+  --start: #f3a4bf;
+  --end: #ed83aa;
+  --tint: #ffe6ef;
+}
+.pathMap .via,
+.pathFacts .via {
+  color: #925019;
+  --start: #f5b34c;
+  --end: #f09258;
+  --tint: #ffedc0;
+}
+.pathMap .idle,
+.pathFacts .idle {
+  color: #77678b;
+  --start: #ae99be;
+  --end: #c6b6d3;
+  --tint: #f4edfc;
+}
+.pathMap .off {
+  color: #8b7b89;
+  --start: #bdb4be;
+  --end: #c7c1cd;
+  --tint: #f4f0f6;
+}
+.curve path {
+  fill: none;
+  stroke-width: 3;
+  vector-effect: non-scaling-stroke;
+}
+.curve.focus path {
+  stroke-width: 4;
+}
+.curve .halo {
+  stroke: var(--start);
+  opacity: 0.1;
+  stroke-width: 8px;
+}
+.curve.focus .halo {
+  stroke-width: 12px;
+  opacity: 0.17;
+}
+.curve .trace {
+  stroke: white;
+  stroke-width: 2px;
+  stroke-dasharray: 4 128;
+  animation: travel 2.4s linear infinite;
+  stroke-linecap: round;
+}
+.curve.second .trace {
+  animation-duration: 3s;
+}
+@keyframes travel {
+  to {
+    stroke-dashoffset: -132px;
+  }
+}
+.curve.idle path,
+.curve.off path {
+  stroke-dasharray: 5 6;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.curve.off .halo,
+.curve.idle .halo {
+  display: none;
+}
+.endpoint {
+  --size: 68px;
+  position: absolute;
+  top: calc(50% - var(--size) / 2);
+  width: 22%;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  gap: 5px;
+}
+.endpoint.self {
+  left: -1%;
+  --ring: var(--sky);
+  --petal: var(--pink);
+}
+.endpoint.other {
+  right: -1%;
+  --ring: var(--pink);
+  --petal: var(--sky);
+}
+.medal {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 15px;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 3px white,
+    0 0 0 7px var(--ring),
+    0 0 0 9px var(--outline),
+    1px 4px 0 9px #72576b22;
+}
+.medal .flower {
+  position: absolute;
+  bottom: -9px;
+  right: -10px;
+  color: var(--petal);
+  rotate: 12deg;
+}
+.endpoint b {
+  font-weight: 720;
+  white-space: nowrap;
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+.endpoint code {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.lane {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  left: 50%;
+  padding: 0 14px;
+  min-height: 38px;
+  max-width: 54%;
+  gap: 9px;
+  font-size: 12px;
+  border: 1.5px solid color-mix(in srgb, var(--start) 60%, white);
+  border-radius: 99px;
+  box-shadow: 0 3px 0 var(--tint);
+}
+.lane[aria-pressed='true'] {
+  background: var(--tint);
+  border: 2px solid var(--outline);
+  box-shadow: 1px 3px 0 var(--outline);
+}
+.lane:not(:disabled):hover {
+  background: var(--tint);
+  border-color: var(--outline);
+}
+.lane b {
+  font-weight: 710;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.lane em {
+  font-size: 11px;
+  font-weight: 640;
+  font-style: normal;
+}
+.lane span {
+  color: var(--ink);
+  font-weight: 600;
+}
+.lane i {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 100%;
+  background: var(--start);
+}
+.lane .avatar {
+  --size: 25px;
+}
+@media (max-width: 600px) {
+  .lane span {
+    white-space: nowrap;
+  }
+  .lane .avatar {
+    --size: 21px;
+  }
+  .endpoint {
+    --size: 42px;
+    font-size: 12px;
+  }
+  .endpoint.self {
+    left: 1%;
+  }
+  .endpoint.other {
+    right: 1%;
+  }
+  .medal {
+    box-shadow:
+      0 0 0 2px white,
+      0 0 0 5px var(--ring),
+      0 0 0 6.5px var(--outline);
+  }
+  .medal .flower {
+    width: 18px;
+    height: 18px;
+  }
+  .endpoint code {
+    font-size: 10px;
+  }
+  .lane {
+    max-width: 52%;
+    gap: 5px;
+    padding-inline: 8px;
+    font-size: 11px;
+  }
+  .lane em,
+  .lane i {
+    display: none;
+  }
+}

@@ -1,0 +1,74 @@
+.mLoginRow button,
+.androidApp .mAuth a {
+  min-width: 70px;
+  padding: 0 13px;
+  background: #f1f9ff;
+  font-size: 14px;
+  font-weight: 660;
+  color: #1d699f;
+  border: 1px solid #bedbf4;
+  border-radius: 16px;
+}
+.androidApp .mLoginRow button:not(:disabled):hover {
+  background: #e2f3ff;
+  border-color: #bedbf4;
+}
+.mLogin {
+  scroll-margin-block: 12px;
+}
+.mLobby .mLogin {
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(114, 134, 178, 0.24);
+  border-radius: 16px;
+}
+.mLobby .mLoginRow {
+  padding: 9px 12px;
+}
+.androidApp .mAuth {
+  padding: 0 15px 16px;
+}
+.mAuth > div,
+.mInviteReady > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.mAuth > div {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.mAuth code {
+  font-weight: 700;
+  font-size: 19px;
+  letter-spacing: 1px;
+}
+.androidApp .mAuth a {
+  justify-content: center;
+  margin-block: 7px 10px;
+}
+.mAuth a .lucide {
+  width: 16px;
+}
+.mAuth small {
+  display: block;
+  font-weight: 450;
+  font-size: 12px;
+  color: var(--muted);
+}
+.mLogin .warning {
+  margin: 0 12px 14px;
+}
+.androidApp .mExit,
+.androidApp .mStopInvite {
+  color: var(--danger);
+  border: 1px solid #edd9e0;
+  width: 100%;
+  margin-top: 30px;
+  background: #fff9fb;
+  border-radius: 18px;
+  min-height: 51px;
+}
+.androidApp .mStopInvite {
+  margin: 16px 0 0;
+}

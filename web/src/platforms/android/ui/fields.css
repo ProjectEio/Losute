@@ -1,0 +1,105 @@
+.mFormRow {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.mFormRow > span,
+.mFormRow > label {
+  font-size: 14px;
+  font-weight: 660;
+  padding-left: 3px;
+}
+.androidApp .mField {
+  width: 100%;
+  min-height: 53px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 11px;
+  background: white;
+  color: var(--ink);
+  border: var(--rule);
+  border-radius: 17px;
+  box-shadow: var(--shadow);
+  padding: 0 15px;
+  transition: box-shadow 0.15s;
+}
+.androidApp .mField:focus-within {
+  box-shadow: 2px 3px var(--sky);
+}
+.mField > .lucide {
+  color: #706076;
+}
+.androidApp .mField input,
+.androidApp .mSearch input {
+  flex: 1;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+.mField button.bare,
+.mField button.icon {
+  padding-inline: 4px;
+  margin-right: -9px;
+  color: var(--blue);
+  font-size: 14px;
+  gap: 5px;
+}
+.mField button.bare .lucide {
+  width: 16px;
+}
+.androidApp button.mMethod:not(:disabled):hover {
+  border-color: var(--outline);
+  background: white;
+}
+.mMethod span {
+  flex: 1;
+  text-align: start;
+  font-size: 16px;
+  font-weight: 470;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mModes:not(.expanded) [role='group'] {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  background: rgba(238, 244, 253, 0.85);
+  border-radius: 16px;
+  border: 1px solid rgba(114, 134, 178, 0.24);
+  padding: 4px;
+}
+.androidApp .mModes:not(.expanded) button {
+  padding: 0 5px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #7d6f80;
+  font-size: 14px;
+  font-weight: 630;
+  white-space: normal;
+  word-break: keep-all;
+  gap: 7px;
+  transition:
+    background 0.16s ease,
+    box-shadow 0.16s ease,
+    color 0.16s ease;
+}
+.mSymbol {
+  display: inline-flex;
+  flex: none;
+}
+.androidApp .mModes:not(.expanded) button[aria-pressed='true'] {
+  background: #ffffff;
+  color: #3e3542;
+  box-shadow: 0 2px 8px rgba(62, 53, 66, 0.1);
+  font-weight: 730;
+}
+.mModes [aria-pressed='true'] .mSymbol {
+  color: #2594df;
+}
+.mModes button:last-child[aria-pressed='true'] .mSymbol {
+  color: #e84c85;
+}

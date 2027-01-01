@@ -1,0 +1,128 @@
+.mac {
+  display: block;
+  margin-top: 10px;
+}
+.statsSplit {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+}
+.inspector,
+.statsSplit dl {
+  min-width: 0;
+  padding: 24px 28px 22px 0;
+}
+.inspector,
+.statsSplit dl + dl {
+  border-left: 1px solid var(--line);
+  padding: 24px 0 22px 28px;
+}
+.transportTable {
+  overflow: auto;
+  padding-bottom: 10px;
+}
+.transportTable > div {
+  display: grid;
+  grid-template-columns: 1.3fr repeat(4, 1fr);
+  min-width: 330px;
+  text-align: right;
+  font-size: 12px;
+  align-items: center;
+  min-height: 33px;
+  border-bottom: 1px solid var(--line);
+}
+.transportTable > div:first-child {
+  color: var(--muted);
+}
+.transportTable > div > :first-child {
+  text-align: left;
+}
+.transportTable .selected {
+  color: var(--green);
+}
+.transportTable .blocked {
+  color: var(--danger);
+}
+dl > div,
+.ice > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px 18px;
+  font-size: 13px;
+  padding: 7px 0;
+}
+dt {
+  color: var(--muted);
+}
+dd {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.statsSplit dl > div {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.ice {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+  padding-top: 11px;
+}
+.ice summary {
+  color: var(--muted);
+  font-weight: 530;
+  font-size: 13px;
+}
+.ice > div {
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+.ice small {
+  flex-basis: 100%;
+  font-size: 12px;
+}
+@media (max-width: 960px) {
+  .statsSplit {
+    grid-template-columns: 1fr;
+  }
+  .inspector,
+  .statsSplit dl,
+  .statsSplit dl + dl {
+    padding: 15px 0;
+    border-left: 0;
+  }
+  .inspector {
+    border-top: 1px solid var(--line);
+  }
+  .statsSplit dl + dl {
+    padding-top: 0;
+  }
+}
+
+.stunReadings {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.stunReadings h2 {
+  font-size: 15px;
+  margin: 16px 0 6px;
+}
+.statsSplit .stunReadings dl {
+  padding: 0;
+}
+.statsSplit .stunReadings dl > div {
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.stunReadings dd {
+  flex: 1;
+  min-width: 9em;
+}
+.stunReadings small {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 3px 10px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 450;
+}

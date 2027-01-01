@@ -1,0 +1,48 @@
+# Archive & build outputs
+_archive/
+bin/
+*.exe
+*.test
+*.out
+*.tsbuildinfo
+
+# Frontend dependencies & build
+web/node_modules/
+web/build/ui/
+web/dist/
+coverage/
+
+# Android build outputs, wrapper & signing
+android/.gradle/
+android/.idea/
+android/local.properties
+android/**/build/
+android/build/
+android/gradlew
+android/gradlew.bat
+android/gradle/wrapper/
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.dpapi
+*.idsig
+key.properties
+keystore.properties
+
+# Profiling, logs & temp files
+*.log
+*.pprof
+*.prof
+*.tmp
+*.swp
+
+# Local environment & editor/OS files
+.env
+.env.*
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

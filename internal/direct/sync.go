@@ -1,0 +1,169 @@
+package direct
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+const (
+	signalPoll = 900 * time.Millisecond
+	fastPoll   = 140 * time.Millisecond
+)
+
+func (s *Session) leave() {
+	s.mu.Lock()
+	if s.book != nil {
+		s.mu.Unlock()
+		return
+	}
+	i := s.invite
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, _ = i.exchange(ctx, record{ID: s.id})
+}
+
+// After bootstrap this worker only operates on the local replica.
+// Batch simultaneous interface changes without holding the transport lock.
+func (s *Session) run() {
+	defer s.leave()
+	timer := time.NewTimer(signalPoll)
+	defer timer.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-s.wake:
+			timer.Reset(25 * time.Millisecond)
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-timer.C:
+			}
+			select {
+			case <-s.wake:
+			default:
+			}
+		case <-timer.C:
+		}
+		err := s.refresh(allowBootstrap)
+		s.mu.Lock()
+		delay := signalPoll
+		s.warning = ""
+		if err != nil {
+			s.warning = err.Error()
+		} else if s.book == nil && time.Now().Before(s.fastUntil) && s.waitingForOffers() {
+			delay = fastPoll
+		}
+		if err == nil && !s.repairAt.IsZero() {
+			delay = min(delay, time.Until(s.repairAt))
+		}
+		s.mu.Unlock()
+		timer.Reset(delay)
+	}
+}
+
+// Stop short polling as soon as there is no candidate left to wait for.
+// A new local candidate will still wake the signal worker immediately.
+func (s *Session) waitingForOffers() bool {
+	for _, p := range s.peers {
+		for _, l := range p.paths {
+			if l.out == nil && len(l.local.Candidates) != 0 &&
+				(l.remote.Generation < l.local.Generation || !l.remote.Complete ||
+					((l.local.Punch.Valid() || l.ice.State == "tcp-discovery" || l.ice.State == "tcp-waiting") && !l.remote.Punch.Valid())) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (l *path) publishable() bool {
+	return l.local.User != "" && (l.local.Complete || len(l.local.Candidates) > 0)
+}
+
+type syncMode uint8
+
+const (
+	allowBootstrap syncMode = iota
+	requireLocal
+)
+
+// The worker and an immediately requested invitation must not acknowledge
+// different directory revisions. Only publication is serialized, never ICE.
+func (s *Session) refresh(mode syncMode) error {
+	s.publishMu.Lock()
+	defer s.publishMu.Unlock()
+	if err := s.ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if mode == requireLocal && s.book != nil {
+		s.mu.Unlock()
+		return nil
+	}
+	s.attachBook()
+	book := s.book
+	s.mu.Unlock()
+	if book == nil && mode == requireLocal {
+		return errors.New("请等待首条连接建立")
+	}
+
+	pub := s.publication()
+	var items map[string]record
+	var err error
+	if book != nil {
+		items = book.update(pub.record)
+		if len(items) == 0 {
+			err = errExpired
+		}
+	} else {
+		items, err = pub.invite.exchange(s.ctx, pub.record)
+	}
+	if errors.Is(err, errExpired) {
+		s.mu.Lock()
+		s.signal.cursor = 0
+		for _, p := range s.peers {
+			p.dirty++
+		}
+		s.wake.send()
+		s.mu.Unlock()
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	self, peers, err := s.decodeMembership(pub, items)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if err := s.ctx.Err(); err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	s.lastSignal = time.Now()
+	full := self.Full
+	s.lan.view.Polls++
+	s.lan.view.Letters += uint64(len(pub.Mail))
+	if len(peers) == 0 && !full {
+		s.lan.view.Unchanged++
+	}
+	events := s.reconcile(self, peers, full)
+	s.repairConnectivity(s.lastSignal)
+	s.seat = self
+	s.signal.cursor = self.Cursor
+	if len(pub.Body) > 0 {
+		s.signal.profile = pub.profile
+		s.signal.photo = pub.photo
+	}
+	for id, rev := range pub.sent {
+		if p := s.peers[id]; p != nil && p.dirty == rev {
+			p.dirty = 0
+		}
+	}
+	s.mu.Unlock()
+	s.notifyPeers(events)
+	return nil
+}

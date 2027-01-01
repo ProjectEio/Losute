@@ -1,0 +1,231 @@
+.traceLayout {
+  container-type: inline-size;
+  color: var(--ink);
+  position: relative;
+  isolation: isolate;
+}
+.traceLayout.long {
+  max-width: 500px;
+  max-height: 330px;
+  overflow: auto;
+  margin-inline: auto;
+  scrollbar-width: thin;
+}
+.routeTrace {
+  --size: 40px;
+  position: relative;
+  margin: 0;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  padding: 92px 9% 118px;
+  background:
+    radial-gradient(ellipse 33% 62% at 10% 50%, #d6eeffad, transparent 86%),
+    radial-gradient(ellipse 33% 62% at 90% 50%, #ffe3f090, transparent 86%);
+}
+.routeTrace li {
+  position: relative;
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  --ring: #ffdf94;
+}
+.routeTrace li:first-child {
+  flex: 0;
+  --ring: var(--sky);
+  --petal: var(--pink);
+}
+.routeTrace li:last-child {
+  --ring: var(--pink);
+  --petal: var(--sky);
+}
+.routeTrace li:first-child .routeStop,
+.routeTrace li:last-child .routeStop {
+  --size: 58px;
+}
+.routeStop {
+  position: relative;
+  z-index: 1;
+  width: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.stopFace {
+  display: grid;
+  place-items: center;
+  position: relative;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 3px #fff,
+    0 0 0 6px var(--ring),
+    0 0 0 7.5px var(--outline),
+    0 4px 0 7px #68527122;
+}
+.stopFace svg {
+  width: 20px;
+  height: 20px;
+  color: var(--petal);
+  position: absolute;
+  bottom: -8px;
+  right: -9px;
+}
+.routeStop b,
+.routeStop code {
+  position: absolute;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  max-width: min(15cqw, 128px);
+}
+.routeStop b {
+  top: calc(50% + 49px);
+  font-size: 14px;
+  font-weight: 710;
+}
+.routeStop code {
+  top: calc(50% + 72px);
+  font-size: 11px;
+  color: var(--muted);
+}
+.edgeInfo {
+  --color: #508ecc;
+  display: flex;
+  justify-content: center;
+  position: relative;
+  width: 100%;
+  color: var(--color);
+  font-weight: 630;
+  font-size: 12px;
+}
+.edgeInfo.tcp {
+  --color: #c2658e;
+}
+.edgeInfo i {
+  background: linear-gradient(90deg, var(--color), color-mix(in srgb, var(--color) 50%, #fff), var(--color));
+  width: 100%;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 8px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color) 11%, transparent);
+}
+.edgeInfo i:before {
+  content: '';
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, transparent 0%, white 40%, white 55%, transparent 95%) center / 19px 100%
+    no-repeat;
+  animation: edgeFlow 1.6s linear infinite;
+}
+@keyframes edgeFlow {
+  from {
+    transform: translateX(-50%);
+  }
+  to {
+    transform: translateX(50%);
+  }
+}
+.edgeInfo span,
+.edgeInfo strong {
+  position: absolute;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.edgeInfo span {
+  bottom: 17px;
+}
+.edgeInfo strong {
+  top: 16px;
+  font-weight: 590;
+  color: var(--ink);
+}
+.compact .routeTrace {
+  padding-block: 32px 60px;
+  background: none;
+  margin-bottom: 15px;
+}
+.compact .routeTrace .routeStop {
+  --size: 28px;
+}
+.compact .routeStop code,
+.compact .stopFace svg {
+  display: none;
+}
+.compact .routeStop b {
+  top: calc(50% + 29px);
+  font-size: 12px;
+}
+@container (max-width:640px) {
+  .routeTrace,
+  .compact .routeTrace {
+    padding: 18px 10px;
+    display: block;
+    background: none;
+    margin-bottom: 0;
+  }
+  .routeTrace li {
+    display: block;
+  }
+  .routeTrace li .routeStop,
+  .routeTrace li:first-child .routeStop,
+  .routeTrace li:last-child .routeStop {
+    --size: 30px;
+    width: 100%;
+    justify-content: start;
+    gap: 16px;
+  }
+  .routeStop b,
+  .compact .routeStop b,
+  .routeStop code {
+    position: static;
+    max-width: none;
+    min-width: 0;
+  }
+  .routeStop b,
+  .compact .routeStop b {
+    font-size: 13px;
+  }
+  .routeStop code,
+  .compact .routeStop code {
+    display: block;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .stopFace {
+    box-shadow:
+      0 0 0 2px white,
+      0 0 0 4px var(--ring),
+      0 0 0 5px var(--outline);
+  }
+  .stopFace svg,
+  .compact .stopFace svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+    bottom: -5px;
+    right: -6px;
+  }
+  .edgeInfo {
+    padding-left: 46px;
+    height: 37px;
+    font-size: 11px;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .edgeInfo span,
+  .edgeInfo strong {
+    position: static;
+  }
+  .edgeInfo i {
+    width: 3px;
+    height: 100%;
+    left: 14px;
+    position: absolute;
+  }
+  .edgeInfo i:before {
+    animation: none;
+    background: none;
+  }
+}

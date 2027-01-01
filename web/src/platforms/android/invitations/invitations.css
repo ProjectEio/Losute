@@ -1,0 +1,27 @@
+.androidApp .mInviteReady {
+  display: grid;
+  color: var(--muted);
+  gap: 10px;
+  padding: 10px 0;
+  font-size: 14px;
+  font-weight: 620;
+}
+.androidApp .mInviteReady > div button,
+.androidApp .mInviteReady .mCopy:not(.primary) {
+  flex: 1;
+  color: var(--ink);
+  border: 1px solid #c8dff3;
+  background: var(--light);
+  justify-content: center;
+  padding: 0 8px;
+}
+.mNetInfo {
+  padding: 3px 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+.mNetInfo > div {
+  font-size: 14px;
+}
+.mNetInfo dd {
+  font-weight: 640;
+}

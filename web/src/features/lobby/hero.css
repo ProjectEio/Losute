@@ -1,0 +1,81 @@
+.meshHero {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 2px 4px;
+  user-select: none;
+  pointer-events: none;
+}
+.heroPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(114, 134, 178, 0.24);
+  box-shadow: 0 2px 8px rgba(84, 108, 158, 0.08);
+  font-size: 12px;
+  color: #645768;
+  max-width: 100%;
+}
+.heroDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #2e9458;
+  box-shadow: 0 0 0 3px rgba(46, 148, 88, 0.16);
+  flex: none;
+}
+.heroPill b {
+  color: #3e3542;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 132px;
+}
+.heroDiv {
+  width: 1px;
+  height: 10px;
+  background: rgba(114, 134, 178, 0.3);
+  flex: none;
+}
+.heroPill code {
+  font-size: 11px;
+  color: #2594df;
+  font-weight: 650;
+}
+.heroTitle {
+  margin: 0;
+  font-family: Fredoka, Inter, NotoUI, sans-serif;
+  font-size: 27px;
+  line-height: 1.24;
+  font-weight: 760;
+  letter-spacing: -0.02em;
+  color: #3e3542;
+}
+.heroAccent {
+  position: relative;
+  display: inline-block;
+  margin-left: 6px;
+  isolation: isolate;
+}
+.heroAccent::after {
+  content: '';
+  position: absolute;
+  left: -3px;
+  right: -3px;
+  bottom: 2px;
+  height: 10px;
+  border-radius: 6px;
+  z-index: -1;
+}
+.heroAccent.sky::after {
+  background: linear-gradient(90deg, rgba(190, 228, 255, 0.92), rgba(255, 194, 214, 0.72));
+}
+.heroAccent.pink::after {
+  background: linear-gradient(90deg, rgba(255, 194, 214, 0.92), rgba(255, 241, 184, 0.85));
+}

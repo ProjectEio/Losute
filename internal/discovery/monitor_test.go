@@ -1,0 +1,120 @@
+package discovery
+
+import (
+	"context"
+	"net"
+	"net/netip"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"losute/pkg/stun"
+)
+
+// A pending idle observation must wake on the first member and keep its
+// source socket. This test never uses DNS outside the local machine.
+func TestWatchUDPRecheckAndCancellation(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1", "::1"} {
+		t.Run(addr, func(t *testing.T) {
+			ip := net.ParseIP(addr)
+			v6 := ip.To4() == nil
+			network := "udp4"
+			mapped := net.ParseIP("198.51.100.5")
+			if v6 {
+				network = "udp6"
+				mapped = net.ParseIP("2001:db8::5")
+			}
+			srv, err := net.ListenUDP(network, &net.UDPAddr{IP: ip})
+			if err != nil {
+				t.Skipf("no loopback: %v", err)
+			}
+			defer srv.Close()
+			serviceDone := make(chan struct{})
+			go func() {
+				defer close(serviceDone)
+				var buf [512]byte
+				for round := 0; round < 2; round++ {
+					n, src, err := srv.ReadFromUDP(buf[:])
+					if err != nil {
+						return
+					}
+					tx, err := stun.ParseBindingRequest(buf[:n])
+					if err != nil {
+						return
+					}
+					data, err := stun.BuildBindingResponse(tx, &net.UDPAddr{IP: mapped, Port: 44000 + round})
+					if err != nil {
+						return
+					}
+					if _, err := srv.WriteToUDP(data, src); err != nil {
+						return
+					}
+				}
+			}()
+			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			defer cancel()
+			uris := mustParseSTUNURIs(t, []string{"stun:" + srv.LocalAddr().String()})
+			pool := ForFamily(uris, nil, v6, false)
+			recheck := make(chan struct{}, 1)
+			var opened atomic.Int32
+			m := Monitor{
+				IPv6: v6, Recheck: recheck, Idle: func() bool { return true },
+				Open: func(ipv6 bool) (net.PacketConn, error) {
+					opened.Add(1)
+					if ipv6 != v6 {
+						t.Error("monitor opened the wrong family")
+					}
+					return net.ListenUDP(network, &net.UDPAddr{IP: ip})
+				},
+			}
+			updates := make(chan stun.MappingView, 2)
+			stopped := make(chan struct{})
+			go func() {
+				defer close(stopped)
+				pool.WatchUDP(ctx, m, func(view stun.MappingView) { updates <- view })
+			}()
+			for round := 0; round < 2; round++ {
+				select {
+				case <-ctx.Done():
+					t.Fatal("monitor ignored recheck")
+				case view := <-updates:
+					if view.Changes != round || view.Pattern != "single" || view.Replies != 1 {
+						t.Fatalf("round %d: %+v", round, view)
+					}
+				}
+				if round == 0 {
+					recheck <- struct{}{}
+				}
+			}
+			cancel()
+			select {
+			case <-stopped:
+			case <-time.After(time.Second):
+				t.Fatal("cancel did not release UDP monitor")
+			}
+			if opened.Load() != 1 {
+				t.Fatal("socket changed without a rebind")
+			}
+			<-serviceDone
+		})
+	}
+}
+
+func TestWatchTCPClosesOnCancel(t *testing.T) {
+	mapped := netip.MustParseAddrPort("198.51.100.7:44444")
+	server, _ := tcpService(t, "127.0.0.1", mapped)
+	p := New(nil, []string{server})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	updates := 0
+	p.WatchTCP(ctx, false, netip.AddrPort.IsValid, func(view stun.MappingView) {
+		updates++
+		if view.Pattern != "single" || view.Replies != 1 {
+			t.Error(view)
+		}
+		cancel()
+	})
+	if updates != 1 || ctx.Err() != context.Canceled {
+		t.Fatal(updates, ctx.Err())
+	}
+}

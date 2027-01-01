@@ -1,0 +1,130 @@
+/* Common surfaces for preferences, pickers and confirmation sheets. */
+.androidApp .mProfileLink {
+  position: relative;
+  padding: 18px;
+  gap: 17px;
+  width: 100%;
+  text-align: start;
+  min-height: 99px;
+  background:
+    radial-gradient(circle at 4% 12%, #dff4ff 0, transparent 64%), linear-gradient(105deg, white, #fff7fa);
+}
+.mProfileLink .mPortrait {
+  --size: 52px;
+  box-shadow:
+    0 0 0 2px white,
+    0 0 0 3.5px var(--outline);
+}
+.mProfileLink .flower {
+  width: 21px;
+  height: 21px;
+  position: absolute;
+  right: -7px;
+  bottom: -5px;
+}
+.mProfileLink > span:nth-child(2),
+.mLoginRow > div {
+  min-width: 0;
+  flex: 1;
+}
+.mProfileLink b {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 20px;
+  font-weight: 740;
+}
+.mProfileLink small,
+.mLoginRow small {
+  display: block;
+  font-weight: 440;
+  font-size: 13px;
+  line-height: 1.6;
+  margin-top: 3px;
+}
+.androidApp .mModes.expanded button,
+.androidApp .mChoiceList button,
+.mLoginRow {
+  padding: 16px 14px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  font-weight: 640;
+  white-space: normal;
+  gap: 12px;
+  border-radius: 0;
+}
+.mModes.expanded button span:nth-child(2),
+.mChoiceList button span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+.androidApp .mModes.expanded button + button,
+.androidApp .mChoiceList button + button {
+  border-top: 1px solid var(--line);
+}
+.mChoiceList .mSymbol,
+.mModes.expanded .mSymbol,
+.mLoginRow .mSymbol {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: #e3f3ff;
+  color: #2c78b2;
+}
+.mModes.expanded button:last-child .mSymbol,
+.mChoiceList button:nth-child(2) .mSymbol,
+.mLoginRow .mSymbol {
+  background: #ffe9f0;
+  color: #a74770;
+}
+.mRadio {
+  width: 21px;
+  height: 21px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid #c4b9c5;
+  border-radius: 50%;
+  background: white;
+}
+[aria-pressed='true'] > .mRadio {
+  background: var(--sky);
+  border-color: var(--outline);
+  box-shadow: 0 1px var(--outline);
+}
+.androidApp .mRadio .lucide {
+  width: 14px;
+  height: 14px;
+  stroke-width: 3px;
+}
+[aria-pressed='true'] > .mRadio:empty:after {
+  content: '';
+  border-radius: 50%;
+  background: var(--ink);
+  width: 9px;
+  height: 9px;
+}
+@media (max-width: 350px) {
+  .androidApp .mModes.expanded button,
+  .mLoginRow {
+    padding-inline: 11px;
+    gap: 9px;
+  }
+  .mLoginRow .mSymbol,
+  .mModes.expanded .mSymbol {
+    width: 33px;
+    height: 36px;
+  }
+  .mLoginRow button {
+    min-width: 56px;
+    padding: 0 8px;
+  }
+}

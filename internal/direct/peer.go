@@ -1,0 +1,56 @@
+package direct
+
+import (
+	"context"
+	"crypto/cipher"
+	"sync"
+	"time"
+
+	"losute/pkg/route"
+)
+
+type peer struct {
+	mesh                   meshLink
+	card                   record
+	avatar                 []byte
+	fullAt                 time.Time
+	lastVersion, sentTable uint64
+	slot                   byte
+	order                  uint64
+	absent                 bool
+	networks               transports
+	dirty                  uint64
+	candidates             routePair
+	selected, backup       forwardingPath
+	broadcastSeen          replayWindow
+	ingress                stormGuard
+	pair                   cipher.AEAD
+	advert                 announcement
+	relaySeq               uint64
+	seen                   replayWindow
+	PeerView
+	ctx      context.Context
+	cancel   context.CancelFunc
+	paths    map[string]*path
+	picker   route.Selector
+	pacer    route.Pacer
+	lastSend time.Time
+	decodeMu sync.Mutex
+	decoder  *route.Decoder
+	seq      uint64
+	last     string
+}
+
+type path struct {
+	stopSetup     context.CancelFunc
+	plan          *networkPlan
+	tcpObserved   time.Time
+	tcpMapping    string
+	endpoint      string
+	local, remote offer
+	changed       notice
+	ice           ICEView
+	sample        route.Sample
+	updated       time.Time
+	out           chan route.Packet
+}

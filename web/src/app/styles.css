@@ -1,0 +1,8 @@
+/* Cascade order is explicit. The selected platform adds its own styles last. */
+@import '../styles/theme.css';
+@import '../styles/base.css';
+@import '../styles/controls.css';
+@import '../shared/ui/dialog.css';
+@import '../shared/ui/mascot.css';
+@import '../features/profile/profile.css';
+@import '../features/diagnostics/index.css';

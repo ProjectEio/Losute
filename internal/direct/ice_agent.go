@@ -1,0 +1,92 @@
+package direct
+
+import (
+	"net"
+	"strings"
+	"time"
+
+	"github.com/pion/ice/v4"
+	"github.com/pion/stun/v4"
+)
+
+// ICEView deliberately omits candidate addresses and credentials.
+type ICEView struct {
+	Network, State                        string
+	Generation, Local, Remote, Migrations int
+	Complete                              bool
+	LocalType, RemoteType                 string
+	SetupMS                               int64
+	Gateway                               string
+	TCPMapping                            string
+}
+
+// One independently nominated pair per transport and address family.
+func (s *Session) newAgent(n ice.NetworkType, l *path, gen int) (*ice.Agent, func(), error) {
+	cleanup := func() {}
+	kinds := []ice.CandidateType{ice.CandidateTypeHost}
+	opts := []ice.AgentOption{
+		ice.WithNetworkTypes([]ice.NetworkType{n}),
+		ice.WithInterfaceFilter(func(name string) bool { return !strings.HasPrefix(name, "Losute-") }),
+		ice.WithMulticastDNSMode(ice.MulticastDNSModeDisabled),
+		ice.WithSTUNGatherTimeout(2200 * time.Millisecond),
+		// Leave the first check interval for host candidates. Allow extra
+		// checks when the remote tunnel delivers its snapshot much later.
+		ice.WithSrflxAcceptanceMinWait(200 * time.Millisecond),
+		ice.WithPrflxAcceptanceMinWait(300 * time.Millisecond),
+		ice.WithMaxBindingRequests(16),
+	}
+	if s.opts.iceNet != nil {
+		opts = append(opts, ice.WithNet(s.opts.iceNet))
+	}
+	if s.opts.LoopbackOnly {
+		opts = append(opts, ice.WithIncludeLoopback(), ice.WithIPFilter(func(ip net.IP) bool { return ip.IsLoopback() }))
+	}
+	if pool := s.plan.Load().family(n.IsIPv6()); n.IsUDP() && pool.UDPCount() > 0 {
+		kinds = append(kinds, ice.CandidateTypeServerReflexive)
+		// Keep the existing socket when the last UDP route rebinds. Pion
+		// validates the request with this ICE generation's credentials before
+		// invoking the handler. Only accept a new peer-reflexive endpoint when
+		// our data probes have already declared the old pair unreachable.
+		opts = append(opts, ice.WithUrls(pool.ICEURLs(gen)), ice.WithKeepaliveInterval(550*time.Millisecond),
+			ice.WithBindingRequestHandler(func(_ *stun.Message, local, remote ice.Candidate, _ *ice.CandidatePair) bool {
+				if remote.Type() != ice.CandidateTypePeerReflexive || remote.NetworkType() != n || remote.Port() < 1024 || !net.ParseIP(remote.Address()).IsGlobalUnicast() {
+					return false
+				}
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				if l.local.Generation != gen || l.out == nil || l.sample.Up || l.endpoint == remote.ID() {
+					return false
+				}
+				l.endpoint = remote.ID()
+				return true
+			}))
+		// With an explicit filter Pion binds a STUN socket on each
+		// matching address instead of using only the default route.
+		if s.opts.STUNInterfaces {
+			opts = append(opts, ice.WithIPFilter(func(ip net.IP) bool { return ip.IsGlobalUnicast() }))
+		}
+	}
+	if n.IsTCP() {
+		addr := ":0"
+		if s.opts.LoopbackOnly {
+			addr = "127.0.0.1:0"
+			if n.IsIPv6() {
+				addr = "[::1]:0"
+			}
+		}
+		listener, err := net.Listen(n.String(), addr)
+		if err != nil {
+			return nil, nil, err
+		}
+		mux := ice.NewTCPMuxDefault(ice.TCPMuxParams{Listener: listener, ReadBufferSize: 8192, WriteBufferSize: 1 << 18, FirstStunBindTimeout: 5 * time.Second})
+		cleanup = func() { _ = mux.Close() }
+		opts = append(opts, ice.WithTCPMux(mux))
+	}
+	opts = append(opts, ice.WithCandidateTypes(kinds))
+	agent, err := ice.NewAgentWithOptions(opts...)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return agent, func() { _ = agent.Close(); cleanup() }, nil
+}

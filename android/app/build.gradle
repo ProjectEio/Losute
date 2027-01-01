@@ -1,0 +1,56 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+
+def releaseVersion = providers.gradleProperty('losuteVersion').getOrElse('1.0.0')
+if (!(releaseVersion ==~ /(?:0|[1-9][0-9]{0,3})\.(?:0|[1-9][0-9]{0,2})\.(?:0|[1-9][0-9]{0,2})/)) {
+    throw new GradleException("Invalid Losute version: $releaseVersion")
+}
+def (major, minor, patch) = releaseVersion.tokenize('.').collect { it.toInteger() }
+if (major > 2099 || releaseVersion == '0.0.0') {
+    throw new GradleException("Losute version out of range: $releaseVersion")
+}
+
+android {
+    namespace 'app.losute'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'app.losute'
+        minSdk 26
+        targetSdk 36
+        versionCode major * 1000000 + minor * 1000 + patch
+        versionName releaseVersion
+    }
+
+    sourceSets.main {
+        jniLibs.srcDir layout.buildDirectory.dir('native')
+        res.srcDir layout.buildDirectory.dir('branding')
+        assets.srcDir layout.buildDirectory.dir('notices')
+    }
+
+    packaging {
+        // The NDK linker already strips the Go shared object.
+        jniLibs.keepDebugSymbols += ['**/liblosute.so']
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// Keep the launcher and desktop icon in sync without checking in another copy.
+tasks.register('branding', Copy) {
+    from '../../web/public/losute.png'
+    into layout.buildDirectory.dir('branding/drawable-nodpi')
+}
+tasks.register('checkLosuteCore') {
+    doLast {
+        def libraries = fileTree(layout.buildDirectory.dir('native')) { include '*/liblosute.so' }
+        if (libraries.isEmpty() || !layout.buildDirectory.file('notices/THIRD-PARTY-NOTICES.txt').get().asFile.isFile()) {
+            throw new GradleException("Run build-android.ps1 from the repository root to compile the native core and collect notices.")
+        }
+    }
+}
+tasks.named('preBuild').configure { dependsOn 'branding', 'checkLosuteCore' }

@@ -1,0 +1,89 @@
+package netprobe
+
+import (
+	"encoding/json"
+	"errors"
+	"net/netip"
+	"strings"
+	"testing"
+)
+
+func ips(input ...string) []netip.Addr {
+	var addresses []netip.Addr
+	for _, s := range input {
+		addresses = append(addresses, netip.MustParseAddr(s))
+	}
+	return addresses
+}
+
+func TestCapabilitiesAndPrivacy(t *testing.T) {
+	raw := Inventory{RoutesKnown: true, Links: []Link{
+		{Name: "lan", Addresses: ips("192.168.10.44", "fd20::2", "fe80::2", "::ffff:192.168.10.44"),
+			Gateways: ips("192.168.10.1", "192.168.10.1", "fe80::1%12", "::", "127.0.0.1"), Default4: true,
+			Server4: netip.MustParseAddr("192.168.10.12")},
+		{Name: "Losute-66", Addresses: ips("10.0.66.4"), Default6: true, Gateways: ips("10.0.66.1")},
+		{Name: "empty", Addresses: ips("::1", "127.0.0.1", "fe80::10", "169.254.1.1"), Default6: true},
+	}}
+	s := summarize(raw)
+	if !s.IPv4.Available || !s.IPv6.Available || !s.PublicRoute(false) || s.PublicRoute(true) {
+		t.Fatal(s.Summary)
+	}
+	if s.IPv4.Gateways != 1 || s.IPv6.Gateways != 1 || s.IPv4.DHCPServers != 1 || s.DHCPGateways != 1 || len(s.links) != 1 {
+		t.Fatal(s.Summary)
+	}
+	data, _ := json.Marshal(s)
+	if strings.Contains(string(data), "192.168") || strings.Contains(string(data), "fe80") || strings.Contains(string(data), "lan") {
+		t.Fatalf("private inventory leaked: %s", data)
+	}
+	raw.Links[0].Gateways = ips("fe80::1", "192.168.10.1")
+	if !s.Equal(summarize(raw)) {
+		t.Fatal("order or alias alone was treated as a network change")
+	}
+	raw.Links[0].Addresses = ips("192.168.10.88", "fd20::2")
+	if s.Equal(summarize(raw)) {
+		t.Fatal("DHCP address change was missed")
+	}
+}
+
+func TestCellularAndIncompleteObservation(t *testing.T) {
+	if !(Summary{}).PublicRoute(true) || !(Summary{Known: true}).PublicRoute(false) {
+		t.Fatal("unknown routes disabled ICE")
+	}
+	inv := Inventory{RoutesKnown: true, Links: []Link{{Name: "cell", Addresses: ips("2001:db8:1::1"), Default6: true}}}
+	inv.supplementRoutes(func(v6 bool) netip.Addr {
+		if v6 {
+			t.Fatal("re-probed an existing family")
+		}
+		return netip.MustParseAddr("192.0.0.4")
+	})
+	s := summarize(inv)
+	if !s.IPv4.DefaultRoute || !s.IPv6.DefaultRoute || s.IPv4.Gateways != 0 || s.DHCPGateways != 0 {
+		t.Fatal(s.Summary)
+	}
+	if _, err := FromAndroid([]byte("not JSON")); err == nil {
+		t.Fatal("malformed Android snapshot accepted")
+	}
+	if _, err := FromAndroid([]byte(`{"Links":[{"Addresses":["invalid"]}]}`)); err == nil {
+		t.Fatal("bad link accepted")
+	}
+	if _, err := FromAndroid([]byte(`{"Links":[{"Addresses":["192.168.2.4","2001:db8::4"],"Default4":true,"Default6":true,"Gateways":["fe80::1%eth0"],"Server4":"192.168.2.9"}],"RoutesKnown":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if Capture(func() (Inventory, error) { return Inventory{}, errors.New("denied") }).RoutesKnown {
+		t.Fatal("guessed default route after failure")
+	}
+}
+
+func TestSystemSnapshot(t *testing.T) {
+	inv, err := system()
+	if err != nil {
+		t.Skipf("platform collection unavailable: %v", err)
+	}
+	s := summarize(inv)
+	t.Logf("local capability summary: %+v", s.Summary)
+	for _, f := range []Family{s.IPv4, s.IPv6} {
+		if f.DefaultRoute && !f.Available {
+			t.Fatal("default route without source")
+		}
+	}
+}

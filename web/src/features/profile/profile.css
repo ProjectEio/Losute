@@ -1,0 +1,77 @@
+.avatar {
+  display: inline-grid;
+  place-items: center;
+  width: var(--size, 38px);
+  height: var(--size, 38px);
+  border-radius: 50%;
+  overflow: hidden;
+  flex: none;
+  color: var(--ink);
+  background: linear-gradient(140deg, #fff7, transparent), var(--tint, var(--sky));
+  font:
+    650 calc(var(--size, 38px) * 0.47)/1 Fredoka,
+    NotoUI,
+    sans-serif;
+}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.avatar.tint1 {
+  --tint: #ffcbdf;
+}
+.avatar.tint2 {
+  --tint: #fff1ae;
+}
+.avatar.tint3 {
+  --tint: #c6f2df;
+}
+button.portraitLink,
+button.picturePicker,
+button.editProfile {
+  background: none;
+  border: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 99px;
+}
+button.portraitLink:hover,
+button.picturePicker:hover {
+  box-shadow: 0 0 0 3px var(--sky);
+}
+button.editProfile {
+  max-width: 100%;
+  gap: 11px;
+}
+button.editProfile:hover {
+  color: var(--blue);
+  background: none;
+}
+button.editProfile b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.profileEditor .picturePicker {
+  position: relative;
+  --size: 80px;
+  margin: 16px auto 22px;
+  box-shadow:
+    0 0 0 4px var(--sky),
+    0 0 0 6px var(--outline);
+}
+.picturePicker > .lucide {
+  position: absolute;
+  bottom: -4px;
+  right: -6px;
+  width: 28px;
+  height: 28px;
+  padding: 5px;
+  background: var(--pink);
+  border-radius: 50%;
+  border: 1.5px solid var(--outline);
+}
+.profileEditor + footer {
+  justify-content: space-between;
+}

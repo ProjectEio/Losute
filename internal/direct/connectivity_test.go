@@ -1,0 +1,190 @@
+package direct
+
+import (
+	"context"
+	"encoding/json"
+	"net/netip"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"losute/internal/netprobe"
+	"losute/pkg/route"
+	"losute/pkg/stun"
+)
+
+func testSession(t *testing.T, o Options) *Session {
+	t.Helper()
+	s, err := newSession(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestNetworkPreflightWithoutPeers(t *testing.T) {
+	o := newMultiTestEnv(t, multiFullCone)[0]
+	o.NetworkSource = func() (netprobe.Inventory, error) {
+		t.Error("virtual transport read OS routes")
+		return netprobe.Inventory{}, nil
+	}
+	s := startWithOptions(t, "", o)
+	waitFor(t, func() bool { return s.Status().Network.UDP4.Replies == 2 })
+	got := s.Status()
+	if got.Network.UDP4.Pattern != "stable" || got.Network.UDP4.Samples != 2 || len(got.Peers) != 0 {
+		t.Fatalf("before first peer: %+v network=%+v", got.Network.UDP4, got.Network)
+	}
+}
+
+func TestNetworkValidationAndLoopbackDoNotProbe(t *testing.T) {
+	o := Options{Name: "isolated", LoopbackOnly: true, STUN: []string{"stun:example.org"}, TCPSTUN: []string{"stun:example.org"},
+		NetworkSource: func() (netprobe.Inventory, error) {
+			t.Fatal("unexpected interface query")
+			return netprobe.Inventory{}, nil
+		}}
+	if err := ValidateNetwork(o); err != nil {
+		t.Fatal(err)
+	}
+	s := testSession(t, o)
+	for _, v6 := range []bool{false, true} {
+		p := s.plan.Load().family(v6)
+		if p.UDPCount() != 0 || p.TCPCount() != 0 {
+			t.Fatal("loopback started STUN")
+		}
+	}
+}
+
+func TestNetworkRefreshSerializesCallbacks(t *testing.T) {
+	var reads atomic.Int32
+	var changed atomic.Bool
+	gate, resume := context.WithCancel(t.Context())
+	defer resume()
+	source := func() (netprobe.Inventory, error) {
+		if reads.Add(1) == 2 {
+			<-gate.Done() // keep the worker busy during a burst of callbacks
+		}
+		link := netprobe.Link{Name: "test", Addresses: []netip.Addr{netip.MustParseAddr("10.0.1.4")}, Default4: !changed.Load()}
+		return netprobe.Inventory{RoutesKnown: true, Links: []netprobe.Link{link}}, nil
+	}
+	s := testSession(t, Options{Name: "events", NetworkSource: source})
+	old := s.plan.Load()
+	s.startDiscovery()
+	s.NetworkChanged()
+	waitFor(t, func() bool { return reads.Load() == 2 })
+	for range 100 {
+		s.NetworkChanged()
+	}
+	resume()
+	waitFor(t, func() bool { return reads.Load() == 3 })
+	if s.plan.Load() != old {
+		t.Fatal("unchanged routes reset discovery")
+	}
+	s.Reconnect()
+	waitFor(t, func() bool { return old.ctx.Err() == context.Canceled })
+	if reads.Load() != 4 {
+		t.Fatal("duplicate or stale discovery after manual refresh", reads.Load())
+	}
+	manual := s.plan.Load()
+	changed.Store(true)
+	s.NetworkChanged()
+	waitFor(t, func() bool { return manual.ctx.Err() == context.Canceled && !s.Status().Network.IPv4.DefaultRoute })
+	s.Close()
+	s.NetworkChanged()
+	s.Reconnect()
+	if reads.Load() != 5 {
+		t.Fatal("late callbacks ran discovery after close")
+	}
+}
+
+func TestNetworkHandoverIgnoresOldResults(t *testing.T) {
+	ip := netip.MustParseAddr
+	link := netprobe.Link{Name: "wifi-test", Addresses: []netip.Addr{ip("10.99.8.7"), ip("fdc0::9")}, Gateways: []netip.Addr{ip("10.99.8.1")}, Server4: ip("10.99.8.5"), Default4: true}
+	source := func() (netprobe.Inventory, error) {
+		return netprobe.Inventory{Links: []netprobe.Link{link}, RoutesKnown: true}, nil
+	}
+	urls := []string{"stun:example.org"}
+	s := testSession(t, Options{Name: "handover", NetworkSource: source, STUN: urls, TCPSTUN: urls})
+	old := s.plan.Load()
+	if old.v4.UDPCount() != 1 || old.v4.TCPCount() != 1 || old.v6.UDPCount() != 0 || old.v6.TCPCount() != 0 || !s.networkView.IPv6.Available || s.networkView.IPv6.DefaultRoute || s.networkView.DHCPGateways != 1 {
+		t.Fatalf("unexpected initial selection %+v", s.networkView)
+	}
+	body, err := json.Marshal(s.networkView)
+	if err != nil || strings.Contains(string(body), "10.99.") || strings.Contains(string(body), "wifi-test") || strings.Contains(string(body), "fdc0") {
+		t.Fatal("network view exposes local link details")
+	}
+
+	pending := &path{plan: old, local: offer{Generation: 1}, remote: offer{Generation: 1}, changed: make(notice, 1), tcpMapping: "consistent", tcpObserved: time.Now()}
+	active := &path{plan: old, changed: make(notice, 1), out: make(chan route.Packet, 1)}
+	stalled := &path{plan: old, changed: make(notice, 1), out: make(chan route.Packet, 1), sample: route.Sample{Stalled: true}}
+	p := &peer{ctx: s.ctx, paths: map[string]*path{"tcp4": pending, "udp4": active, "udp6": stalled}}
+	s.peers["peer"] = p
+	queued := make(chan bool, 1)
+	blocked := make(chan struct{}, 1)
+	blocked <- struct{}{}
+	go func() { _, ok := s.acquireSlot(p, pending, 1, blocked); queued <- ok }()
+	link.Default4, link.Default6 = false, true
+	link.Name = "cell-test"
+	next := s.installNetwork(netprobe.Capture(source))
+	if old.ctx.Err() != context.Canceled || next.ctx.Err() != nil || next.v4.UDPCount() != 0 || next.v6.TCPCount() != 1 || next.v6.UDPCount() != 1 || s.plan.Load() != next {
+		t.Fatal("route change did not replace discovery pools")
+	}
+	select {
+	case ok := <-queued:
+		if ok {
+			t.Fatal("stale attempt acquired slot")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("obsolete attempt stayed queued")
+	}
+	if active.out == nil || len(active.changed) != 0 || len(stalled.changed) != 1 || !pending.tcpObserved.IsZero() || pending.tcpMapping != "" {
+		t.Fatal("wrong handover state")
+	}
+	s.recordObservation(old, false, stun.MappingView{Replies: 8, Changes: 4})
+	s.recordObservation(old, true, stun.MappingView{Replies: 8, Changes: 4})
+	s.markRetry(pending, 1)
+	if s.networkView.UDP4.Replies != 0 || s.networkView.UDP6.Replies != 0 || pending.ice.State != "" {
+		t.Fatal("late result committed to new network")
+	}
+	s.recordObservation(next, true, stun.MappingView{Replies: 3, Changes: 1})
+	if s.networkView.UDP6.Replies != 3 || s.networkView.UDP6.Changes != 1 {
+		t.Fatal("current measurement ignored")
+	}
+}
+
+func TestNetworkPendingSetupEndsOnSupersedingOffer(t *testing.T) {
+	s := testSession(t, Options{Name: "worker", LoopbackOnly: true})
+	active := offer{Generation: 1, User: "user", Password: "1234567890123456789012"}
+	l := &path{plan: s.plan.Load(), local: active, remote: active, changed: make(notice, 1)}
+	p := &peer{ctx: s.ctx, paths: map[string]*path{"tcp4": l}}
+	_, ctx, done := s.startSetup(p, l, 1)
+	update := func(next offer) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.consumeOffers(p, map[string]offer{"tcp4": next})
+	}
+	same := active
+	same.Complete = true
+	update(same)
+	if ctx.Err() != nil {
+		t.Fatal("same-generation trickle canceled the handshake")
+	}
+	next := active
+	next.Generation++
+	update(next)
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("a newer offer did not cancel the handshake")
+	}
+	done()
+	if l.stopSetup != nil || p.ctx.Err() != nil {
+		t.Fatal("cancellation escaped the pending worker")
+	}
+	_, stale, finish := s.startSetup(p, l, 1)
+	defer finish()
+	if stale.Err() == nil {
+		t.Fatal("stale worker could start another dial")
+	}
+}

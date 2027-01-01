@@ -1,0 +1,130 @@
+.waiting {
+  padding-top: 4vh;
+  flex-direction: column;
+  gap: 26px;
+}
+.waiting .mascot {
+  width: min(234px, 55vw);
+}
+.workspace {
+  display: grid;
+  grid-template-columns: 30% minmax(0, 1fr);
+}
+.directory {
+  min-width: 0;
+  padding: 24px 28px 22px 0;
+}
+.peerRow code {
+  color: var(--muted);
+  font-size: 12px;
+}
+.peerRow .muted {
+  font-size: 12px;
+}
+.peerRow i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 100%;
+  background: #b1bbcb;
+}
+.peerRow i.up {
+  background: #10b18d;
+}
+
+.search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  color: var(--quiet);
+  position: relative;
+  margin-bottom: 13px;
+}
+.search .lucide {
+  position: absolute;
+  left: 11px;
+}
+.search input {
+  width: 100%;
+  padding-left: 38px;
+  font-size: 13px;
+}
+.peersList {
+  overscroll-behavior: contain;
+  max-height: max(350px, 64dvh);
+  overflow: auto;
+}
+.peersList .peerRow {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  row-gap: 3px;
+  text-align: left;
+  padding: 12px;
+  min-height: 68px;
+  border: 1.5px solid transparent;
+  border-radius: 20px;
+  margin-block: 5px;
+  align-items: center;
+  font-size: 13px;
+}
+.portrait {
+  grid-row: 1/3;
+  position: relative;
+  display: flex;
+}
+.portrait i {
+  position: absolute;
+  right: 2px;
+  bottom: 0;
+  width: 12px;
+  height: 12px;
+  border: 2px solid white;
+}
+.peerRow > :nth-child(odd) {
+  text-align: right;
+}
+.peerRow b {
+  font-weight: 590;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.peerRow i.via {
+  background: #e89233;
+}
+.peerRow[aria-pressed='true'] {
+  background: linear-gradient(110deg, #e2f3ff, #f5faff);
+  border-color: #9dcdec;
+  box-shadow: 0 2px 0 #cde6f5;
+}
+
+@media (max-width: 960px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+  .directory {
+    padding: 15px 0;
+  }
+  .peersList {
+    max-height: 170px;
+  }
+}
+@media (max-width: 550px) {
+  .peersList {
+    display: flex;
+    scroll-snap-type: x proximity;
+    gap: 10px;
+  }
+  .peersList .peerRow {
+    scroll-snap-align: center;
+    flex: none;
+    width: min(80%, 246px);
+    padding: 9px;
+    column-gap: 6px;
+  }
+}

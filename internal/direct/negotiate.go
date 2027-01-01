@@ -1,0 +1,142 @@
+package direct
+
+import (
+	"context"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pion/ice/v4"
+	"losute/internal/portmap"
+	"losute/pkg/route"
+)
+
+func (s *Session) maintain(p *peer, l *path, n ice.NetworkType) {
+	failures := 0
+	for gen := 1; p.ctx.Err() == nil; gen++ {
+		s.mu.Lock()
+		gen = max(gen, l.remote.Generation)
+		if l.plan != s.plan.Load() {
+			failures = 0
+			l.plan = s.plan.Load()
+		}
+		l.local = offer{}
+		l.ice = ICEView{Network: n.String(), Generation: gen, State: "gathering"}
+		s.mu.Unlock()
+
+		state := s.attempt(p, l, n, gen)
+		s.mu.Lock()
+		l.ice.State = state
+		if l.out != nil {
+			failures = 0
+			l.out = nil
+			l.sample = route.Sample{Name: n.String()}
+			s.choose(p)
+		}
+		s.mu.Unlock()
+
+		// A newer peer generation supersedes an in-flight check or a
+		// retry delay. Avoid repeated binds on hosts without this family.
+		delay := 1500 * time.Millisecond
+		switch {
+		case state == "restart":
+			continue
+		case state == "no-local" || state == "no-remote":
+			delay = 25 * time.Second
+		case state == "timeout" || state == "exhausted":
+			// Repeated failures (e.g. two strict filters) should not
+			// continually flood the shared uplink with new checks.
+			delay <<= min(failures, 3)
+			failures++
+		case strings.HasPrefix(state, "tcp-"):
+			delay = 5 * time.Second << min(failures, 4)
+			failures++
+		}
+		waitStart := time.Now()
+		retry := time.NewTimer(delay)
+	wait:
+		for {
+			s.mu.Lock()
+			newer := l.remote.Generation > gen || l.plan != s.plan.Load() || (n == ice.NetworkTypeUDP4 && s.mappingChanged.After(waitStart))
+			s.mu.Unlock()
+			if newer {
+				break
+			}
+			select {
+			case <-p.ctx.Done():
+				retry.Stop()
+				return
+			case <-l.changed:
+			case <-retry.C:
+				break wait
+			}
+		}
+		retry.Stop()
+	}
+}
+
+func (s *Session) attempt(p *peer, l *path, n ice.NetworkType, gen int) string {
+	start := time.Now()
+	agent, closeAgent, err := s.newAgent(n, l, gen)
+	if err != nil {
+		return "bind-error"
+	}
+	closeOnce := sync.OnceFunc(closeAgent)
+	defer closeOnce()
+	user, pwd, err := agent.GetLocalUserCredentials()
+	if err != nil {
+		return "agent-error"
+	}
+	s.mu.Lock()
+	l.local = offer{Generation: gen, User: user, Password: pwd, OpenTCP: s.canOpenTCP(n)}
+	s.mu.Unlock()
+
+	selected := make(chan [2]string, 1)
+	if agent.OnSelectedCandidatePairChange(func(local, remote ice.Candidate) {
+		s.mu.Lock()
+		if l.local.Generation != gen {
+			s.mu.Unlock()
+			return
+		}
+		l.endpoint = remote.ID()
+		if l.out != nil {
+			l.ice.LocalType, l.ice.RemoteType = local.Type().String(), remote.Type().String()
+			l.ice.Migrations++
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Unlock()
+		select {
+		case selected <- [2]string{local.Type().String(), remote.Type().String()}:
+		default:
+		}
+	}) != nil {
+		return "agent-error"
+	}
+	var localIP netip.Addr
+	if n.IsIPv4() && s.gateway.IP.IsValid() {
+		localIP, err = portmap.Route(s.gateway.IP)
+		if err != nil {
+			s.gatewayState(l, user, "不可达")
+		}
+	}
+	ctx, cancel := context.WithCancel(p.ctx)
+	defer cancel()
+	handler := s.candidateHandler(ctx, p, l, n, user, localIP)
+	if agent.OnCandidate(handler) != nil || agent.GatherCandidates() != nil {
+		return "agent-error"
+	}
+	state, canPunch := s.checkPairs(p, l, n, gen, start, user, agent, selected)
+	if canPunch {
+		cancel()
+		closeOnce()
+		return s.birthdayPunch(p, l, gen, start)
+	}
+	if state == "tcp-opening" {
+		cancel()
+		closeOnce()
+		return s.openTCP(p, l, n, gen, start)
+	}
+	return state
+}

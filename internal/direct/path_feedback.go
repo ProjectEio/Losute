@@ -1,0 +1,128 @@
+package direct
+
+import (
+	"encoding/binary"
+	"time"
+
+	"losute/pkg/route"
+)
+
+func (l *livePath) heartbeat() error {
+	s, p := l.room, l.peer
+	now := time.Now()
+	frameBytes := l.controller.CheckSize(now)
+	wasUp := l.probes.sample.Up
+	seq := l.probes.ping(now, frameBytes > 0)
+	if frameBytes > 0 {
+		l.checkSeq = seq
+	}
+	if wasUp && !l.probes.sample.Up {
+		switch l.network {
+		case "udp4":
+			s.recheck.send()
+		case "udp6":
+			s.recheck6.send()
+		}
+	}
+
+	b := binary.BigEndian.AppendUint64(append(l.packet[:0], kindPing), seq)
+	report := l.receiver.Snapshot(now)
+	s.mu.Lock()
+	s.refreshPressure(now)
+	b = appendReport(b, report)
+	b = s.appendLinks(b, p, now)
+	book := s.book
+	active := p.Plan.Primary == l.network
+	busy := len(l.path.out) > 0 || now.Sub(p.lastSend) < idleAfter || l.path.sample.Queue > 8
+	budget := syncBudget(busy)
+	s.mu.Unlock()
+
+	// Keep feedback ahead of bulk profile updates on the writer.
+	l.packet = padPing(b, frameBytes)
+	if err := l.write(l.packet); err != nil {
+		return err
+	}
+	if book == nil || !active {
+		return nil
+	}
+	for _, f := range p.mesh.send(book, p.ID, now, budget) {
+		if err := l.write(f); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Allow short outages to heal. Never discard the last authenticated
+// socket solely on a timeout after leaving the invitation service.
+func (l *livePath) expired(now time.Time) bool {
+	s, p, m := l.room, l.peer, &l.probes
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if now.Sub(l.path.updated) > interval*3/2 || m.sample.Up != l.path.sample.Up {
+		l.update(now, l.controller.Tick(now, m.sample))
+	}
+	if m.sample.Up {
+		return false
+	}
+	alternate := p.ViaID != "" || p.Plan.Primary != "" && p.Plan.Primary != l.network
+	if s.book != nil && !alternate {
+		return false
+	}
+	grace := min(7*time.Second, max(2400*time.Millisecond, 4*m.probeTimeout()))
+	if l.network == "udp4" && s.mappingChanged.After(m.last) {
+		grace = max(900*time.Millisecond, 2*m.probeTimeout())
+	}
+	return now.Sub(m.last) > grace
+}
+
+func (l *livePath) update(at time.Time, sample route.Sample) {
+	if !sample.Stalled {
+		l.checkSeq = 0
+	}
+	l.path.updated = at
+	l.path.sample = sample
+	l.room.choose(l.peer)
+}
+
+func (l *livePath) feedback(data []byte) error {
+	links := pingAnnouncement(data)
+	if len(links) == 0 {
+		return nil
+	}
+	seq := binary.BigEndian.Uint64(data[1:])
+	if seq <= l.lastReport {
+		return nil
+	}
+	if l.lastReport != 0 && seq != l.lastReport+1 {
+		l.controller.MissingFeedback()
+	}
+	l.lastReport = seq
+	feedback := decodeReport(data[9:])
+	now := time.Now()
+	sample := l.controller.Feedback(now, l.probes.sample, feedback, 0)
+	l.room.mu.Lock()
+	l.room.readLinks(l.peer, links, now)
+	l.update(now, sample)
+	l.room.mu.Unlock()
+	data[0] = kindPong
+	return l.write(data[:9])
+}
+
+func (l *livePath) pong(data []byte) {
+	if len(data) != 9 {
+		return
+	}
+	seq := binary.BigEndian.Uint64(data[1:])
+	if !l.probes.pong(seq, time.Now()) || seq != l.checkSeq {
+		return
+	}
+	l.controller.CheckPassed()
+	l.checkSeq = 0
+	l.room.mu.Lock()
+	defer l.room.mu.Unlock()
+	if l.path.sample.Up && l.path.sample.Stalled {
+		l.path.sample.Stalled = false
+		l.room.choose(l.peer)
+	}
+}

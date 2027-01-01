@@ -1,0 +1,173 @@
+package direct
+
+import (
+	"encoding/binary"
+	"time"
+
+	"github.com/pion/ice/v4"
+	"losute/internal/discovery"
+	"losute/internal/traversal"
+)
+
+const (
+	punchProbe    byte = 1
+	punchAck      byte = 2
+	punchNominate byte = 3
+	punchConfirm  byte = 4
+)
+
+const (
+	punchSpraySockets = 256
+	punchScanTargets  = 1024
+	punchHalfTargets  = 512
+	punchSeqDiagA     = 95
+	punchSeqDiagB     = 160
+	punchConcurrency  = 2
+)
+
+type punchResult struct {
+	conn       *directUDPConn
+	rttMS      float64
+	localType  string
+	remoteType string
+}
+
+// birthdayPunch coordinates a synchronized birthday-paradox or sequential
+// port-prediction UDP4 hole punch after standard ICE exhausts.
+func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) string {
+	release, ok := s.acquireSlot(p, l, gen, s.punchSem)
+	if !ok {
+		if p.ctx.Err() != nil {
+			return "closed"
+		}
+		return "restart"
+	}
+	defer release()
+
+	baseSock, err := s.observationSocket(false)
+	if err != nil {
+		return "exhausted"
+	}
+	keepBase := false
+	defer func() {
+		if !keepBase {
+			_ = baseSock.Close()
+		}
+	}()
+
+	plan, ctx, cancel := s.startSetup(p, l, gen)
+	measurement, err := plan.v4.MeasureUDP(ctx, s.opts.iceNet, false, baseSock, discovery.Observation{})
+	cancel()
+	if p.ctx.Err() != nil || plan.ctx.Err() != nil {
+		return "restart"
+	}
+	if err != nil || !measurement.Latest.IsValid() {
+		return "exhausted"
+	}
+
+	s.mu.Lock()
+	if s.obsolete(l, gen) {
+		s.mu.Unlock()
+		return "restart"
+	}
+	localPunch := traversal.FromObservation(measurement.Latest, measurement.View, s.networkView.UDP4)
+	if !localPunch.Valid() {
+		s.mu.Unlock()
+		return "exhausted"
+	}
+	l.local.Complete = true
+	l.local.Punch = localPunch
+	l.ice.State = "punching"
+	p.dirty++
+	s.fastUntil = time.Now().Add(3 * time.Second)
+	s.wake.send()
+	s.mu.Unlock()
+
+	// Wait for remote peer's punch descriptor for the same generation.
+	waitTimer := time.NewTimer(4 * time.Second)
+	defer waitTimer.Stop()
+	var remotePunch traversal.Offer
+	for {
+		s.mu.Lock()
+		if s.obsolete(l, gen) {
+			s.mu.Unlock()
+			return "restart"
+		}
+		if l.remote.Generation == gen && l.remote.Punch.Valid() {
+			remotePunch = l.remote.Punch
+			s.mu.Unlock()
+			break
+		}
+		s.mu.Unlock()
+		select {
+		case <-p.ctx.Done():
+			return "closed"
+		case <-waitTimer.C:
+			return "exhausted"
+		case <-l.changed:
+		}
+	}
+
+	strategy := traversal.ChooseUDP(localPunch, remotePunch, s.id < p.ID)
+	if strategy == traversal.UDPSkip {
+		return "exhausted"
+	}
+
+	epoch := binary.BigEndian.AppendUint64(nil, uint64(gen))
+	txAAD := append([]byte("punch:"+s.id+p.ID), epoch...)
+	rxAAD := append([]byte("punch:"+p.ID+s.id), epoch...)
+
+	var res punchResult
+	var hit bool
+	switch strategy {
+	case traversal.UDPEndpoint:
+		s.markRetry(l, gen)
+		stable := localPunch.Mode == traversal.Stable && remotePunch.Mode == traversal.Stable
+		res, hit = s.retryEndpoint(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, stable)
+	case traversal.UDPBirthdayScan:
+		res, hit = s.runPunchScan(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchScanTargets, 1150*time.Millisecond, false)
+	case traversal.UDPBirthdaySpray:
+		res, hit = s.runPunchSpray(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, 1150*time.Millisecond, false)
+	case traversal.UDPSeqDiagAsc:
+		res, hit = s.runPunchSeqDiag(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, true)
+	case traversal.UDPSeqDiagDesc:
+		res, hit = s.runPunchSeqDiag(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, false)
+	case traversal.UDPFallbackBoth:
+		// Single-STUN fallback: try one role orientation first (keeping baseSock alive),
+		// then swap roles on the same generation if the first half-round misses.
+		scanFirst := s.id < p.ID
+		if scanFirst {
+			res, hit = s.runPunchScan(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchHalfTargets, 850*time.Millisecond, true)
+		} else {
+			res, hit = s.runPunchSpray(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, 850*time.Millisecond, true)
+		}
+		if !hit && p.ctx.Err() == nil && !s.genSuperseded(l, gen) {
+			if scanFirst {
+				res, hit = s.runPunchSpray(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, 850*time.Millisecond, false)
+			} else {
+				res, hit = s.runPunchScan(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchHalfTargets, 850*time.Millisecond, false)
+			}
+		}
+	}
+
+	if !hit {
+		if p.ctx.Err() != nil {
+			return "closed"
+		}
+		if s.genSuperseded(l, gen) {
+			return "restart"
+		}
+		return "exhausted"
+	}
+
+	keepBase = true
+	release()
+	defer res.conn.Close()
+	return s.activatePath(p, l, ice.NetworkTypeUDP4, gen, start, res.conn, res.rttMS, res.localType, res.remoteType)
+}
+
+func (s *Session) genSuperseded(l *path, gen int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.obsolete(l, gen)
+}

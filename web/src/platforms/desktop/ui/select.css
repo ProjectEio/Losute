@@ -1,0 +1,88 @@
+.selectBox {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+.selectTrigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+  text-align: left;
+  font-weight: 500;
+  min-height: 40px;
+  padding: 0 13px;
+  background: #fff;
+  border: 1.5px solid #cfc3cf;
+  border-radius: 15px;
+}
+.selectTrigger[aria-expanded='true'] {
+  border-color: var(--outline);
+  box-shadow: 0 0 0 3px #c7e9ff88;
+}
+.selectValue {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.selectChevron {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: transform 0.14s ease;
+}
+.selectChevron.open {
+  transform: rotate(180deg);
+}
+.selectMenu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  background: #fff;
+  border: 2px solid var(--outline);
+  border-radius: 16px;
+  box-shadow: 3px 4px var(--sky);
+  max-height: 240px;
+  overflow-y: auto;
+}
+.selectOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  cursor: pointer;
+  color: var(--ink);
+  transition: background 0.1s ease;
+}
+.selectOption svg {
+  width: 15px;
+  height: 15px;
+  color: var(--blue);
+  flex-shrink: 0;
+}
+.selectOption.active,
+.selectOption:hover {
+  background: #fff0f6;
+}
+.selectOption.selected {
+  background: var(--light);
+  font-weight: 620;
+}
+.selectOption.disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.selectOption.disabled:hover {
+  background: transparent;
+}

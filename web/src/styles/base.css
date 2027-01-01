@@ -1,0 +1,100 @@
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+h3,
+p,
+dl,
+dd,
+fieldset {
+  margin: 0;
+}
+fieldset {
+  min-width: 0;
+  border: none;
+  padding: 0;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+button,
+a,
+nav,
+.panelTitle,
+dialog footer,
+.row > span,
+.row > label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lucide {
+  width: 17px;
+  height: 17px;
+  stroke-width: 2.1;
+  flex: none;
+}
+h1,
+h2 {
+  font-weight: 740;
+  line-height: 1.35;
+}
+h1 {
+  font-size: 24px;
+  letter-spacing: -0.5px;
+}
+h2 {
+  font-size: 16px;
+}
+small,
+.muted,
+time {
+  font-size: 13px;
+  color: var(--muted);
+}
+.good {
+  color: var(--green);
+}
+code {
+  font:
+    13px 'Cascadia Mono',
+    Consolas,
+    monospace;
+  color: #675a6b;
+}
+body {
+  min-height: 100dvh;
+  background:
+    radial-gradient(#8452680d 0.9px, transparent 1px) center/23px 23px,
+    radial-gradient(76% 70% at 2% 8%, #e1f3ff, transparent 82%),
+    radial-gradient(70% 70% at 100% 2%, #ffedf5, transparent 80%),
+    #fffdfd;
+  background-attachment: fixed;
+}
+.empty,
+.exitScreen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 260px;
+  color: var(--muted);
+  gap: 11px;
+}
+.exitScreen {
+  height: 100dvh;
+  flex-direction: column;
+}
+@media (max-width: 550px) {
+  h1 {
+    font-size: 22px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

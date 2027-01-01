@@ -1,0 +1,214 @@
+package route
+
+import (
+	"math"
+	"math/bits"
+	"time"
+)
+
+// Receiver measures a sliding 64-packet window on one transport. Recent
+// sequence numbers remain provisional while reordered packets can arrive.
+type Receiver struct {
+	highest, mask, baseline           uint64
+	lastArrival                       time.Time
+	bytes, reordered                  int
+	reorderDepth                      int
+	start                             time.Time
+	floor, previous, variation, queue float64
+	floorAt                           time.Time
+}
+
+type Report struct {
+	Delivery, Queue, Jitter, Loss float64
+	Burst, Reordered              int
+}
+
+func (r *Receiver) Observe(seq uint64, sentMicros int64, size int, at time.Time) {
+	if seq <= r.baseline {
+		return
+	}
+	// After a long outage retry traffic can be very sparse. Do not
+	// charge the recovered path for 64 pre-outage sequence gaps.
+	// Sparse traffic alone is not an outage. Require a forward gap
+	// larger than the normal reorder tolerance before changing epochs.
+	if seq > r.highest && seq-r.highest > 3 && !r.lastArrival.IsZero() && at.Sub(r.lastArrival) >= 2*time.Second {
+		r.baseline, r.highest, r.mask = seq-1, seq-1, 0
+		r.floorAt = time.Time{}
+		r.variation, r.queue = 0, 0
+		r.reorderDepth = 0
+	}
+	if seq > r.highest {
+		r.mask <<= seq - r.highest
+		r.highest = seq
+	} else {
+		gap := r.highest - seq
+		if gap >= 64 || r.mask&(1<<gap) != 0 {
+			return
+		}
+		r.reordered++
+		r.reorderDepth = max(r.reorderDepth, min(24, int(gap)+1))
+	}
+	r.lastArrival = at
+	r.mask |= 1 << (r.highest - seq)
+	r.bytes += size
+	// A constant clock offset cancels when the minimum transit time is removed.
+	transit := float64(at.UnixMicro()-sentMicros) / 1000
+	if r.start.IsZero() {
+		r.start = at
+	}
+	if r.floorAt.IsZero() {
+		r.previous = transit
+	}
+	if r.floorAt.IsZero() || transit < r.floor || at.Sub(r.floorAt) > 30*time.Second {
+		r.floor = transit
+		r.floorAt = at
+	}
+	r.queue = .80*r.queue + .20*min(2000, transit-r.floor)
+	r.variation = .90*r.variation + .10*min(2000, math.Abs(transit-r.previous))
+	r.previous = transit
+}
+
+func (r *Receiver) Snapshot(at time.Time) Report {
+	f := Report{Queue: r.queue, Jitter: r.variation, Reordered: r.reordered}
+	if !r.start.IsZero() {
+		f.Delivery = float64(r.bytes) / max(.05, at.Sub(r.start).Seconds())
+	}
+	r.start = at
+	r.bytes = 0
+	r.reordered = 0
+	// On a fast path a few milliseconds can span many packets. Widen
+	// the grace region from three slots using observed reordering, but
+	// always retain the older half of an established sample.
+	window := int(min(64, r.highest-r.baseline))
+	grace := max(3, min(window/2, r.reorderDepth))
+	r.reorderDepth = r.reorderDepth * 3 / 4
+	n := window - grace
+	if n > 0 {
+		mask := r.mask >> grace
+		f.Loss = 1 - float64(bits.OnesCount64(mask))/float64(n)
+		run := 0
+		for i := range n {
+			if mask&(1<<i) == 0 {
+				run++
+				f.Burst = max(f.Burst, run)
+			} else {
+				run = 0
+			}
+		}
+	}
+	r.queue *= .65
+	r.variation *= .8
+	return f
+}
+
+// Controller increases the pacing rate only under load and cuts it on
+// queue growth. The peer's advertised receive budget is always a hard ceiling.
+type Controller struct {
+	health              dataHealth
+	rate, previousQueue float64
+	smoothed            Sample
+	probe               Sample
+	// A path that recently built a queue should retain its learned service
+	// rate while draining. An idle window is not evidence of extra capacity.
+	limited int
+	loaded  bool
+	recent  [3]float64
+}
+
+const InitialRate = 64000.0
+
+func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
+	prev := c.smoothed
+	// If a path comes back, or both delay and jitter collapse, re-probe
+	// rather than carrying a rate learned on the old route indefinitely.
+	recovered := base.Up && c.probe.Up && base.RTT+15 < c.probe.RTT*.75 && base.Jitter*2 < c.probe.Jitter
+	if c.rate == 0 || !base.Up || !prev.Up || recovered {
+		c.rate, c.previousQueue, c.limited = InitialRate, 0, 0
+		c.loaded = false
+		c.recent = [3]float64{}
+		if recovered {
+			f = Report{}
+			prev = Sample{}
+		}
+	}
+	c.probe = base
+	if c.limited > 0 {
+		c.limited--
+	}
+	c.recent = [3]float64{f.Delivery, c.recent[0], c.recent[1]}
+	// Compare each report to the rate actually in force during its
+	// window, before this report increases or decreases that rate.
+	wasLoaded := c.loaded
+	c.loaded = f.Delivery > .72*c.rate
+	if f.Delivery > 0 {
+		// Large excess data loss plus raw delay can expose a shared
+		// bottleneck even when jitter masks the adjusted queue.
+		base.tailDrop = f.Queue > 22 && f.Loss > base.Loss+.25
+		base.Loss = max(base.Loss, f.Loss)
+		base.Jitter = max(base.Jitter, f.Jitter)
+		base.Burst = max(base.Burst, f.Burst)
+		base.Queue = max(0, f.Queue-1.6*base.Jitter)
+		sustained := base.Queue > 10 && c.previousQueue > 8
+		tailDrop := f.Loss > .24 && f.Loss > c.probe.Loss+.15 && base.Queue > 2
+		pressure := base.Queue > 20 || sustained || tailDrop
+		reliable := f.Delivery > 1500 && (base.Jitter < 10 || base.Queue > 35)
+		switch {
+		case pressure && reliable:
+			c.backoff(base)
+			c.limited = 10
+		case f.Delivery > .80*c.rate && base.Queue < 6:
+			gain := .08
+			// Ramp up only after two clean windows confirm sustained
+			// demand. One compressed ACK burst must not trigger fast growth.
+			if base.Queue < 3 && c.previousQueue < 3 && base.Jitter < 6 && base.Loss < .02 &&
+				prev.Up && prev.Loss < .02 && prev.Jitter < 6 && wasLoaded {
+				gain = 1
+			}
+			if c.limited > 0 {
+				gain = .018
+			}
+			c.rate += max(100, c.rate*gain)
+		case base.Queue < 4 && c.limited == 0 && c.rate < InitialRate:
+			c.rate += 350
+		}
+		c.previousQueue = base.Queue
+	} else {
+		base.Queue = f.Queue * .45
+	}
+	c.rate = max(2000, c.rate)
+	base.Reordered, base.Delivery, base.Rate = f.Reordered, f.Delivery, c.rate
+	// A negotiated limit constrains output only. Lifting it should not
+	// require re-learning the path from an artificially low pacing rate.
+	if capBps > 0 {
+		base.Rate = min(base.Rate, capBps)
+	}
+	if prev.Up && base.Up {
+		base.Loss = max(base.Loss, prev.Loss*.84)
+		base.Queue = max(base.Queue, prev.Queue*.82)
+		base.Jitter = max(base.Jitter, prev.Jitter*.72)
+	}
+	c.smoothed = base
+	return base
+}
+
+// Use the last three reports to avoid treating the packet count in a
+// single feedback window as an exact measurement of a bottleneck.
+func (c *Controller) backoff(v Sample) {
+	growing := v.Queue > c.previousQueue+5
+	stuck := v.Queue > 20 && v.Queue >= c.previousQueue && v.Jitter < 8
+	if c.limited > 0 && !growing && !stuck {
+		return // A draining path sees less traffic after offloading.
+	}
+	a, b, d := c.recent[0], c.recent[1], c.recent[2]
+	service := max(a, b, d) * .94
+	if v.Jitter < 8 && b > 0 && d > 0 {
+		service = (a + b + d) * .33 // 99% of the three-window mean
+		if v.Queue > 45 && v.Queue >= c.previousQueue {
+			service = min(service, c.rate*.94)
+		}
+	}
+	if c.limited > 0 && v.Queue < 80 {
+		service = max(service, c.rate*.965)
+	}
+	c.rate = min(c.rate, max(5000, service))
+}

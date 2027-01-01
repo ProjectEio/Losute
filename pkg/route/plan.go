@@ -1,0 +1,173 @@
+// Package route is shared by the simulator and live ICE sessions.
+package route
+
+import (
+	"cmp"
+	"math"
+	"slices"
+
+	"losute/pkg/fec"
+)
+
+// Sample describes an end-to-end direct path, never a route via another member.
+type Sample struct {
+	unconfirmed           bool // recent writes have no matching receiver delivery yet
+	tailDrop              bool // loss above probe baseline with rising transit time
+	Stalled               bool // probes work but data is not arriving
+	Name                  string
+	Up                    bool
+	RTT, Jitter, Loss     float64 // milliseconds; Loss is a fraction
+	MinRTT                float64 `json:"-"`
+	Burst                 int     `json:"-"`
+	Rate, Delivery, Queue float64 // paced and acknowledged bytes/s, excess delay in ms
+	Reordered             int
+}
+
+func (p Sample) cost(jitterFloor float64) float64 {
+	score := p.RTT + 2*p.Jitter + 300*p.Loss + 3*p.Queue + 5*max(0, p.Jitter-jitterFloor)
+	if isTCP(p.Name) {
+		score += 32
+	} // account for head-of-line blocking
+	return score
+}
+
+type Plan struct {
+	Primary, Secondary string
+	K, M               int
+	Duplicate          bool
+	Brake              bool     `json:"-"`
+	draining           bool     // two low-jitter writers observe excess delay
+	Cautious           bool     // reduce repair frequency during RTT inflation
+	Paths              []Sample `json:"-"`
+	Ceiling            float64  `json:"-"` // aggregate peer budget, bytes/s
+}
+
+type Selector struct {
+	current string
+	live    []Sample
+}
+
+func (p *Plan) dropRedundancy() {
+	p.K, p.M, p.Duplicate = 1, 0, false
+}
+
+// Choose reuses its working set. The returned Plan.Paths is valid until
+// the next call. Snapshot consumers must take a copy.
+func (s *Selector) Choose(samples []Sample, multi, auto bool) Plan {
+	live := s.rank(samples)
+	if len(live) == 0 {
+		s.current = ""
+		return Plan{}
+	}
+	s.current = live[0].Name
+	p := Plan{Primary: s.current, K: 1, Paths: live[:1]}
+	if multi {
+		p.addAlternates(live[1:])
+	}
+	if auto {
+		p.protect()
+		// Temporary duplication must not replace active FEC or bypass a brake.
+		main := p.Paths[0]
+		quiet := main.Queue < 8 && main.Loss < .025 && main.Jitter <= 10
+		if main.unconfirmed && quiet && p.Secondary != "" && p.M == 0 && !p.Brake {
+			p.Duplicate = true
+		}
+	}
+	return p
+}
+
+// Ignore jitter that affects all paths equally. Rank only healthy links
+// and stay on the current one when the improvement is within measurement noise.
+func (s *Selector) rank(samples []Sample) []Sample {
+	live := s.live[:0]
+	jitterFloor := math.Inf(1)
+	for _, v := range samples {
+		if !v.Up || v.Stalled {
+			continue
+		}
+		live = append(live, v)
+		if v.Loss < .35 && v.Queue < 24 {
+			jitterFloor = min(jitterFloor, v.Jitter)
+		}
+	}
+	s.live = live
+	if len(live) < 2 {
+		return live
+	}
+	jitterFloor = max(18, 1.5*jitterFloor)
+	slices.SortStableFunc(live, func(a, b Sample) int { return cmp.Compare(a.cost(jitterFloor), b.cost(jitterFloor)) })
+	lowest := live[0].cost(jitterFloor)
+	threshold := lowest + max(10, lowest*.17)
+	for i, v := range live {
+		if v.Name != s.current || v.cost(jitterFloor) > threshold {
+			continue
+		}
+		copy(live[1:i+1], live[:i])
+		live[0] = v
+		break
+	}
+	return live
+}
+
+func (p *Plan) addAlternates(rest []Sample) {
+	rtt := p.Paths[0].RTT
+	limit := max(2*rtt, rtt+95)
+	for _, v := range rest {
+		if v.Loss <= .7 && v.RTT <= limit {
+			p.Paths = append(p.Paths, v)
+		}
+	}
+	if len(p.Paths) > 1 {
+		p.Secondary = p.Paths[1].Name
+	}
+}
+
+func (p *Plan) protect() {
+	main := p.Paths[0]
+	if isTCP(main.Name) {
+		// Racing a second transport can mask TCP head-of-line blocking.
+		p.Duplicate = len(p.Paths) > 1 && main.Queue < 20 &&
+			(main.Loss > .005 || main.Jitter > 5 || main.Queue > 8 || p.Paths[1].Jitter > 8)
+		return
+	}
+	if main.Queue > 24 || main.Rate > 0 && main.Rate < 16000 && main.Jitter < 9 {
+		p.Brake = true
+		return
+	}
+	loss, burst := main.Loss, main.Burst
+	if len(p.Paths) > 1 && !isTCP(p.Secondary) {
+		loss = .8*loss + .2*p.Paths[1].Loss
+		burst = max(burst, p.Paths[1].Burst)
+	}
+	d := fec.Decide(fec.LinkStats{
+		LossRate: loss, MaxBurstLoss: burst, AvailablePaths: len(p.Paths),
+		CurrentRTTMs: main.RTT, MinRTTMs: main.MinRTT, JitterMs: main.Jitter,
+	})
+	if d.CongestionBraked && main.Queue > 10 {
+		p.Brake = true
+		return
+	}
+	if d.ParityShards > 0 {
+		p.K, p.M, p.Duplicate = d.DataShards, d.ParityShards, d.DuplicateAcrossMP
+		if loss < .10 && burst < 3 {
+			p.K, p.M = 2, min(2, p.M)
+		}
+	}
+	// The earliest copy wins when stripe delays diverge.
+	if p.raceShards(loss) {
+		p.K, p.M = 1, 1
+		p.Duplicate = len(p.Paths) >= 3 && main.Jitter > 12 && loss >= .08 && p.Paths[2].Queue < 10
+	}
+}
+
+func (p Plan) raceShards(loss float64) bool {
+	if len(p.Paths) < 2 {
+		return false
+	}
+	a, b := p.Paths[0], p.Paths[1]
+	if loss == 0 && a.Jitter <= 6 && b.Jitter <= 10 {
+		return false
+	}
+	return p.M > 1 || p.Duplicate || a.Jitter > 6 || b.Jitter > 8 ||
+		b.RTT > a.RTT+22 || a.RTT > a.MinRTT+12 || b.Queue > 15
+}

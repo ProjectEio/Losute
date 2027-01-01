@@ -1,0 +1,46 @@
+package app
+
+import (
+	"encoding/json"
+	"net/http"
+
+	"losute/internal/direct"
+	"losute/pkg/tunnel"
+)
+
+type localProfile struct {
+	Name, WindowsName string
+	Custom, Hidden    bool
+	Version           uint64
+}
+
+func (a *app) state(w http.ResponseWriter, _ *http.Request) {
+	a.mu.Lock()
+	prefs, warning, session := a.prefs, a.settingsWarning, a.room
+	var recent *RecentSession
+	if a.recent != nil {
+		recent = &a.recent.RecentSession
+	}
+	profile := localProfile{Name: prefs.name(a.windowsName), WindowsName: a.windowsName, Custom: len(prefs.Photo) > 0, Hidden: prefs.HideAvatar, Version: a.profileVersion}
+	a.mu.Unlock()
+	v := struct {
+		Profile          localProfile
+		Room             *direct.Status
+		Recent           *RecentSession `json:",omitempty"`
+		AutoOpen, Wintun bool
+		Android          bool
+		SettingsWarning  string
+		Login            tunnel.LoginStatus
+	}{Profile: profile, Recent: recent, AutoOpen: prefs.AutoOpen, Wintun: prefs.Wintun, Android: a.mobile != nil, SettingsWarning: warning, Login: a.account.Status()}
+	if session != nil {
+		snapshot := session.Status()
+		v.Room = &snapshot
+		v.Profile.Name = snapshot.Name
+	}
+	body, err := json.Marshal(v)
+	if err != nil {
+		http.Error(w, "无法生成状态快照", http.StatusInternalServerError)
+		return
+	}
+	_, _ = w.Write(body)
+}

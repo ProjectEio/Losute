@@ -1,0 +1,125 @@
+import assert from 'node:assert/strict'
+import { after, test } from 'node:test'
+import { createServer } from 'vite'
+import { network } from './support/fixtures.mjs'
+
+// Let the project's Vite resolver load the TypeScript modules without a
+// browser, a listening HTTP server or a second TypeScript runtime.
+const vite = await createServer({
+  appType: 'custom',
+  server: { middlewareMode: true, hmr: false, watch: null },
+  optimizeDeps: { noDiscovery: true },
+})
+after(() => vite.close())
+const load = (id) => vite.ssrLoadModule('/src/' + id + '.ts')
+
+test('Lane selection tracks direct, secondary, stalled and unverified candidates independently', async () => {
+  const { lanes } = await load('features/diagnostics/paths/lanes')
+  const room = network()
+  const peer = room.Peers[0]
+  peer.Plan.Secondary = 'tcp6'
+  peer.Paths = [
+    { Name: 'udp4', Up: true, RTT: 48 },
+    { Name: 'tcp6', Up: true, RTT: 75 },
+    { Name: 'tcp4', Up: false, RTT: 43 },
+    { Name: 'udp6', Stalled: true, RTT: 70 },
+  ]
+  peer.ICE = [{ Network: 'tcp4', State: 'tcp-refused' }]
+  assert.deepEqual(
+    lanes(peer, room).map((p) => [p.id, p.kind, p.delay]),
+    [
+      ['udp4', 'main', 48],
+      ['tcp6', 'second', 75],
+      ['udp6', 'off', undefined],
+    ],
+  )
+  peer.Paths = []
+  peer.OnDemand = true
+  assert.deepEqual(lanes(peer, room), [{ id: 'offline', title: '按需直连', kind: 'off' }])
+})
+
+test('An incomplete relay route is omitted without mixing in a different real member', async () => {
+  const { lanes } = await load('features/diagnostics/paths/lanes')
+  const { connectionLabel, rtt } = await load('features/members/peers')
+  const room = network()
+  const [target, relay] = room.Peers
+  Object.assign(target, {
+    ViaID: relay.ID,
+    ViaRTT: 61,
+    Hops: [
+      { ID: relay.ID, Network: 'udp4', RTT: 31 },
+      { ID: target.ID, Network: 'tcp4', RTT: 30 },
+    ],
+    Paths: [{ Name: 'udp4', Up: true, RTT: 85 }],
+  })
+  const result = lanes(target, room)
+  assert.deepEqual(
+    result.map((path) => path.kind),
+    ['via', 'idle'],
+  )
+  assert.equal(result[0].hops[0].member.ID, relay.ID)
+  assert.equal(result[0].delay, 61)
+  assert.equal(connectionLabel(target), '中转')
+  assert.equal(rtt(target), 61)
+  room.Peers.pop()
+  assert.deepEqual(
+    lanes(target, room).map((path) => path.kind),
+    ['idle'],
+  )
+})
+
+test('Membership search and counts handle empty peer lists, matching by MAC or nickname', async () => {
+  const { memberCounts, matching } = await load('features/members/peers')
+  const room = network()
+  room.Peers[0].MAC = 'AA:BB:CC:00:00:01'
+  room.Peers[1].Plan.Primary = ''
+  assert.deepEqual(memberCounts(room), { total: 3, remote: 2, active: 1 })
+  assert.equal(matching(room.Peers, ' aa:bb ')[0].ID, '2')
+  assert.equal(matching(room.Peers, 'ANDROID').length, 2)
+  room.Peers = []
+  assert.deepEqual(memberCounts(room), { total: 1, remote: 0, active: 0 })
+})
+
+test('Invite choices only require login for Dev Tunnels', async () => {
+  const { requiresLogin, providerOptions, providers } = await load('features/invitations/providers')
+  assert.deepEqual(
+    providerOptions.map((o) => o.value),
+    ['devtunnel', 'cloudflared'],
+  )
+  for (const option of providerOptions) assert.equal(providers[option.value], option)
+  assert.ok(requiresLogin('devtunnel', false))
+  assert.ok(!requiresLogin('cloudflared', false))
+})
+
+test('Each Android Back event goes to one top handler, with idempotent cleanup', async () => {
+  const { createBackStack } = await load('platforms/android/native/backStack')
+  const modes = [],
+    events = []
+  const stack = createBackStack((enabled) => modes.push(enabled))
+  const unregisterPage = stack.register(1, () => events.push('page'))
+  const unregisterSearch = stack.register(3, () => events.push('search'))
+  const unregisterSheet = stack.register(20, () => events.push('sheet'))
+  const unregisterConfirm = stack.register(20, () => events.push('confirm'))
+  for (const remove of [unregisterConfirm, unregisterSheet, unregisterSearch, unregisterPage]) {
+    stack.back()
+    remove()
+    remove()
+  }
+  stack.back()
+  assert.deepEqual(events, ['confirm', 'sheet', 'search', 'page'])
+  assert.deepEqual(modes, [true, false])
+})
+
+test('All four STUN transports distinguish pending, incomplete and missing evidence', async () => {
+  const { capabilityRows, observationRows, observationLabel } = await load(
+    'features/diagnostics/localNetwork',
+  )
+  assert.deepEqual(capabilityRows(network().Network), [['本机链路', '信息不可用']])
+  assert.deepEqual(observationRows(network().Network), [
+    { transport: 'UDP / IPv4', label: '映射一致', details: ['2 个样本', '2 次响应', '1 个出口'] },
+  ])
+  assert.equal(observationLabel({ Pattern: 'pending' }), '观测中')
+  assert.equal(observationLabel({ Pattern: 'incomplete' }), '样本不完整')
+  assert.equal(observationLabel({ Pattern: 'sequential', Delta: 2 }), '连续等差 · 步长 +2')
+  assert.equal(observationLabel({ Pattern: 'unobserved' }), '无响应')
+})

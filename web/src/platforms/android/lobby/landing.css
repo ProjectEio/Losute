@@ -1,0 +1,239 @@
+.mHome:has(.mLobby) {
+  padding-bottom: 0;
+}
+.mLobby {
+  width: 100%;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: clamp(16px, 2.5vh, 28px);
+  max-width: 436px;
+  margin-inline: auto;
+}
+.androidApp .mLobbyHead {
+  margin-bottom: 0;
+  justify-content: space-between;
+  padding-top: 4px;
+  gap: 10px;
+}
+.mWordmark {
+  font:
+    700 24px/1 Fredoka,
+    sans-serif;
+  letter-spacing: -0.5px;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #3e3542;
+}
+.mBrandMascot {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: #ffffff;
+  border: 1.5px solid #4a3f4d;
+  box-shadow: 2px 2px 0 rgba(255, 194, 214, 0.85);
+  flex: none;
+  display: block;
+}
+.androidApp .mAvatarButton {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  position: relative;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  --size: 36px;
+}
+.mAvatarButton .avatar {
+  border: 1.5px solid #4a3f4d;
+  box-shadow: 2px 2px 0 rgba(190, 228, 255, 0.85);
+}
+.androidApp .mAvatarButton .lucide {
+  position: absolute;
+  bottom: 3px;
+  right: 1px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  padding: 3px;
+  border: 1.5px solid #4a3f4d;
+  background: #ffc2d6;
+  color: #3e3542;
+}
+/* Whisper-light inline quick-reconnect chip */
+.mRecent {
+  display: flex;
+  align-items: center;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(114, 134, 178, 0.24);
+  box-shadow: 4px 4px 0 rgba(168, 190, 232, 0.22);
+  overflow: hidden;
+}
+.androidApp .mRecentMain {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 6px 2px 6px 10px;
+  justify-content: flex-start;
+  text-align: start;
+  gap: 8px;
+}
+.mRecentPill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e5f6ff;
+  color: #2594df;
+  font-size: 11px;
+  font-weight: 700;
+}
+.mRecentInfo {
+  min-width: 0;
+  flex: 1;
+}
+.mRecentInfo b {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 620;
+  color: #645768;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mRecentTag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: #3e3542;
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.mRecentTag .lucide {
+  width: 12px;
+  height: 12px;
+}
+.androidApp .mDismissRecent {
+  width: 36px;
+  min-height: 48px;
+  border: 0;
+  color: #968796;
+  flex: none;
+}
+.androidApp .mDismissRecent .lucide {
+  width: 15px;
+  height: 15px;
+}
+/* SoraPrism Cel-Acrylic Segmented Controls */
+.mJoinTabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  background: rgba(238, 244, 253, 0.85);
+  border: 1px solid rgba(114, 134, 178, 0.24);
+  border-radius: 16px;
+}
+.androidApp .mJoinTabs button {
+  padding: 0 8px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  font-size: 14.5px;
+  font-weight: 660;
+  color: #7d6f80;
+  white-space: nowrap;
+  transition:
+    background 0.16s ease,
+    box-shadow 0.16s ease,
+    color 0.16s ease;
+}
+.androidApp .mJoinTabs button[aria-pressed='true'] {
+  background: #ffffff;
+  color: #3e3542;
+  box-shadow: 0 2px 8px rgba(62, 53, 66, 0.1);
+  font-weight: 760;
+}
+.mLobbyForm {
+  display: flex;
+  flex-direction: column;
+}
+.mLobby .mFormRow > span,
+.mLobby .mFormRow > label {
+  font-size: 12px;
+  font-weight: 680;
+  color: #7d6f80;
+  padding-left: 3px;
+}
+.mLobby fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 13px;
+}
+.mProviderChips {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 16px;
+  background: rgba(238, 244, 253, 0.85);
+  border: 1px solid rgba(114, 134, 178, 0.24);
+}
+.androidApp .mProviderChips button {
+  padding: 0 8px;
+  gap: 7px;
+  border-radius: 12px;
+  border: 0;
+  background: transparent;
+  color: #7d6f80;
+  font-size: 14px;
+  font-weight: 630;
+  white-space: nowrap;
+  transition:
+    background 0.16s ease,
+    box-shadow 0.16s ease,
+    color 0.16s ease;
+}
+.mProviderChips .lucide {
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.androidApp .mProviderChips button[aria-pressed='true'] {
+  background: #ffffff;
+  color: #3e3542;
+  box-shadow: 0 2px 8px rgba(62, 53, 66, 0.1);
+  font-weight: 730;
+}
+.androidApp .mProviderChips button:first-child[aria-pressed='true'] .lucide {
+  color: #2594df;
+}
+.androidApp .mProviderChips button:last-child[aria-pressed='true'] .lucide {
+  color: #e84c85;
+}
+.androidApp .mascot .frame {
+  box-shadow:
+    0 0 0 1.5px var(--outline),
+    0 0 0 7px var(--sky),
+    0 0 0 8.5px var(--outline),
+    2px 5px 0 8px #79618631;
+}
+.androidApp .mascot:before {
+  inset: calc(10% - 5px);
+  border-width: 1px;
+}
