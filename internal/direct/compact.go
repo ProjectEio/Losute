@@ -1,119 +1,97 @@
 package direct
 
 import (
-	"encoding/binary"
 	"time"
 
 	"losute/pkg/route"
 )
 
-const (
-	compactFlag byte = 0x80
-	retainFlag  byte = 0x40
-	refreshFlag byte = 0x20
-	deltaFlag   byte = 0x10
-	fullPeriod       = 5 * time.Second
-)
+const routeTTL = 8 * interval
 
-// The transports to a neighbor share one sequence space. A delta names
-// the exact version it modifies. Never chain across a missed local version.
-func (s *Session) appendTable(header []byte, to *peer, now time.Time) []byte {
-	s.refreshRoutes(now)
-	c := &s.routes
-	flags := len(header) - 1
-	recent := now.Sub(to.fullAt) < fullPeriod
-	if recent && to.lastVersion == c.version {
-		header[flags] |= retainFlag
-		return binary.BigEndian.AppendUint64(header, to.sentTable)
-	}
-	base := to.sentTable
-	delta := recent && to.lastVersion+1 == c.version && len(c.delta) > 1 && len(c.delta)+8 < len(c.encoded)
-	to.lastVersion = c.version
-	to.sentTable = binary.BigEndian.Uint64(header[flags-8:])
-	if delta {
-		header[flags] |= deltaFlag
-		return append(binary.BigEndian.AppendUint64(header, base), c.delta...)
-	}
-	to.fullAt = now
-	header[flags] |= compactFlag
-	return append(header, c.encoded...)
+// All transports for a peer update the same sequenced routing table.
+type announcement struct {
+	tableAt            time.Time
+	tableSeq, expected uint64
+	refresh            bool
+	missing            targets
+	seq                uint64
+	at                 time.Time
+	paths              []learnedPath
+	tree               *route.Tree
 }
 
-func linkSize(b []byte) int {
-	if len(b) < 9 {
-		return 0
-	}
-	switch b[8] &^ refreshFlag {
-	case retainFlag:
-		return 17
-	case compactFlag:
-		if len(b) >= 10 && b[9] < maxMembers {
-			return 9 + route.TableSize(b[9])
-		}
-	case deltaFlag:
-		if len(b) >= 18 && b[17] > 0 && b[17] < maxMembers {
-			return 17 + route.DeltaSize(b[17])
-		}
-	}
-	return 0
+func (a *announcement) current(now time.Time) bool {
+	return !a.at.IsZero() && now.Sub(a.at) <= routeTTL
 }
 
-// A newer table reference can overtake a full update on another transport. A late
-// update remains usable only when it exactly matches the reference.
-func (s *Session) readLinks(p *peer, b []byte, now time.Time) {
-	if len(b) == 0 || len(b) != linkSize(b) {
+// An announcement can overtake the table it references on another path.
+// Only the newest announcement updates liveness and requests a full reply.
+func (s *Session) readLinks(p *peer, frame []byte, now time.Time) {
+	update, ok := decodeLinks(frame)
+	if !ok {
 		return
 	}
-	seq, flags := binary.BigEndian.Uint64(b), b[8]
 	a := &p.advert
-	if seq > a.seq {
+	if update.seq > a.seq {
 		if !a.current(now) {
 			s.routes.pending = true
 		}
-		a.seq, a.at = seq, now
-		if flags&refreshFlag != 0 {
+		if update.refresh {
 			p.fullAt = time.Time{}
 		}
-		if flags&retainFlag != 0 {
-			a.expected = binary.BigEndian.Uint64(b[9:])
-			if a.matches(a.expected, now) {
-				a.tableAt = now
-			} else {
-				a.refresh = true
-			}
-			return
-		}
-		a.expected = seq
+		a.observe(update, now)
 	}
-	if seq != a.expected || seq <= a.tableSeq {
+	if a.applyTable(update, now) {
+		s.routes.pending = true
+		s.expandTable(p)
+	}
+}
+
+func (a *announcement) observe(update linkUpdate, now time.Time) {
+	a.seq, a.at = update.seq, now
+	if update.kind != retainFlag {
+		a.expected = update.seq
 		return
 	}
-	switch {
-	case flags&compactFlag != 0:
+	a.expected = update.base
+	if a.matches(update.base, now) {
+		a.tableAt = now
+	} else {
+		a.refresh = true
+	}
+}
+
+// applyTable reports whether the expanded paths must be rebuilt. A valid
+// duplicate snapshot advances the revision without invalidating the cache.
+func (a *announcement) applyTable(update linkUpdate, now time.Time) bool {
+	if update.kind == retainFlag || update.seq != a.expected || update.seq <= a.tableSeq {
+		return false
+	}
+	changed := true
+	switch update.kind {
+	case compactFlag:
 		var tree route.Tree
-		if !tree.Decode(b[9:]) {
+		if !tree.Decode(update.payload) {
 			a.refresh = true
-			return
+			return false
 		}
 		if a.tree == nil {
 			a.tree = new(route.Tree)
-		} else if a.tableSeq != 0 && now.Sub(a.tableAt) <= routeTTL && *a.tree == tree {
-			a.tableAt, a.tableSeq, a.refresh = now, seq, false
-			return
 		}
-		*a.tree = tree
-	case flags&deltaFlag != 0:
-		if !a.matches(binary.BigEndian.Uint64(b[9:]), now) || !a.tree.ApplyDelta(b[17:]) {
+		changed = !a.matches(a.tableSeq, now) || *a.tree != tree
+		if changed {
+			*a.tree = tree
+		}
+	case deltaFlag:
+		if !a.matches(update.base, now) || !a.tree.ApplyDelta(update.payload) {
 			a.refresh = true
-			return
+			return false
 		}
 	default:
-		return
+		return false
 	}
-	a.tableAt, a.tableSeq = now, seq
-	a.refresh = false
-	s.routes.pending = true
-	s.expandTable(p)
+	a.tableAt, a.tableSeq, a.refresh = now, update.seq, false
+	return changed
 }
 
 func (a *announcement) matches(seq uint64, now time.Time) bool {

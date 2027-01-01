@@ -66,10 +66,6 @@ func (s *Session) refreshRoutes(now time.Time) {
 	}
 }
 
-func (a *announcement) current(now time.Time) bool {
-	return !a.at.IsZero() && now.Sub(a.at) <= routeTTL
-}
-
 // The two local paths are chosen independently of the exported metrics.
 // Keep source prices fixed throughout one decision.
 type relaySource struct {

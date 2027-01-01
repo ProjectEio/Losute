@@ -4,6 +4,7 @@ import (
 	"math/rand"
 	"net"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 )
@@ -25,7 +26,7 @@ const (
 type NATConfig struct {
 	Type         NATType
 	PublicIP     string
-	PublicIPPool []string // for NATRainbow: carrier CGNAT exit IP pool (auto-generated /29 if empty)
+	PublicIPPool []string // for NATRainbow: carrier CGNAT exit IP pool (four generated exits if empty)
 	LocalIP      string
 	LocalPort    int
 	IPv6Addr     string        // optional global IPv6 address (no NAT44, optional stateful firewall)
@@ -60,7 +61,7 @@ type natRouter struct {
 	down        bool
 }
 
-func newNATRouter(cfg NATConfig, seed int64) *natRouter {
+func (cfg NATConfig) withDefaults() NATConfig {
 	if cfg.MappingTTL <= 0 {
 		cfg.MappingTTL = 60 * time.Second
 	}
@@ -70,37 +71,42 @@ func newNATRouter(cfg NATConfig, seed int64) *natRouter {
 	if cfg.PortDelta == 0 && cfg.Type == NATSymmetricSeq {
 		cfg.PortDelta = 1
 	}
-	pub4 := net.ParseIP(cfg.PublicIP).To4()
-	var pool []net.IP
-	if cfg.Type == NATRainbow {
-		if len(cfg.PublicIPPool) > 0 {
-			for _, s := range cfg.PublicIPPool {
-				if ip := net.ParseIP(s).To4(); ip != nil {
-					pool = append(pool, ip)
-				}
-			}
-		} else if pub4 != nil {
-			// Auto-create a 4-IP CGNAT exit pool around PublicIP (e.g., .20, .21, .22, .23)
-			for i := range 4 {
-				ip := make(net.IP, 4)
-				copy(ip, pub4)
-				ip[3] = byte((int(pub4[3]) + i) % 250)
-				if ip[3] == 0 {
-					ip[3] = 1
-				}
+	return cfg
+}
+
+func (cfg NATConfig) exitPool(public net.IP) []net.IP {
+	if cfg.Type != NATRainbow {
+		return nil
+	}
+	if len(cfg.PublicIPPool) != 0 {
+		var pool []net.IP
+		for _, address := range cfg.PublicIPPool {
+			if ip := net.ParseIP(address).To4(); ip != nil {
 				pool = append(pool, ip)
 			}
 		}
+		return pool
 	}
-	var ip6 net.IP
-	if cfg.IPv6Addr != "" {
-		ip6 = net.ParseIP(cfg.IPv6Addr)
+	if public == nil {
+		return nil
 	}
+	pool := make([]net.IP, 4)
+	for i := range pool {
+		ip := slices.Clone(public)
+		ip[3] = byte(max(1, (int(public[3])+i)%250))
+		pool[i] = ip
+	}
+	return pool
+}
+
+func newNATRouter(cfg NATConfig, seed int64) *natRouter {
+	cfg = cfg.withDefaults()
+	pub4 := net.ParseIP(cfg.PublicIP).To4()
 	return &natRouter{
 		cfg:         cfg,
 		pubIP:       pub4,
-		pubPool:     pool,
-		pubIPv6:     ip6,
+		pubPool:     cfg.exitPool(pub4),
+		pubIPv6:     net.ParseIP(cfg.IPv6Addr),
 		ipv6Allowed: make(map[netip.AddrPort]bool),
 		nextPort:    cfg.PortBase,
 		rng:         rand.New(rand.NewSource(seed)),

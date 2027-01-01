@@ -6,17 +6,10 @@ import (
 	"crypto/ecdh"
 	"crypto/hkdf"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
-	"time"
-
-	"losute/pkg/route"
 )
 
-const (
-	relayEnvelope byte = 2
-	routeTTL           = 8 * interval
-)
+const relayEnvelope byte = 2
 
 // A separate pair key lets a helper forward the sealed envelope without
 // opening the application data. Room membership still trusts the invitation.
@@ -46,28 +39,6 @@ func (s *Session) derivePair(id string, raw []byte, salt string) cipher.AEAD {
 		return nil
 	}
 	return aead
-}
-
-// All transports for a peer update the same sequenced routing table.
-type announcement struct {
-	tableAt            time.Time
-	tableSeq, expected uint64
-	refresh            bool
-	missing            targets
-	seq                uint64
-	at                 time.Time
-	paths              []learnedPath
-	tree               *route.Tree
-}
-
-func (s *Session) appendLinks(buf []byte, to *peer, now time.Time) []byte {
-	s.advertSeq++
-	out := binary.BigEndian.AppendUint64(buf, s.advertSeq)
-	var flags byte
-	if to.advert.refresh {
-		flags |= refreshFlag
-	}
-	return s.appendTable(append(out, flags), to, now)
 }
 
 type replayWindow struct{ highest, mask uint64 }
