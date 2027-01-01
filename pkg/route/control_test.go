@@ -111,7 +111,7 @@ func TestPacingAndAdmission(t *testing.T) {
 	if err != nil || !pkts[0].At.Equal(now) {
 		t.Fatal("first payload delayed")
 	}
-	if _, err = capped.Schedule(plan, now, 2, make([]byte, 1000)); err != ErrBusy {
+	if _, err = capped.Schedule(plan, now, 2, make([]byte, 1000)); !errors.Is(err, ErrBusy) {
 		t.Fatal("peer cap ignored")
 	}
 }
@@ -167,7 +167,7 @@ func TestPacerWriterCapacity(t *testing.T) {
 	plan := Plan{Primary: "udp4", Paths: []Sample{{Name: "udp4"}, {Name: "tcp6"}}, K: 2, M: 1, Ceiling: 12000}
 	now := time.Unix(1, 0)
 	freeSlots := func(string) int { return 0 }
-	if _, err := p.ScheduleInto(nil, plan, now, 1, make([]byte, 320), freeSlots); err != ErrBusy {
+	if _, err := p.ScheduleInto(nil, plan, now, 1, make([]byte, 320), freeSlots); !errors.Is(err, ErrBusy) {
 		t.Fatalf("full writers: %v", err)
 	}
 	freeSlots = func(name string) int {

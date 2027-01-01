@@ -86,7 +86,7 @@ func (q *reportQueue) tick(rooms *testTopology, step int, now time.Time) {
 	for i := 1; i <= topologySize; i++ {
 		s := rooms[i]
 		s.reroute(now)
-		for j, p := range s.lan.bySlot {
+		for j, p := range &s.lan.bySlot {
 			if p == nil || p.Plan.Primary == "" {
 				continue
 			}

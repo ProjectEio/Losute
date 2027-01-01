@@ -1,6 +1,7 @@
 package route
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -397,7 +398,7 @@ func TestSharedQueueDraining(t *testing.T) {
 		if pacer.lastCap <= 0 || pacer.lastCap >= pacer.demand || ceiling != 0 && pacer.lastCap > ceiling {
 			t.Fatal("incorrect drain cap", pacer.lastCap)
 		}
-		if _, err := pacer.Schedule(v, now.Add(time.Millisecond), 2, make([]byte, 900)); err != ErrBusy {
+		if _, err := pacer.Schedule(v, now.Add(time.Millisecond), 2, make([]byte, 900)); !errors.Is(err, ErrBusy) {
 			t.Fatal("accepted an update behind a long queue", err)
 		}
 	}
