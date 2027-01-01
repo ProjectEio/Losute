@@ -5,6 +5,37 @@ import (
 	"time"
 )
 
+// A single uncapped frame has one possible writer. After the slot check
+// in ScheduleInto we only need to honor that writer's outstanding debt.
+// No path ranking or speculative copy of the pacer is necessary.
+func (s *Pacer) singlePacket(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte) ([]Packet, error) {
+	i := s.slot(p.Primary, now)
+	if i < 0 {
+		return nil, ErrBusy
+	}
+	start := now
+	if next := s.paths[i].next; next.After(start) {
+		start = next
+	}
+	if start.After(admission) {
+		return nil, ErrBusy
+	}
+	var packets []Packet
+	if batch != nil {
+		packets = batch[:1]
+	} else {
+		packets = make([]Packet, 1)
+	}
+	packets[0] = Packet{Path: p.Primary, At: start, Deadline: now.Add(MaxQueue)}
+	if err := p.encode(seq, data, packets); err != nil {
+		return nil, err
+	}
+	tx := time.Duration(float64(len(data)+FrameOverhead) / p.Paths[0].rate() * float64(time.Second))
+	s.paths[i] = reservation{p.Primary, start.Add(tx)}
+	s.lastCap, s.global = 0, time.Time{}
+	return packets, nil
+}
+
 // A draft reserves queue slots and time on a copy of the pacer. Failed
 // admission leaves every transport free for the next datagram.
 type draft struct {

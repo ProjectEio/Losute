@@ -2,6 +2,7 @@ package stunpool
 
 import (
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/pion/stun/v4"
@@ -12,7 +13,8 @@ import (
 func (p *Pool) ICEURLs(gen int) []*stun.URI {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	urls, _ := p.selectUDP(max(gen-1, 0), maxActiveUDPSTUN)
+	var ids [maxActiveUDPSTUN]int
+	urls, _ := p.selectUDP(max(gen-1, 0), ids[:0])
 	return urls
 }
 
@@ -23,40 +25,40 @@ func (p *Pool) ObserveTargets() ([]*stun.URI, []int) {
 	if len(p.udp) <= maxActiveUDPSTUN {
 		limit = len(p.udp)
 	}
-	uris, ids := p.selectUDP(p.udpCursor, limit)
+	uris, ids := p.selectUDP(p.udpCursor, make([]int, 0, limit))
 	if len(p.udp) > limit {
 		p.udpCursor += limit
 	}
 	return uris, ids
 }
 
-func (p *Pool) selectUDP(rotate, limit int) ([]*stun.URI, []int) {
-	now := time.Now()
-	var order ranking
-	for i, e := range p.udp {
-		order.add(i, e.health, now)
-	}
-	order.order(rotate, func(i int) health { return p.udp[i].health })
+func (p *Pool) selectUDP(rotate int, ids []int) ([]*stun.URI, []int) {
+	order := &p.udpRank
+	order.refresh(time.Now(), len(p.udp), func(i int) *health { return &p.udp[i].health })
 
-	// Multiple ports on the same IP are useful as a fallback, but they
-	// cannot contribute independent observations.
-	used := make(map[netip.Addr]bool)
-	var aliases []int
-	ids := make([]int, 0, min(limit, len(p.udp)))
+	// Only a small number of independent server IPs are needed. Leave
+	// aliases behind unmeasured servers when the pool has few good replies.
+	var used [maxActiveUDPSTUN]netip.Addr
+	var aliases [maxActiveUDPSTUN]int
+	n := 0
 	for _, i := range order.ready {
 		ip := p.udp[i].ip
-		if ip.IsValid() && used[ip] {
-			aliases = append(aliases, i)
+		if ip.IsValid() && slices.Contains(used[:len(ids)], ip) {
+			if n < cap(ids) {
+				aliases[n] = i
+				n++
+			}
 			continue
 		}
-		used[ip] = true
+		used[len(ids)] = ip
 		ids = append(ids, i)
-		if len(ids) == limit {
+		if len(ids) == cap(ids) {
 			break
 		}
 	}
-	for _, group := range [][]int{order.fresh, aliases, order.delayed} {
-		ids = append(ids, group[:min(len(group), limit-len(ids))]...)
+	first, last := order.rotated(rotate)
+	for _, group := range [][]int{first, last, aliases[:n], order.delayed} {
+		ids = append(ids, group[:min(len(group), cap(ids)-len(ids))]...)
 	}
 	uris := make([]*stun.URI, len(ids))
 	for i, id := range ids {
@@ -68,11 +70,16 @@ func (p *Pool) selectUDP(rotate, limit int) ([]*stun.URI, []int) {
 func (p *Pool) RecordUDP(idx int, ip netip.Addr, rtt time.Duration, ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.recordUDPLocked(time.Now(), idx, ip, rtt, ok)
+}
+
+func (p *Pool) recordUDPLocked(now time.Time, idx int, ip netip.Addr, rtt time.Duration, ok bool) {
 	e := &p.udp[idx]
 	if ip.IsValid() {
 		e.ip = ip.Unmap()
 	}
-	e.record(time.Now(), rtt, ok)
+	e.record(now, rtt, ok)
+	p.udpRank.valid = false
 }
 
 func (p *Pool) HealthyUDP() int {

@@ -146,23 +146,30 @@ func (h *hub) storeLetter(msg meshMail, via string, need *pendingIDs) {
 
 func (h *hub) snapshot(r record, cursor uint64, known bool) map[string]record {
 	full := !known || cursor < h.roster || cursor > h.revision
-	out := map[string]record{
-		r.ID: {ID: r.ID, Cursor: h.revision, Slot: r.Slot, Order: r.Order, Full: full},
+	size := 1
+	if full {
+		size = len(h.records)
 	}
+	out := make(map[string]record, size)
+	out[r.ID] = record{ID: r.ID, Cursor: h.revision, Slot: r.Slot, Order: r.Order, Full: full}
 	if !full && cursor == h.revision {
 		return out
 	}
+	inbox := h.inbox[r.ID]
+	resuming := known && cursor > 0 && cursor <= h.revision
 	for id, src := range h.records {
 		if id == r.ID {
 			continue
 		}
-		msg := h.inbox[r.ID][id]
-		if !full && src.revision <= cursor && msg.revision <= cursor {
+		msg := inbox[id]
+		// A roster revision alone does not invalidate an applied offer.
+		// Replay it on registration, cursor reset or a new sender card.
+		if !resuming || src.revision > cursor || msg.revision > cursor {
+			src.Letter = msg.body
+		} else if !full {
 			continue
 		}
-		src.Letter = msg.body
-		// Roster changes must not resend unchanged pictures.
-		if known && cursor >= src.avatarRevision && cursor <= h.revision {
+		if resuming && cursor >= src.avatarRevision {
 			src.Avatar = nil
 			src.AvatarSet = false
 		}

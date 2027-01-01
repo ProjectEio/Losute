@@ -9,6 +9,17 @@ type targets [32]byte
 func (t *targets) add(slot byte)      { t[slot/8] |= 1 << (slot % 8) }
 func (t *targets) has(slot byte) bool { return t[slot/8]&(1<<(slot%8)) != 0 }
 
+func (t *targets) slots(yield func(byte) bool) {
+	for i, word := range t {
+		for word != 0 {
+			if !yield(byte(8*i + bits.TrailingZeros8(word))) {
+				return
+			}
+			word &= word - 1
+		}
+	}
+}
+
 func (t *targets) intersects(other targets) bool {
 	for i, word := range t {
 		if word&other[i] != 0 {
@@ -32,15 +43,11 @@ func (t *broadcastTree) add(slot, parent byte) {
 }
 
 func (t *broadcastTree) encode(b []byte) []byte {
-	var slots targets
-	for slot, p := range t.parent {
+	start := len(b)
+	b = append(b, make([]byte, len(targets{}))...)
+	for slot, p := range &t.parent {
 		if p != 0 {
-			slots.add(byte(slot))
-		}
-	}
-	b = append(b, slots[:]...)
-	for _, p := range t.parent {
-		if p != 0 {
+			b[start+slot/8] |= 1 << (slot % 8)
 			b = append(b, p)
 		}
 	}
@@ -48,24 +55,24 @@ func (t *broadcastTree) encode(b []byte) []byte {
 }
 
 func (t *broadcastTree) decode(raw []byte, origin, self, prev byte) []byte {
-	if len(raw) < 32 || raw[0]&1 != 0 || raw[31]&128 != 0 {
+	if len(raw) < len(targets{}) {
 		return nil
 	}
-	rows := raw[32:]
-	for i, word := range raw[:32] {
-		for word != 0 {
-			if len(rows) == 0 {
-				return nil
-			}
-			slot := byte(8*i + bits.TrailingZeros8(word))
-			word &= word - 1
-			parent := rows[0]
-			rows = rows[1:]
-			if slot == origin || slot == parent || parent == 0 || parent == 255 {
-				return nil
-			}
-			t.add(slot, parent)
+	mask := (*targets)(raw)
+	if mask.has(0) || mask.has(255) {
+		return nil
+	}
+	rows := raw[len(mask):]
+	for slot := range mask.slots {
+		if len(rows) == 0 {
+			return nil
 		}
+		parent := rows[0]
+		rows = rows[1:]
+		if slot == origin || slot == parent || parent == 0 || parent == 255 {
+			return nil
+		}
+		t.add(slot, parent)
 	}
 	if t.parent[self] != prev {
 		return nil
@@ -85,6 +92,7 @@ func (t *broadcastTree) decode(raw []byte, origin, self, prev byte) []byte {
 type groupPlan struct {
 	broadcastTree
 	first      [256]byte
+	roots      targets
 	recipients targets
 }
 
@@ -98,6 +106,7 @@ func (g *groupPlan) attach(slot, parent byte) {
 	g.first[slot] = g.first[parent]
 	if g.first[slot] == 0 {
 		g.first[slot] = slot
+		g.roots.add(slot)
 	}
 }
 
@@ -105,18 +114,22 @@ func (g *groupPlan) attach(slot, parent byte) {
 // usable destination while two neighbors disagree on its preferred prefix.
 func (s *Session) planGroup() groupPlan {
 	var plan groupPlan
+	var relayed targets
 	self := s.lan.prefix[3]
 	for _, p := range &s.lan.bySlot {
-		if p != nil && p.Plan.Primary != "" && p.selected.Via == "" {
+		if p == nil {
+			continue
+		}
+		if p.selected.Via != "" {
+			relayed.add(p.slot)
+		} else if p.Plan.Primary != "" {
 			plan.recipients.add(p.slot)
 			plan.attach(p.slot, self)
 		}
 	}
-	for _, p := range &s.lan.bySlot {
-		if p == nil || p.selected.Via == "" {
-			continue
-		}
-		plan.recipients.add(p.slot)
+	for slot := range relayed.slots {
+		p := s.lan.bySlot[slot]
+		plan.recipients.add(slot)
 		prev := self
 		for i := range len(p.selected.hops) {
 			next := p.selected.hops[i]

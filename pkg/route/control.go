@@ -11,6 +11,7 @@ import (
 type Receiver struct {
 	highest, mask, baseline           uint64
 	lastArrival                       time.Time
+	lastSentMicros                    int64
 	bytes, reordered                  int
 	reorderDepth                      int
 	start                             time.Time
@@ -27,19 +28,11 @@ func (r *Receiver) Observe(seq uint64, sentMicros int64, size int, at time.Time)
 	if seq <= r.baseline {
 		return
 	}
-	// After a long outage retry traffic can be very sparse. Do not
-	// charge the recovered path for 64 pre-outage sequence gaps.
-	// Sparse traffic alone is not an outage. Require a forward gap
-	// larger than the normal reorder tolerance before changing epochs.
-	if seq > r.highest && seq-r.highest > 3 && !r.lastArrival.IsZero() && at.Sub(r.lastArrival) >= 2*time.Second {
-		r.baseline, r.highest, r.mask = seq-1, seq-1, 0
-		r.floorAt = time.Time{}
-		r.variation, r.queue = 0, 0
-		r.reorderDepth = 0
-	}
 	if seq > r.highest {
+		r.resume(seq, sentMicros, at)
 		r.mask <<= seq - r.highest
 		r.highest = seq
+		r.lastSentMicros = sentMicros
 	} else {
 		gap := r.highest - seq
 		if gap >= 64 || r.mask&(1<<gap) != 0 {
@@ -68,6 +61,26 @@ func (r *Receiver) Observe(seq uint64, sentMicros int64, size int, at time.Time)
 	r.previous = transit
 }
 
+// The sequence and delay windows have different evidence for a restart.
+// A sparse flow must retain individual losses. A resumed sender can have a
+// new propagation delay even when no packets were lost during the pause.
+func (r *Receiver) resume(seq uint64, sentMicros int64, at time.Time) {
+	const idle = 2 * time.Second
+	gap := seq-r.highest > 3
+	if !gap && sentMicros-r.lastSentMicros < idle.Microseconds() {
+		return
+	}
+	if r.lastArrival.IsZero() || at.Sub(r.lastArrival) < idle {
+		return
+	}
+	if gap {
+		r.baseline, r.highest, r.mask = seq-1, seq-1, 0
+		r.reorderDepth = 0
+	}
+	r.floorAt = time.Time{}
+	r.variation, r.queue = 0, 0
+}
+
 func (r *Receiver) Snapshot(at time.Time) Report {
 	f := Report{Queue: r.queue, Jitter: r.variation, Reordered: r.reordered}
 	if !r.start.IsZero() {
@@ -86,14 +99,10 @@ func (r *Receiver) Snapshot(at time.Time) Report {
 	if n > 0 {
 		mask := r.mask >> grace
 		f.Loss = 1 - float64(bits.OnesCount64(mask))/float64(n)
-		run := 0
-		for i := range n {
-			if mask&(1<<i) == 0 {
-				run++
-				f.Burst = max(f.Burst, run)
-			} else {
-				run = 0
-			}
+		// Each intersection shortens every run of missing packets by one.
+		// Exclude bits beyond the measured window when traffic is sparse.
+		for gaps := (^mask) & ((1 << n) - 1); gaps != 0; gaps &= gaps << 1 {
+			f.Burst++
 		}
 	}
 	r.queue *= .65

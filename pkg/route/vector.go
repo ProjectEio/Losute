@@ -69,6 +69,11 @@ func (e *Export) Direct(dst byte, leg Leg, network string) {
 
 // Learn considers a route validated by Tree.Walk.
 func (e *Export) Learn(dst byte, v Vector, leg Leg) {
+	// Every learned path pays at least one whole transit margin on
+	// top of its rounded cost. Skip routes that lose even before that.
+	if cost := e.cost[dst]; cost > 0 && cost <= leg.Cost {
+		return
+	}
 	edge := v.Edge
 	edge.Parent = v.Hops[len(v.Hops)-1]
 	depth := len(v.Hops) + 1
@@ -170,13 +175,30 @@ func (t *Tree) MetricsChanged(other *Tree) bool {
 // an absent slot, a dangling parent or a cycle cannot install that branch
 // or its descendants. Other independent branches remain usable.
 func (t *Tree) Walk(root, self byte, known func(byte) bool, visit func(byte, Vector)) {
+	first := string([]byte{root})
+	// A table containing only direct links needs no recursion, cycle
+	// tracking or per-slot prefix storage. Keep that work off its stack.
+	for i := 1; i <= LastSlot; i++ {
+		if t[i].Parent != 0 {
+			t.walkBranches(root, self, first, known, visit)
+			return
+		}
+	}
+	for i := 1; i <= LastSlot; i++ {
+		slot := byte(i)
+		if t[i].Cost > 0 && slot != root && slot != self && known(slot) {
+			visit(slot, Vector{Hops: first, Leg: t[i].Leg, Edge: t[i]})
+		}
+	}
+}
+
+func (t *Tree) walkBranches(root, self byte, first string, known func(byte) bool, visit func(byte, Vector)) {
 	type prefix struct {
 		seen  bool
 		next  string
 		value Vector
 	}
 	var state [LastSlot + 1]prefix
-	first := string([]byte{root})
 	var expand func(byte) bool
 	expand = func(slot byte) bool {
 		if slot == self || slot == root {

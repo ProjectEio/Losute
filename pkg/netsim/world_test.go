@@ -329,3 +329,19 @@ func TestVirtualReceiverOverflow(t *testing.T) {
 		t.Fatal("overflow counted as delivered")
 	}
 }
+
+func TestVirtualDuplicateHasIndependentSource(t *testing.T) {
+	w := NewWorld(LinkProfile{BaseDelay: time.Millisecond, DuplicateProb: 1})
+	t.Cleanup(w.Close)
+	src := w.AddNode(NATConfig{Type: NATOpen, PublicIP: "192.0.2.1", LocalIP: "192.0.2.1", LocalPort: 45123})
+	dst := w.AddNode(NATConfig{Type: NATOpen, PublicIP: "192.0.2.2", LocalIP: "192.0.2.2", LocalPort: 45123})
+	data := []byte("snapshot")
+	writeVirtual(t, src, dst.LocalAddr(), data)
+	first := readVirtual(t, dst, data).(*net.UDPAddr)
+	clear(first.IP)
+	first.Port++
+	second := readVirtual(t, dst, data)
+	if second.String() != src.LocalAddr().String() {
+		t.Fatal("reading the first packet changed its duplicate's source", second)
+	}
+}

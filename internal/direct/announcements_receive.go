@@ -114,7 +114,7 @@ func (a *announcement) matches(seq uint64, now time.Time) bool {
 func (s *Session) expandTable(p *peer) {
 	a := &p.advert
 	a.missing = targets{}
-	clear(a.paths)
+	previous := a.paths
 	a.paths = a.paths[:0]
 	known := func(slot byte) bool {
 		if s.lan.bySlot[slot] != nil {
@@ -126,4 +126,8 @@ func (s *Session) expandTable(p *peer) {
 	a.tree.Walk(p.slot, s.lan.prefix[3], known, func(slot byte, v route.Vector) {
 		a.paths = append(a.paths, learnedPath{dst: s.lan.bySlot[slot], Vector: v})
 	})
+	// Release departed peers without clearing paths we just overwrote.
+	if len(a.paths) < len(previous) {
+		clear(previous[len(a.paths):])
+	}
 }

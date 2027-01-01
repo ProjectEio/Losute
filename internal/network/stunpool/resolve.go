@@ -72,12 +72,17 @@ collect:
 		}
 	}
 	return servers, func(replies stun.Round) {
+		// Publish a single observation atomically. Tied failures have the
+		// same retry time regardless of map iteration or reply order.
+		p.mu.Lock()
+		defer p.mu.Unlock()
 		if parent.Err() != nil {
 			return
 		}
+		now := time.Now()
 		for ep, id := range index {
 			_, ok := replies.Bindings[ep]
-			p.RecordUDP(id, ep.Addr(), replies.RTT[ep], ok)
+			p.recordUDPLocked(now, id, ep.Addr(), replies.RTT[ep], ok)
 		}
 	}
 }

@@ -1,0 +1,61 @@
+package route
+
+import (
+	"fmt"
+	"reflect"
+	"testing"
+	"time"
+)
+
+// A tick contains one datagram for each other member. Each destination
+// owns its pacing history, while the sending session shares a single batch.
+func BenchmarkUnicastTick(b *testing.B) {
+	for _, n := range []int{2, 12, 25, 50} {
+		for _, size := range []int{96, 850, MaxPayload} {
+			b.Run(fmt.Sprintf("%d/%d", n, size), func(b *testing.B) {
+				pacers := make([]Pacer, n-1)
+				plan := Plan{Primary: "udp4", K: 1, Paths: []Sample{{Name: "udp4", Up: true, RTT: 40, Rate: 256000}}}
+				now := time.Unix(1, 0)
+				buf := make([]byte, size)
+				var batch Batch
+				slots := func(string) int { return 12 }
+				b.SetBytes(int64((n - 1) * size))
+				b.ReportAllocs()
+				var seq uint64
+				for b.Loop() {
+					seq++
+					now = now.Add(16 * time.Millisecond)
+					for i := range pacers {
+						if _, err := pacers[i].ScheduleInto(&batch, plan, now, seq, buf, slots); err != nil {
+							b.Fatal(err)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// Compare the specialized sender against the full reservation transaction.
+// Vary the prior ceiling, writer debt and admission window on every packet.
+func TestSinglePacketMatchesDraft(t *testing.T) {
+	var single, regular Pacer
+	var a, b Batch
+	now := time.Unix(7, 0)
+	for i := 1; i <= 2048; i++ {
+		now = now.Add(time.Duration(i%7) * time.Millisecond)
+		name := [...]string{"udp4", "tcp4", "udp6", "tcp6"}[(i/17)%4]
+		p := Plan{Primary: name, K: 1, Paths: []Sample{{Name: name, Rate: float64(7000 + i*173%140000)}}}
+		data := make([]byte, 1+(i*43)%maxShardBytes)
+		admit := now.Add(time.Duration(i%33) * time.Millisecond)
+		if i%11 == 0 {
+			regular.lastCap, single.lastCap = 80000, 80000
+			regular.global, single.global = now.Add(time.Second), now.Add(time.Second)
+		}
+		got, err := single.singlePacket(&a, &p, now, admit, uint64(i), data)
+		want, expected := regular.schedule(&b, &p, now, admit, uint64(i), data, [maxPaths]int{1})
+		if (err == nil) != (expected == nil) || single != regular || !reflect.DeepEqual(got, want) {
+			t.Fatalf("different packet or reservation at %d (%v / %v)", i, err, expected)
+		}
+	}
+}

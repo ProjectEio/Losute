@@ -6,35 +6,57 @@ import (
 	"time"
 )
 
-func (r *natRouter) filterKey(remote *net.UDPAddr) netip.AddrPort {
+func (r *natRouter) filterKey(remote netip.AddrPort) netip.AddrPort {
 	if r.cfg.Type == NATRestrictedCone {
-		return endpoint(remote.IP, 0)
+		return netip.AddrPortFrom(remote.Addr(), 0)
 	}
-	return endpoint(remote.IP, remote.Port)
+	return remote
 }
 
 func (r *natRouter) translateOutbound(dst *net.UDPAddr) (*net.UDPAddr, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.down || !validPort(dst.Port) {
+	if !validPort(dst.Port) {
 		return nil, false
 	}
-	now := time.Now()
+	src := r.outboundAt(endpoint(dst.IP, dst.Port), time.Now())
+	return net.UDPAddrFromAddrPort(src), src.IsValid()
+}
+
+func (r *natRouter) filterInboundIP(src *net.UDPAddr, dstIP net.IP, dstPort int) bool {
+	return validPort(dstPort) && validPort(src.Port) &&
+		r.acceptAt(endpoint(src.IP, src.Port), endpoint(dstIP, dstPort), time.Now())
+}
+
+// Use value endpoints through both directions. Simulated time can advance
+// across a mapping lifetime even if the host runs the trace in milliseconds.
+func (r *natRouter) outboundAt(dst netip.AddrPort, now time.Time) netip.AddrPort {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.down || !dst.IsValid() {
+		return netip.AddrPort{}
+	}
+	if dst.Addr().Is6() {
+		if r.pubIPv6 == nil {
+			return netip.AddrPort{}
+		}
+		if r.cfg.IPv6Firewall {
+			r.ipv6Allowed[dst] = true
+		}
+		return endpoint(r.pubIPv6, r.cfg.LocalPort)
+	}
 	var m *natMapping
 	switch r.cfg.Type {
 	case NATOpen:
-		return &net.UDPAddr{IP: r.pubIP, Port: r.cfg.LocalPort}, true
+		return endpoint(r.pubIP, r.cfg.LocalPort)
 	case NATSymmetricSeq, NATSymmetricRandom, NATRainbow:
-		remote := endpoint(dst.IP, dst.Port)
-		m = r.expire(r.symByDst[remote], now)
+		m = r.expire(r.symByDst[dst], now)
 		if m == nil {
 			ip := r.allocPubIPLocked()
 			port := r.allocPortLocked(ip, now)
 			if port == 0 {
-				return nil, false
+				return netip.AddrPort{}
 			}
-			m = &natMapping{public: endpoint(ip, port), remote: remote}
-			r.symByDst[remote], r.symByPubEP[m.public] = m, m
+			m = &natMapping{public: endpoint(ip, port), remote: dst}
+			r.symByDst[dst], r.symByPubEP[m.public] = m, m
 		}
 	case NATFullCone, NATRestrictedCone, NATPortRestrictedCone:
 		m = r.expire(r.coneMapping, now)
@@ -49,57 +71,33 @@ func (r *natRouter) translateOutbound(dst *net.UDPAddr) (*net.UDPAddr, bool) {
 			r.allowed[r.filterKey(dst)] = true
 		}
 	default:
-		return nil, false
+		return netip.AddrPort{}
 	}
-	m.lastActive = now
-	return net.UDPAddrFromAddrPort(m.public), true
+	if now.After(m.lastActive) {
+		m.lastActive = now
+	}
+	return m.public
 }
 
-func (r *natRouter) filterInboundIP(src *net.UDPAddr, dstIP net.IP, dstPort int) bool {
+func (r *natRouter) acceptAt(src, dst netip.AddrPort, now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.down || !validPort(dstPort) || !validPort(src.Port) {
+	if r.down || !dst.IsValid() || !src.IsValid() || src.Addr().Is6() != dst.Addr().Is6() {
 		return false
 	}
-	public := endpoint(dstIP, dstPort)
+	if dst.Addr().Is6() {
+		return dst == endpoint(r.pubIPv6, r.cfg.LocalPort) && (!r.cfg.IPv6Firewall || r.ipv6Allowed[src])
+	}
 	switch r.cfg.Type {
 	case NATOpen:
-		return dstPort == r.cfg.LocalPort && dstIP.Equal(r.pubIP)
+		return dst == endpoint(r.pubIP, r.cfg.LocalPort)
 	case NATFullCone, NATRestrictedCone, NATPortRestrictedCone:
-		m := r.expire(r.coneMapping, time.Now())
-		return m != nil && m.public == public && (r.cfg.Type == NATFullCone || r.allowed[r.filterKey(src)])
+		m := r.expire(r.coneMapping, now)
+		return m != nil && m.public == dst && (r.cfg.Type == NATFullCone || r.allowed[r.filterKey(src)])
 	case NATSymmetricSeq, NATSymmetricRandom, NATRainbow:
-		m := r.expire(r.symByPubEP[public], time.Now())
-		return m != nil && m.remote == endpoint(src.IP, src.Port)
+		m := r.expire(r.symByPubEP[dst], now)
+		return m != nil && m.remote == src
 	default:
 		return false
 	}
-}
-
-// IPv6 uses a stateful firewall without port rewriting.
-func (r *natRouter) translateOutboundIPv6(dstIP net.IP, dstPort int, isUDP bool) (net.Addr, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.down || r.pubIPv6 == nil || !validPort(dstPort) {
-		return nil, false
-	}
-	if r.cfg.IPv6Firewall {
-		r.ipv6Allowed[endpoint(dstIP, dstPort)] = true
-	}
-	if isUDP {
-		return &net.UDPAddr{IP: r.pubIPv6, Port: r.cfg.LocalPort}, true
-	}
-	return &net.TCPAddr{IP: r.pubIPv6, Port: r.cfg.LocalPort}, true
-}
-
-func (r *natRouter) filterInboundIPv6(src *net.UDPAddr, dstPort int) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.down || r.pubIPv6 == nil || dstPort != r.cfg.LocalPort || !validPort(src.Port) {
-		return false
-	}
-	if !r.cfg.IPv6Firewall {
-		return true
-	}
-	return r.ipv6Allowed[endpoint(src.IP, src.Port)]
 }

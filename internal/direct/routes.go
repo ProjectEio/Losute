@@ -156,6 +156,13 @@ func (u *routeUpdate) learn(link *relaySource, self byte) {
 		dst := v.dst
 		leg := link.first.Through(v.Leg)
 		u.table.Learn(dst.slot, v.Vector, leg)
+		// Only the current hop can receive a discount. All other local
+		// adjustments raise the cost, so a leg already behind both
+		// choices cannot displace them. Still export it independently.
+		standby := &dst.candidates.other
+		if standby.Via != "" && leg.Cost > standby.Cost && dst.ViaID != link.via.ID {
+			continue
+		}
 		dst.candidates.add(link.path(self, v, leg), dst.ViaID)
 	}
 }

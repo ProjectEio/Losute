@@ -1,6 +1,7 @@
 package direct
 
 import (
+	"bytes"
 	"crypto/cipher"
 	"errors"
 
@@ -48,21 +49,29 @@ func (s *Session) decodeMembership(pub publication, items map[string]record) (re
 }
 
 func (s *Session) decodeMember(i Invitation, r record) (member, bool) {
-	m := member{slot: r.Slot, order: r.Order}
-	rawHello, ok := openBinary(i.aead, "ice:"+r.ID, r.Body)
-	if !ok {
-		return member{}, false
-	}
-	m.hello, ok = decodeHello(rawHello)
-	if !ok || !profile.ValidName(m.Name) || !validMAC(m.MAC) ||
-		m.Networks == 0 || m.Networks > allTransports {
-		return member{}, false
-	}
+	m := member{slot: r.Slot, order: r.Order, card: r.card()}
+	// Roster changes repeat immutable, previously authenticated profiles.
+	// Scope reuse to the same room and peer. A new letter or picture must
+	// be processed independently, even if the profile bytes match.
 	s.mu.Lock()
-	if p := s.peers[r.ID]; p != nil {
+	if p := s.peers[r.ID]; p != nil && s.invite.secret == i.secret {
 		m.pair = p.pair
+		if bytes.Equal(p.card.Body, r.Body) {
+			m.hello = hello{Name: p.Name, MAC: p.MAC, Networks: p.networks}
+		}
 	}
 	s.mu.Unlock()
+	if m.Name == "" {
+		raw, ok := openBinary(i.aead, "ice:"+r.ID, r.Body)
+		if !ok {
+			return member{}, false
+		}
+		m.hello, ok = decodeHello(raw)
+		if !ok || !profile.ValidName(m.Name) || !validMAC(m.MAC) ||
+			m.Networks == 0 || m.Networks > allTransports {
+			return member{}, false
+		}
+	}
 	if m.pair == nil {
 		m.pair = s.derivePair(r.ID, m.RelayKey, i.secret)
 		if m.pair == nil {
@@ -80,7 +89,5 @@ func (s *Session) decodeMember(i Invitation, r record) (member, bool) {
 			m.offers, _ = decodeOffers(payload)
 		}
 	}
-	// Only the immutable card is replicated. A letter belongs to this node.
-	m.card = r.card()
 	return m, true
 }

@@ -3,6 +3,7 @@ package netsim
 import (
 	"bytes"
 	"net"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,8 +27,8 @@ type WorldStats struct {
 // It has ZERO relay servers; STUN servers only reflect addresses.
 type World struct {
 	mu          sync.RWMutex
-	routersByIP map[string]*natRouter
-	links       map[string]*linkState // "srcIP->dstIP"
+	routersByIP map[netip.Addr]*natRouter
+	links       map[[2]string]*linkState // directed pair of access links
 	defaultLink LinkProfile
 	seedCounter int64
 	closed      atomic.Bool
@@ -48,8 +49,8 @@ func NewWorld(defaultProfile LinkProfile) *World {
 		defaultProfile.BaseDelay = 12 * time.Millisecond
 	}
 	return &World{
-		routersByIP: make(map[string]*natRouter),
-		links:       make(map[string]*linkState),
+		routersByIP: make(map[netip.Addr]*natRouter),
+		links:       make(map[[2]string]*linkState),
 		defaultLink: defaultProfile,
 		seedCounter: 1001,
 	}
@@ -98,19 +99,21 @@ func (w *World) AddNode(cfg NATConfig) *VirtualConn {
 		_ = vc.Close()
 		return vc
 	}
-	w.routersByIP[cfg.PublicIP] = r
-	for _, poolIP := range r.pubPool {
-		w.routersByIP[poolIP.String()] = r
+	if r.pubIP != nil {
+		w.routersByIP[endpoint(r.pubIP, 0).Addr()] = r
 	}
-	if cfg.IPv6Addr != "" {
-		w.routersByIP[net.ParseIP(cfg.IPv6Addr).String()] = r
+	for _, poolIP := range r.pubPool {
+		w.routersByIP[endpoint(poolIP, 0).Addr()] = r
+	}
+	if r.pubIPv6 != nil {
+		w.routersByIP[endpoint(r.pubIPv6, 0).Addr()] = r
 	}
 	return vc
 }
 
 // SetLink configures a directed link profile (srcPublicIP -> dstPublicIP).
 func (w *World) SetLink(srcPublicIP, dstPublicIP string, profile LinkProfile) {
-	key := srcPublicIP + "->" + dstPublicIP
+	key := [2]string{srcPublicIP, dstPublicIP}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if ls, ok := w.links[key]; ok {
@@ -129,8 +132,9 @@ func (w *World) SetBidirectionalLink(ipA, ipB string, profile LinkProfile) {
 
 // SetNodeDown simulates a peer losing Internet access completely (or coming back online).
 func (w *World) SetNodeDown(publicIP string, down bool) {
+	ip, _ := netip.ParseAddr(publicIP)
 	w.mu.RLock()
-	r := w.routersByIP[publicIP]
+	r := w.routersByIP[ip.Unmap()]
 	w.mu.RUnlock()
 	if r != nil {
 		r.setDown(down)
@@ -142,8 +146,9 @@ func (w *World) SetNodeDown(publicIP string, down bool) {
 
 // ForceNATRebind simulates a peer's NAT changing ports / clearing mappings mid-session.
 func (w *World) ForceNATRebind(publicIP string) {
+	ip, _ := netip.ParseAddr(publicIP)
 	w.mu.RLock()
-	r := w.routersByIP[publicIP]
+	r := w.routersByIP[ip.Unmap()]
 	w.mu.RUnlock()
 	if r != nil {
 		r.ForceRebind()
@@ -154,7 +159,7 @@ func (w *World) ForceNATRebind(publicIP string) {
 }
 
 func (w *World) getLink(srcIP, dstIP string) *linkState {
-	key := srcIP + "->" + dstIP
+	key := [2]string{srcIP, dstIP}
 	w.mu.RLock()
 	ls, ok := w.links[key]
 	w.mu.RUnlock()
@@ -182,17 +187,17 @@ func (w *World) sendFromRouter(src *natRouter, payload []byte, addr net.Addr) {
 	if !udp {
 		src = src.conn.tcp
 	}
-	if dst == nil || src == nil {
+	if src == nil {
 		w.droppedLinkDown.Add(1)
 		return
 	}
-	from := src.outbound(dst, udp)
-	if from == nil {
+	from := src.outboundAt(dst, time.Now())
+	if !from.IsValid() {
 		w.droppedLinkDown.Add(1)
 		return
 	}
 	w.mu.RLock()
-	to := w.routersByIP[dst.IP.String()]
+	to := w.routersByIP[dst.Addr()]
 	w.mu.RUnlock()
 	if !udp && to != nil {
 		to = to.conn.tcp
@@ -210,66 +215,51 @@ func (w *World) sendFromRouter(src *natRouter, payload []byte, addr net.Addr) {
 		return
 	}
 
-	// ReadFrom copies into the caller's buffer, so duplicate events can
-	// share an immutable packet. Inbound NAT policy runs at delivery time.
-	packet := virtualPacket{data: bytes.Clone(payload), from: from}
-	deliver := func() { w.deliver(to, dst, packet) }
+	// Duplicate deliveries share the immutable payload. Convert the source
+	// to an independently owned net.Addr only when the packet is admitted.
+	data := bytes.Clone(payload)
+	deliver := func() { w.deliver(to, from, dst, udp, data) }
 	time.AfterFunc(outcome.delay, deliver)
 	if outcome.duplicate {
 		time.AfterFunc(outcome.delay+outcome.dupExtraDelay, deliver)
 	}
 }
 
-// Both NAT tables use UDPAddr as an IP/port key, including simulated TCP.
-// Copy the endpoint so the caller may reuse its address after WriteTo.
-func destination(addr net.Addr) (*net.UDPAddr, bool) {
+// Virtual destinations are numeric. Never invoke a host DNS resolver.
+func destination(addr net.Addr) (netip.AddrPort, bool) {
 	switch a := addr.(type) {
 	case *net.UDPAddr:
-		return &net.UDPAddr{IP: bytes.Clone(a.IP), Port: a.Port}, true
+		if validPort(a.Port) {
+			return endpoint(a.IP, a.Port), true
+		}
 	case *net.TCPAddr:
-		return &net.UDPAddr{IP: bytes.Clone(a.IP), Port: a.Port}, false
+		if validPort(a.Port) {
+			return endpoint(a.IP, a.Port), false
+		}
 	default:
-		endpoint, _ := net.ResolveUDPAddr("udp", addr.String())
-		return endpoint, true
+		dst, _ := netip.ParseAddrPort(addr.String())
+		return netip.AddrPortFrom(dst.Addr().Unmap(), dst.Port()), true
 	}
+	return netip.AddrPort{}, true
 }
 
-func (r *natRouter) outbound(dst *net.UDPAddr, udp bool) net.Addr {
-	if dst.IP.To4() == nil {
-		src, _ := r.translateOutboundIPv6(dst.IP, dst.Port, udp)
-		return src
-	}
-	src, ok := r.translateOutbound(dst)
-	if !ok {
-		return nil
-	}
-	if !udp {
-		return &net.TCPAddr{IP: src.IP, Port: src.Port}
-	}
-	return src
-}
-
-func (w *World) deliver(to *natRouter, dst *net.UDPAddr, packet virtualPacket) {
+func (w *World) deliver(to *natRouter, src, dst netip.AddrPort, udp bool, data []byte) {
 	if w.closed.Load() {
 		return
 	}
-	src, udp := packet.from.(*net.UDPAddr)
-	if !udp {
-		tcp := packet.from.(*net.TCPAddr)
-		src = &net.UDPAddr{IP: tcp.IP, Port: tcp.Port}
-	}
-	var allowed bool
-	if dst.IP.To4() == nil {
-		allowed = to.filterInboundIPv6(src, dst.Port)
-	} else {
-		allowed = to.filterInboundIP(src, dst.IP, dst.Port)
-	}
-	switch {
-	case !allowed:
+	if !to.acceptAt(src, dst, time.Now()) {
 		w.droppedNAT.Add(1)
-	case to.conn.enqueue(packet):
+		return
+	}
+	packet := virtualPacket{data: data}
+	if udp {
+		packet.from = net.UDPAddrFromAddrPort(src)
+	} else {
+		packet.from = net.TCPAddrFromAddrPort(src)
+	}
+	if to.conn.enqueue(packet) {
 		w.delivered.Add(1)
-	default:
+	} else {
 		w.droppedReceiver.Add(1)
 	}
 }

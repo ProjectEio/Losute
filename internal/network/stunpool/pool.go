@@ -30,12 +30,13 @@ type tcpSTUNEntry struct {
 }
 
 type Pool struct {
-	mu        sync.Mutex
-	udp       []udpSTUNEntry
-	tcp       []tcpSTUNEntry
-	tcpIndex  map[string]int
-	udpCursor int
-	tcpCursor int
+	mu               sync.Mutex
+	udp              []udpSTUNEntry
+	tcp              []tcpSTUNEntry
+	tcpIndex         map[string]int
+	udpRank, tcpRank ranking
+	udpCursor        int
+	tcpCursor        int
 }
 
 func New(urls []*stun.URI, tcpServers []string) *Pool {

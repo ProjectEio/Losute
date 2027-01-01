@@ -9,24 +9,30 @@ import (
 	"losute/pkg/route"
 )
 
-const Interval = 150 * time.Millisecond
+const (
+	Interval   = 150 * time.Millisecond
+	maxTimeout = 1800 * time.Millisecond
+	// Include both endpoints of the response window and one delayed tick.
+	flightSlots = uint64(maxTimeout/Interval) + 2
+)
 
 func New(now time.Time, initial route.Sample) Window {
-	return Window{pending: make(map[uint64]flight), Last: now, Sample: initial}
+	return Window{start: now, Last: now, Sample: initial}
 }
 
 type Window struct {
-	pending           map[uint64]flight
-	seq, acknowledged uint64
-	Last              time.Time
-	Sample            route.Sample
-	history           uint64
-	depth             int
+	pending                    [flightSlots]flight
+	seq, retired, acknowledged uint64
+	start                      time.Time
+	Last                       time.Time
+	Sample                     route.Sample
+	history                    uint64
+	depth                      int
 }
 
 type flight struct {
-	sent   time.Time
-	padded bool
+	sent            time.Duration // elapsed since the start of this path
+	padded, waiting bool
 }
 
 func (m *Window) record(ok bool) {
@@ -43,62 +49,91 @@ func (m *Window) record(ok bool) {
 		m.Sample.Burst++
 	}
 }
+
 func (m *Window) Pong(seq uint64, now time.Time) bool {
-	probe, ok := m.pending[seq]
-	if !ok {
+	if seq <= m.retired || seq > m.seq {
 		return false
 	}
-	delete(m.pending, seq)
-	m.Last = now
-	if seq > m.acknowledged {
-		m.acknowledged = seq
-		m.Sample.Late = false
+	f := &m.pending[seq%flightSlots]
+	elapsed := now.Sub(m.start) - f.sent
+	if !f.waiting || elapsed > maxTimeout {
+		return false
 	}
+	f.waiting = false
+	m.record(true)
+	// A reordered reply accounts for its own delivery. It cannot bring
+	// back a path that has since gone silent or clear a newer warning.
+	if seq <= m.acknowledged {
+		return true
+	}
+	m.Last, m.acknowledged = now, seq
+	m.Sample.Late = false
 	// A loopback exchange can complete in the same clock tick. Reserve
 	// zero for "no RTT measured" even on coarse host clocks.
-	rtt := float64(max(time.Microsecond, now.Sub(probe.sent))) / float64(time.Millisecond)
+	rtt := float64(max(time.Microsecond, elapsed)) / float64(time.Millisecond)
 	v := &m.Sample
-	if v.RTT == 0 {
-		v.RTT = rtt
+	if v.RTT == 0 || !v.Up {
+		v.RTT, v.MinRTT, v.Jitter = rtt, rtt, 0
+	}
+	if v.MinRTT == 0 || rtt < v.MinRTT {
 		v.MinRTT = rtt
 	}
-	v.MinRTT = min(v.MinRTT, rtt)
 	v.Jitter = .8*v.Jitter + .2*math.Abs(v.RTT-rtt)
 	v.RTT = .75*v.RTT + .25*rtt
 	v.Up = true
-	m.record(true)
 	return true
 }
 
 func (m *Window) Timeout() time.Duration {
-	return time.Duration(min(1800, max(300, 3*m.Sample.RTT+4*m.Sample.Jitter))) * time.Millisecond
+	budget := time.Duration((3*m.Sample.RTT + 4*m.Sample.Jitter) * float64(time.Millisecond))
+	return min(maxTimeout, max(2*Interval, budget))
+}
+
+// Without a newer reply, a missing heartbeat could be the first sample of
+// a slower path. Keep it matchable up to maxTimeout even after marking the
+// path down. Otherwise a permanent delay increase can prevent all recovery.
+func (m *Window) retire(now, timeout time.Duration) {
+	for m.retired < m.seq {
+		id := m.retired + 1
+		f := &m.pending[id%flightSlots]
+		if f.waiting {
+			limit := timeout
+			if id > m.acknowledged && !f.padded {
+				limit = maxTimeout
+			}
+			if m.seq-m.retired < flightSlots && now-f.sent <= limit {
+				break
+			}
+			if !f.padded {
+				m.record(false)
+			}
+		}
+		m.retired = id
+	}
+}
+
+func (m *Window) late(now time.Duration) bool {
+	if m.acknowledged == 0 {
+		return false
+	}
+	for id := max(m.acknowledged, m.retired) + 1; id <= m.seq; id++ {
+		if f := &m.pending[id%flightSlots]; !f.padded {
+			budget := time.Duration((m.Sample.RTT + 4*m.Sample.Jitter) * float64(time.Millisecond))
+			return now-f.sent > budget
+		}
+	}
+	return false
 }
 
 func (m *Window) Ping(now time.Time, padded bool) uint64 {
 	timeout := m.Timeout()
-	// Only unanswered requests sent after the last reply matter. A full-size
-	// delivery check is accounted for by the payload controller separately.
-	budget := time.Duration((m.Sample.RTT + 4*m.Sample.Jitter) * float64(time.Millisecond))
-	m.Sample.Late = false
-	for seq, probe := range m.pending {
-		age := now.Sub(probe.sent)
-		if !probe.padded && m.acknowledged != 0 && seq > m.acknowledged && age > budget {
-			m.Sample.Late = true
-		}
-		if age > timeout {
-			delete(m.pending, seq)
-			// A failed full-size check confirms the existing payload
-			// outage. Counting it again as ordinary heartbeat loss
-			// suppresses recovery even after a successful check.
-			if !probe.padded {
-				m.record(false)
-			}
-		}
-	}
+	elapsed := now.Sub(m.start)
+	m.retire(elapsed, timeout)
 	if now.Sub(m.Last) > timeout+Interval {
-		m.Sample.Up, m.Sample.Late = false, false
+		m.Sample.Up = false
 	}
+	m.Sample.Late = m.Sample.Up && m.late(elapsed)
 	m.seq++
-	m.pending[m.seq] = flight{sent: now, padded: padded}
+	m.pending[m.seq%flightSlots] = flight{sent: elapsed, padded: padded, waiting: true}
 	return m.seq
 }

@@ -119,25 +119,34 @@ func (l *livePath) pong(data []byte) {
 		return
 	}
 	seq := binary.BigEndian.Uint64(data[1:])
-	late := l.beats.Sample.Late
-	if !l.beats.Pong(seq, time.Now()) {
+	now := time.Now()
+	wasUp, late := l.beats.Sample.Up, l.beats.Sample.Late
+	if !l.beats.Pong(seq, now) {
 		return
 	}
-	if late && !l.beats.Sample.Late {
-		l.room.mu.Lock()
-		l.path.sample.Late = false
-		l.room.choose(l.peer)
-		l.room.mu.Unlock()
-	}
-	if seq != l.checkSeq {
+	recovered := !wasUp && l.beats.Sample.Up
+	onTime := late && !l.beats.Sample.Late
+	checked := seq == l.checkSeq
+	if !recovered && !onTime && !checked {
 		return
 	}
-	l.controller.CheckPassed()
-	l.checkSeq = 0
+	if checked {
+		l.controller.CheckPassed()
+		l.checkSeq = 0
+	}
 	l.room.mu.Lock()
 	defer l.room.mu.Unlock()
-	if l.path.sample.Up && l.path.sample.Stalled {
-		l.path.sample.Stalled = false
-		l.room.choose(l.peer)
+	if recovered {
+		// A fresh reply restores the existing writer immediately. A reordered
+		// reply cannot raise Sample.Up. Keep payload failures separate.
+		l.update(now, l.controller.Tick(now, l.beats.Sample))
+		return
 	}
+	if onTime {
+		l.path.sample.Late = false
+	}
+	if checked && l.path.sample.Up {
+		l.path.sample.Stalled = false
+	}
+	l.room.choose(l.peer)
 }

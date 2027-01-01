@@ -38,10 +38,7 @@ func TestHealthyServerTakesPrecedenceOverUntimedAndUnstable(t *testing.T) {
 		entries[2].record(now, 45*time.Millisecond, true)
 	}
 	var ranked ranking
-	for i, h := range entries {
-		ranked.add(i, h, now)
-	}
-	ranked.order(0, func(i int) health { return entries[i] })
+	ranked.refresh(now, len(entries), func(i int) *health { return &entries[i] })
 	if ranked.ready[0] != 2 || ranked.ready[2] != 0 {
 		t.Fatal(ranked)
 	}

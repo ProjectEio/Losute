@@ -33,7 +33,9 @@ type multiPacket struct {
 type multiWorld struct {
 	mu      sync.RWMutex
 	routers map[netip.Addr]*multiRouter
-	closed  atomic.Bool
+	// The optional fault model is confined to this in-memory network.
+	delay  func(src, dst netip.Addr) time.Duration
+	closed atomic.Bool
 }
 
 func newMultiWorld() *multiWorld {
@@ -198,13 +200,21 @@ func (r *multiRouter) send(localPort uint16, payload []byte, dst *net.UDPAddr) {
 
 	r.world.mu.RLock()
 	dstRouter := r.world.routers[dstIP]
+	impair := r.world.delay
 	r.world.mu.RUnlock()
 	if dstRouter == nil {
 		return
 	}
+	delay := 2 * time.Millisecond
+	if impair != nil {
+		delay = impair(r.pubIP, dstIP)
+		if delay < 0 {
+			return
+		}
+	}
 	srcAP := netip.AddrPortFrom(r.pubIP, pubPort)
 	data := append([]byte(nil), payload...)
-	time.AfterFunc(2*time.Millisecond, func() {
+	time.AfterFunc(delay, func() {
 		if r.world.closed.Load() {
 			return
 		}

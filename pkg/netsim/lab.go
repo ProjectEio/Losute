@@ -145,9 +145,10 @@ func NewLab(c Config) (*Lab, error) {
 			e := &Edge{A: a, B: b, ID: fmt.Sprintf("%c%c", 'A'+a, 'A'+b)}
 			l.pairs[a][b], l.pairs[b][a] = e, e
 			v4 := checkUDP(x, y, reflexive[a], reflexive[b])
-			fromX, okX := x.translateOutboundIPv6(y.pubIPv6, y.cfg.LocalPort, true)
-			fromY, okY := y.translateOutboundIPv6(x.pubIPv6, x.cfg.LocalPort, true)
-			v6 := okX && okY && x.filterInboundIPv6(fromY.(*net.UDPAddr), x.cfg.LocalPort) && y.filterInboundIPv6(fromX.(*net.UDPAddr), y.cfg.LocalPort)
+			now := time.Unix(0, 0)
+			fromX := x.outboundAt(endpoint(y.pubIPv6, y.cfg.LocalPort), now)
+			fromY := y.outboundAt(endpoint(x.pubIPv6, x.cfg.LocalPort), now)
+			v6 := x.acceptAt(fromY, fromX, now) && y.acceptAt(fromX, fromY, now)
 			// TCP model requires a reachable passive endpoint, never reuses a UDP mapping.
 			e.reachable = [4]bool{v6, v4, v6, c.NAT[a] == NATOpen || c.NAT[b] == NATOpen}
 			for j, name := range [4]string{"udp6", "udp4", "tcp6", "tcp4"} {

@@ -1,10 +1,13 @@
 package direct
 
 import (
+	"encoding/binary"
 	"testing"
 	"time"
 
 	"github.com/pion/ice/v4"
+	"losute/internal/direct/heartbeat"
+	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
 
@@ -117,5 +120,27 @@ func TestLateHeartbeatProtectsTrafficBeforeTimeout(t *testing.T) {
 	paths[0].Late = false
 	if plan := selector.Choose(paths, true, true); plan.Duplicate {
 		t.Fatal("handover protection persisted after recovery")
+	}
+}
+
+func TestFirstPongResumesIdleWriter(t *testing.T) {
+	now := time.Now()
+	var s Session
+	s.opts.Networks = []ice.NetworkType{ice.NetworkTypeUDP4}
+	path4 := &path{out: make(chan route.Packet, 1), sample: route.Sample{Name: "udp4"}}
+	p := &peer{ctx: t.Context(), paths: map[string]*path{"udp4": path4}}
+	l := livePath{room: &s, peer: p, path: path4, network: "udp4", beats: heartbeat.New(now.Add(-time.Second), path4.sample)}
+	seq := l.beats.Ping(now.Add(-20*time.Millisecond), false)
+	pong := func(id uint64) { l.pong(binary.BigEndian.AppendUint64([]byte{wire.Pong}, id)) }
+	pong(seq + 1)
+	if p.Plan.Primary != "" {
+		t.Fatal("unmatched reply restored a dead link")
+	}
+	pong(seq)
+	if p.Plan.Primary != "udp4" || !path4.sample.Up || path4.sample.RTT <= 0 {
+		t.Fatal("waiting for another control packet after successful recovery", path4.sample)
+	}
+	if err := s.sendDirect(p, []byte{1}, false); err != nil || len(path4.out) != 1 {
+		t.Fatal("first packet after recovery was dropped", err)
 	}
 }

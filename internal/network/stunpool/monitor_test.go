@@ -119,3 +119,25 @@ func TestWatchTCPClosesOnCancel(t *testing.T) {
 		t.Fatal(updates, ctx.Err())
 	}
 }
+
+func TestStableMappingOrderAcrossRTTChanges(t *testing.T) {
+	a := netip.MustParseAddrPort("192.0.2.1:3478")
+	b := netip.MustParseAddrPort("192.0.2.2:3478")
+	c := netip.MustParseAddrPort("192.0.2.2:3479")
+	mapped := stun.Bindings{
+		a: netip.MustParseAddrPort("198.51.100.1:4000"),
+		b: netip.MustParseAddrPort("198.51.100.1:4001"),
+	}
+	last := Observation{order: []netip.AddrPort{a, b}, bindings: mapped}
+	order := last.sampleOrder([]netip.AddrPort{b, a})
+	view, latest := mapped.Analyze(order, last.bindings)
+	if view.Delta != 1 || latest != mapped[b] || view.Changes != 0 {
+		t.Fatal("RTT reversed an unchanged mapping", view)
+	}
+	if got := last.sampleOrder([]netip.AddrPort{c, a}); got[0] != c {
+		t.Fatal("kept an obsolete endpoint")
+	}
+	if got := (Observation{}).sampleOrder([]netip.AddrPort{b, a}); got[0] != b {
+		t.Fatal("ignored fresh socket order")
+	}
+}

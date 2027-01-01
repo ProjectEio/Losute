@@ -2,7 +2,6 @@
 package route
 
 import (
-	"cmp"
 	"math"
 	"slices"
 
@@ -24,7 +23,7 @@ type Sample struct {
 	Reordered             int
 }
 
-func (v Sample) cost(jitterFloor float64) float64 {
+func (v *Sample) cost(jitterFloor float64) float64 {
 	score := v.RTT + 2*v.Jitter + 300*v.Loss + 3*v.Queue + 5*max(0, v.Jitter-jitterFloor)
 	if isTCP(v.Name) {
 		score += 32
@@ -89,7 +88,7 @@ func (p *Plan) ProtectNext() {
 // Ignore jitter that affects all paths equally. Rank only healthy links
 // and stay on the current one when the improvement is within measurement noise.
 func (s *Selector) rank(samples []Sample) []Sample {
-	live := s.live[:0]
+	live := slices.Grow(s.live[:0], len(samples))
 	jitterFloor := math.Inf(1)
 	for _, v := range samples {
 		if !v.Up || v.Stalled {
@@ -105,16 +104,31 @@ func (s *Selector) rank(samples []Sample) []Sample {
 		return live
 	}
 	jitterFloor = max(18, 1.5*jitterFloor)
-	slices.SortStableFunc(live, func(a, b Sample) int { return cmp.Compare(a.cost(jitterFloor), b.cost(jitterFloor)) })
-	lowest := live[0].cost(jitterFloor)
-	threshold := lowest + max(10, lowest*.17)
-	for i, v := range live {
-		if v.Name != s.current || v.cost(jitterFloor) > threshold {
-			continue
+	// Score each of the four transports only once. Stable insertion keeps
+	// equally good links in their configured order.
+	var scratch [maxPaths]float64
+	costs := slices.Grow(scratch[:0], len(live))
+	for i := range live {
+		cost := live[i].cost(jitterFloor)
+		j := i
+		for j > 0 && costs[j-1] > cost {
+			j--
 		}
-		copy(live[1:i+1], live[:i])
-		live[0] = v
-		break
+		costs = slices.Insert(costs, j, cost)
+		if i != j {
+			v := live[i]
+			copy(live[j+1:i+1], live[j:i])
+			live[j] = v
+		}
+	}
+	threshold := costs[0] + max(10, costs[0]*.17)
+	for i := 1; i < len(live) && costs[i] <= threshold; i++ {
+		if live[i].Name == s.current {
+			v := live[i]
+			copy(live[1:i+1], live[:i])
+			live[0] = v
+			break
+		}
 	}
 	return live
 }

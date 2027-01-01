@@ -9,8 +9,9 @@ import (
 
 func TestPongMatchesExactlyOnce(t *testing.T) {
 	now := time.Now()
-	m := Window{pending: map[uint64]flight{5: {sent: now}}}
-	if m.Pong(4, now) || !m.Pong(5, now) || m.Pong(5, now) {
+	m := New(now, route.Sample{})
+	seq := m.Ping(now, false)
+	if m.Pong(seq+1, now) || !m.Pong(seq, now) || m.Pong(seq, now) {
 		t.Fatal("unmatched pong")
 	}
 	if !m.Sample.Up || m.Sample.RTT <= 0 || m.Sample.MinRTT != m.Sample.RTT {
@@ -21,14 +22,41 @@ func TestPongMatchesExactlyOnce(t *testing.T) {
 func TestProbeTimeoutAccounting(t *testing.T) {
 	for _, padded := range []bool{false, true} {
 		now := time.Now()
-		m := Window{Last: now, seq: 1, pending: map[uint64]flight{
-			1: {sent: now.Add(-2 * time.Second), padded: padded},
-		}}
-		m.record(true)
+		start := now.Add(-2 * time.Second)
+		m := New(start, route.Sample{Up: true})
+		seq := m.Ping(start, padded)
 		m.Ping(now, false)
-		if m.Pong(1, now) || len(m.pending) != 1 || (m.Sample.Loss == 0) != padded {
+		if m.Pong(seq, now) || m.seq-m.retired != 1 || (m.Sample.Loss == 0) != padded {
 			t.Fatalf("padded=%v, loss=%v pending=%v", padded, m.Sample.Loss, m.pending)
 		}
+	}
+}
+
+func TestReusedFlightRejectsOldReply(t *testing.T) {
+	start := time.Unix(100, 0)
+	m := New(start, route.Sample{Up: true})
+	old := m.Ping(start, false)
+	at := start
+	var next uint64
+	for range flightSlots {
+		at = at.Add(Interval)
+		next = m.Ping(at, false)
+	}
+	if m.Sample.Up || m.Pong(old, at) || !m.Pong(next, at.Add(50*time.Millisecond)) || !m.Sample.Up {
+		t.Fatal("expired reply consumed the live heartbeat")
+	}
+}
+
+func TestReorderedReplyDoesNotRefreshPath(t *testing.T) {
+	start := time.Unix(100, 0)
+	m := New(start, route.Sample{Up: true, RTT: 200})
+	first := m.Ping(start, false)
+	at := start.Add(Interval)
+	second := m.Ping(at, false)
+	now := at.Add(200 * time.Millisecond)
+	m.Pong(second, now)
+	if !m.Pong(first, now.Add(250*time.Millisecond)) || !m.Last.Equal(now) || m.Sample.RTT != 200 || m.Sample.Jitter != 0 {
+		t.Fatal("old reply overwrote current path timing")
 	}
 }
 

@@ -129,7 +129,8 @@ try {
         $directTests = @(
             'TCP.*', 'Network.*', 'PairedUDP.*', 'LoopbackNetwork', 'LoopbackMultipleMembers',
             'MessageDirection', 'MessageHistory', 'VNetOverICE', 'GenericIPNetwork',
-            'WriterHandoff.*', 'Handoff.*', 'FirstPacketAfterIdle.*', 'LateHeartbeat.*', 'Live.*PayloadBlackhole'
+            'WriterHandoff.*', 'Handoff.*', 'FirstPacketAfterIdle.*', 'LateHeartbeat.*', 'Live.*PayloadBlackhole',
+            'FirstPongResumesIdleWriter', 'RepeatedProfileStillAcceptsChanges', 'RosterPreservesNewLettersOnly'
         )
         Test-LosuteUsb 'direct' ('^Test(' + ($directTests -join '|') + ')$')
     }

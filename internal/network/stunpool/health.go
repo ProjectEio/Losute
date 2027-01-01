@@ -1,9 +1,7 @@
 package stunpool
 
 import (
-	"cmp"
 	"net/netip"
-	"slices"
 	"time"
 )
 
@@ -50,33 +48,4 @@ func (h health) expected() time.Duration {
 		return time.Duration(1<<63 - 1)
 	}
 	return h.rtt + h.deviation
-}
-
-type ranking struct {
-	ready, fresh, delayed []int
-}
-
-func (r *ranking) add(i int, h health, now time.Time) {
-	switch {
-	case now.Before(h.backoffUntil):
-		r.delayed = append(r.delayed, i)
-	case h.ok:
-		r.ready = append(r.ready, i)
-	default:
-		r.fresh = append(r.fresh, i)
-	}
-}
-
-// Rotate only unmeasured servers. Keep a responding server ahead of a
-// slower one, and preserve a deterministic last resort during outages.
-func (r *ranking) order(rotation int, at func(int) health) {
-	slices.SortStableFunc(r.ready, func(i, j int) int { return cmp.Compare(at(i).expected(), at(j).expected()) })
-	slices.SortStableFunc(r.delayed, func(i, j int) int {
-		a, b := at(i), at(j)
-		return cmp.Or(a.backoffUntil.Compare(b.backoffUntil), cmp.Compare(a.failures, b.failures), cmp.Compare(a.expected(), b.expected()))
-	})
-	if n := len(r.fresh); n > 1 {
-		k := rotation % n
-		r.fresh = append(r.fresh[k:n:n], r.fresh[:k]...)
-	}
 }
