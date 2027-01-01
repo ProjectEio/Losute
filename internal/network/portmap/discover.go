@@ -2,42 +2,56 @@ package portmap
 
 import (
 	"context"
-	"maps"
 	"net"
 	"net/netip"
-	"slices"
 	"sync"
 	"time"
 )
 
-// Discover checks the operating system's preferred routes first. SSDP may
-// also identify a reachable router missing from the routing inventory.
+// Discover probes the operating system's private IPv4 gateway routes in order
+// and selects one deterministic protocol per gateway:
+// PCP > NAT-PMP > UPnP (WANIPConnection:2 > WANIPConnection:1 > WANPPPConnection:1).
 func Discover(ctx context.Context, routes []RouteEntry) (Target, error) {
 	if err := ctx.Err(); err != nil {
 		return Target{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 2200*time.Millisecond)
+	routes = distinctRoutes(routes)
+	if len(routes) == 0 {
+		return Target{}, errNoGateway
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 
-	routes = distinctRoutes(routes)
 	// Each probe owns one slot. Completion order must not change priority.
-	targets := make([]Target, len(routes))
+	protocols := make([]Protocol, len(routes))
 	var wg sync.WaitGroup
 	for i, route := range routes {
 		wg.Go(func() {
-			targets[i] = probeGateway(ctx, route.Local, route.Gateway)
+			protocols[i] = probePCPPMP(ctx, route.Local, netip.AddrPortFrom(route.Gateway, 5351))
 		})
 	}
 	services := discoverUPnP(ctx, routes)
 	wg.Wait()
 
-	for _, target := range targets {
-		target.UPnPServices = services[target.IP]
-		if target.Available() {
-			return target, nil
+	for i, route := range routes {
+		if proto := protocols[i]; proto != ProtocolNone {
+			return Target{
+				IP:       route.Gateway,
+				Local:    route.Local,
+				Protocol: proto,
+			}, nil
+		}
+		if svc, ok := services[route.Gateway]; ok {
+			return Target{
+				IP:          route.Gateway,
+				Local:       route.Local,
+				Protocol:    ProtocolUPnP,
+				ControlURL:  svc.ControlURL,
+				ServiceType: svc.ServiceType,
+			}, nil
 		}
 	}
-	return fallbackGateway(ctx, services)
+	return Target{}, errNoGateway
 }
 
 // A gateway can appear on multiple links. Keep the first valid local
@@ -55,43 +69,22 @@ func distinctRoutes(routes []RouteEntry) []RouteEntry {
 	return out
 }
 
-func probeGateway(ctx context.Context, local, gateway netip.Addr) Target {
-	pcp, pmp := probePCPPMP(ctx, local, netip.AddrPortFrom(gateway, 5351))
-	return Target{IP: gateway, Local: local, HasPCP: pcp, HasPMP: pmp}
-}
-
-func fallbackGateway(ctx context.Context, services map[netip.Addr][]UPnPService) (Target, error) {
-	for _, gateway := range slices.SortedFunc(maps.Keys(services), netip.Addr.Compare) {
-		if len(services[gateway]) == 0 {
-			continue
-		}
-		local, err := Route(gateway)
-		if err != nil {
-			continue
-		}
-		target := probeGateway(ctx, local, gateway)
-		target.UPnPServices = services[gateway]
-		return target, nil
-	}
-	return Target{}, errNoGateway
-}
-
-// probePCPPMP sends lightweight, read-only probes (PCP ANNOUNCE and NAT-PMP
-// external address query) without creating any port mapping on the router.
-func probePCPPMP(ctx context.Context, localIP netip.Addr, gateway netip.AddrPort) (hasPCP, hasPMP bool) {
+// probePCPPMP sends one read-only PCP ANNOUNCE (RFC 6887 §14.1).
+// Per RFC 6887 Appendix A, a NAT-PMP v0 gateway replies UNSUPP_VERSION,
+// which triggers a single read-only NAT-PMP public-IP check.
+func probePCPPMP(ctx context.Context, localIP netip.Addr, gateway netip.AddrPort) Protocol {
 	if ctx.Err() != nil {
-		return false, false
+		return ProtocolNone
 	}
 	local := net.UDPAddrFromAddrPort(netip.AddrPortFrom(localIP, 0))
 	c, err := net.DialUDP("udp4", local, net.UDPAddrFromAddrPort(gateway))
 	if err != nil {
-		return false, false
+		return ProtocolNone
 	}
 	defer func() { _ = c.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
 	defer stop()
 
-	// 1. PCP ANNOUNCE (RFC 6887 §14.1): 24 bytes, version=2, opcode=0.
 	announce := make([]byte, 24)
 	announce[0], announce[1] = 2, 0
 	ip16 := localIP.As16()
@@ -99,37 +92,34 @@ func probePCPPMP(ctx context.Context, localIP netip.Addr, gateway netip.AddrPort
 
 	var buf [256]byte
 	_ = c.SetDeadline(time.Now().Add(450 * time.Millisecond))
-	if _, err := c.Write(announce); err == nil {
-		if n, err := c.Read(buf[:]); err == nil && n >= 8 {
-			switch {
-			case n >= 24 && buf[0] == 2 && buf[1] == 0x80 && buf[3] == 0:
-				return true, false
-			case n == 8 && buf[0] == 0 && buf[1] == 0x80 && be.Uint16(buf[2:]) == 1:
-				// RFC 6887 Appendix A: NAT-PMP v0 router replied UNSUPP_VERSION.
-				return checkNATPMPPublic(c, buf[:])
-			}
-		}
+	if _, err := c.Write(announce); err != nil {
+		return ProtocolNone
 	}
-
-	if ctx.Err() != nil {
-		return false, false
+	n, err := c.Read(buf[:])
+	if err != nil || n < 8 {
+		return ProtocolNone
 	}
-	// 2. Fallback direct NAT-PMP external-address query (for routers that ignore PCP v2).
-	return checkNATPMPPublic(c, buf[:])
+	switch {
+	case n >= 24 && buf[0] == 2 && buf[1] == 0x80 && buf[3] == 0:
+		return ProtocolPCP
+	case n == 8 && buf[0] == 0 && buf[1] == 0x80 && be.Uint16(buf[2:]) == 1:
+		return checkNATPMPPublic(c, buf[:])
+	default:
+		return ProtocolNone
+	}
 }
 
-func checkNATPMPPublic(c *net.UDPConn, buf []byte) (bool, bool) {
+func checkNATPMPPublic(c *net.UDPConn, buf []byte) Protocol {
 	_ = c.SetDeadline(time.Now().Add(450 * time.Millisecond))
 	if _, err := c.Write([]byte{0, 0}); err != nil {
-		return false, false
+		return ProtocolNone
 	}
 	n, err := c.Read(buf)
 	if err != nil || n != 12 || buf[0] != 0 || buf[1] != 0x80 || be.Uint16(buf[2:]) != 0 {
-		return false, false
+		return ProtocolNone
 	}
-	extIP := netip.AddrFrom4([4]byte(buf[8:12]))
-	if !publicIPv4(extIP) {
-		return false, false
+	if !publicIPv4(netip.AddrFrom4([4]byte(buf[8:12]))) {
+		return ProtocolNone
 	}
-	return false, true
+	return ProtocolNATPMP
 }

@@ -32,8 +32,9 @@ $link = '-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384'
 . (Join-Path $PSScriptRoot 'scripts/notices.ps1')
 
 function Test-LosuteUsb([string]$Package, [string]$Filter) {
-    $test = "bin/$Package-arm64.test"
-    $remote = "/data/local/tmp/losute-$Package-$([guid]::NewGuid().ToString('N'))"
+    $name = $Package.Replace('/', '-')
+    $test = "bin/$name-arm64.test"
+    $remote = "/data/local/tmp/losute-$name-$([guid]::NewGuid().ToString('N'))"
     go test -tags usbtest -c -ldflags $link -o $test "./internal/$Package"
     & $Adb -d push $test $remote
     try {
@@ -114,13 +115,23 @@ try {
         if ($target -notin $abis) { throw 'An ARM64 phone is required.' }
     }
     if ($UsbTest) {
-        Test-LosuteUsb 'netprobe' '^Test.*$'
-        Test-LosuteUsb 'discovery' '^Test.*$'
+        # Follow the Android build's package list as the network modules evolve.
+        # Run direct last because its USB peer is built for Windows.
+        $modules = go list -tags usbtest -f '{{if or .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' ./internal/network/... ./internal/direct/...
+        foreach ($dir in $modules) {
+            $package = [IO.Path]::GetRelativePath("$PSScriptRoot/internal", $dir).Replace('\', '/')
+            if ($package -ne 'direct') { Test-LosuteUsb $package '^Test.*$' }
+        }
         Test-LosuteUsb 'traversal' '^Test.*$'
         Test-LosuteUsb 'tcpopen' '^Test.*$'
         Test-LosuteUsb 'vnet' '^(Test.*|FuzzRoomPacket)$'
         Test-LosuteUsb 'app' '^(TestAllServicesOnVirtualIP|TestMobileNetworkLifecycle|TestInvitationFailureKeepsNetwork)$'
-        Test-LosuteUsb 'direct' '^(TestTCP.*|TestNetwork.*|TestPairedUDP.*|TestLoopbackNetwork|TestLoopbackMultipleMembers|TestMessageDirection|TestMessageHistory|TestVNetOverICE|TestGenericIPNetwork)$'
+        $directTests = @(
+            'TCP.*', 'Network.*', 'PairedUDP.*', 'LoopbackNetwork', 'LoopbackMultipleMembers',
+            'MessageDirection', 'MessageHistory', 'VNetOverICE', 'GenericIPNetwork',
+            'WriterHandoff.*', 'Handoff.*', 'FirstPacketAfterIdle.*', 'LateHeartbeat.*', 'Live.*PayloadBlackhole'
+        )
+        Test-LosuteUsb 'direct' ('^Test(' + ($directTests -join '|') + ')$')
     }
     if ($Install) {
         & $Adb -d install -r $result

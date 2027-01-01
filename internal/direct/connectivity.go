@@ -37,15 +37,7 @@ func (s *Session) shouldDiscoverGateway(snapshot inventory.Snapshot) bool {
 	if s.opts.discoverGateway != nil {
 		return true
 	}
-	if s.opts.iceNet != nil {
-		return false
-	}
-	if len(snapshot.PrivateIPv4Gateways()) > 0 {
-		return true
-	}
-	// On real systems whose routing API did not enumerate gateways, allow SSDP
-	// discovery as long as at least one private IPv4 interface is present.
-	return s.opts.NetworkSource == nil && len(snapshot.PrivateIPv4Addrs()) > 0
+	return s.opts.iceNet == nil && len(snapshot.PrivateIPv4Gateways()) > 0
 }
 
 func (s *Session) initNetwork() {

@@ -1,5 +1,5 @@
 // Package portmap automatically discovers the local private IPv4 gateway's
-// PCP, NAT-PMP, and UPnP IGD services and requests short-lived port mappings
+// PCP, NAT-PMP, or UPnP IGD service and requests short-lived port mappings
 // for active local ICE sockets.
 package portmap
 
@@ -23,17 +23,21 @@ var (
 
 const requestedLifetime = 120
 
+// Protocol identifies the single gateway mapping protocol selected during discovery.
+type Protocol uint8
+
+const (
+	ProtocolNone Protocol = iota
+	ProtocolPCP
+	ProtocolNATPMP
+	ProtocolUPnP
+)
+
 // RouteEntry describes a local private IPv4 address and its private gateway.
 type RouteEntry struct {
 	Local   netip.Addr
 	Gateway netip.Addr
 	Default bool
-}
-
-// UPnPService describes one validated UPnP IGD WAN connection control endpoint.
-type UPnPService struct {
-	ControlURL  string
-	ServiceType string
 }
 
 type Lease struct {
@@ -44,47 +48,40 @@ type Lease struct {
 	proto    byte
 	nonce    [12]byte
 	gateway  netip.AddrPort
+	protocol Protocol
 	control  string
 	service  string
 }
 
 // Target holds an automatically discovered local private IPv4 gateway and
-// its available mapping protocols.
+// its single selected mapping protocol.
 type Target struct {
-	IP           netip.Addr
-	Local        netip.Addr
-	HasPCP       bool
-	HasPMP       bool
-	UPnPServices []UPnPService
+	IP          netip.Addr
+	Local       netip.Addr
+	Protocol    Protocol
+	ControlURL  string
+	ServiceType string
 }
 
-// Available reports whether the target has at least one usable mapping protocol.
+// Available reports whether the target has a validated mapping protocol.
 func (target Target) Available() bool {
-	return target.IP.IsValid() && (target.HasPCP || target.HasPMP || len(target.UPnPServices) > 0)
+	if !target.IP.IsValid() || !target.Local.IsValid() {
+		return false
+	}
+	switch target.Protocol {
+	case ProtocolPCP, ProtocolNATPMP:
+		return true
+	case ProtocolUPnP:
+		return target.ControlURL != "" && upnpServiceRank(target.ServiceType) > 0
+	default:
+		return false
+	}
 }
 
-// Route identifies the interface the OS routes to the given private gateway.
-// Dialing UDP alone sends no datagram.
-func Route(gateway netip.Addr) (netip.Addr, error) {
-	if !gateway.Is4() || !gateway.IsPrivate() {
-		return netip.Addr{}, errors.New("gateway must be a private IPv4 address")
-	}
-	c, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(gateway, 5351)))
-	if err != nil {
-		return netip.Addr{}, err
-	}
-	defer func() { _ = c.Close() }()
-	ip := c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
-	if !ip.IsPrivate() || ip == gateway {
-		return netip.Addr{}, errors.New("gateway must be reachable from a local private IPv4 interface")
-	}
-	return ip, nil
-}
-
-// Open requests a short-lived mapping using the discovered protocols in
-// preference order: PCP -> NAT-PMP -> UPnP (IGDv2 -> IGDv1 -> WANPPPConnection).
+// Open requests a short-lived mapping using the single protocol selected during discovery.
 func (target Target) Open(ctx context.Context, local netip.AddrPort, tcp bool) (*Lease, error) {
-	if !target.Available() || !target.IP.Is4() || !target.IP.IsPrivate() || !local.Addr().Is4() || !local.Addr().IsPrivate() || local.Port() < 1024 {
+	if !target.Available() || !target.IP.Is4() || !target.IP.IsPrivate() ||
+		!local.Addr().Is4() || !local.Addr().IsPrivate() || local.Addr() != target.Local || local.Port() < 1024 {
 		return nil, errResponse
 	}
 	return target.openAt(ctx, local, tcp, netip.AddrPortFrom(target.IP, 5351))
@@ -95,46 +92,30 @@ func (target Target) openAt(ctx context.Context, local netip.AddrPort, tcp bool,
 	if tcp {
 		proto = 6
 	}
-	tryLease := func(l *Lease) (*Lease, error) {
-		rand.Read(l.nonce[:])
-		if err := l.Renew(ctx); err != nil {
-			return nil, err
-		}
-		return l, nil
+	l := &Lease{
+		internal: local,
+		proto:    proto,
+		protocol: target.Protocol,
 	}
-
-	triedPMP := false
-	if target.HasPCP {
-		l := &Lease{Method: "PCP", internal: local, proto: proto, gateway: pcpAddr}
-		if granted, err := tryLease(l); err == nil {
-			return granted, nil
-		}
-		if l.Method == "NAT-PMP" {
-			triedPMP = true
-		}
+	switch target.Protocol {
+	case ProtocolPCP:
+		l.Method = "PCP"
+		l.gateway = pcpAddr
+	case ProtocolNATPMP:
+		l.Method = "NAT-PMP"
+		l.gateway = pcpAddr
+	case ProtocolUPnP:
+		l.Method = upnpMethodName(target.ServiceType)
+		l.control = target.ControlURL
+		l.service = target.ServiceType
+	default:
+		return nil, errResponse
 	}
-	if target.HasPMP && !triedPMP {
-		l := &Lease{Method: "NAT-PMP", internal: local, proto: proto, gateway: pcpAddr}
-		if granted, err := tryLease(l); err == nil {
-			return granted, nil
-		}
+	rand.Read(l.nonce[:])
+	if err := l.Renew(ctx); err != nil {
+		return nil, err
 	}
-	for _, svc := range target.UPnPServices {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		l := &Lease{
-			Method:   upnpMethodName(svc.ServiceType),
-			internal: local,
-			proto:    proto,
-			control:  svc.ControlURL,
-			service:  svc.ServiceType,
-		}
-		if granted, err := tryLease(l); err == nil {
-			return granted, nil
-		}
-	}
-	return nil, errResponse
+	return l, nil
 }
 
 func (l *Lease) Renew(ctx context.Context) error {
@@ -162,8 +143,12 @@ func (l *Lease) Close() error {
 }
 
 func (l *Lease) update(ctx context.Context, lifetime uint32) error {
-	if l.control != "" {
+	switch l.protocol {
+	case ProtocolUPnP:
 		return l.upnp(ctx, lifetime)
+	case ProtocolPCP, ProtocolNATPMP:
+	default:
+		return errResponse
 	}
 	local := net.UDPAddrFromAddrPort(netip.AddrPortFrom(l.internal.Addr(), 0))
 	c, err := net.DialUDP("udp4", local, net.UDPAddrFromAddrPort(l.gateway))
@@ -176,8 +161,7 @@ func (l *Lease) update(ctx context.Context, lifetime uint32) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	// Connected UDP limits replies to the configured endpoint. Keep
-	// request/response pairs serialized on the same socket for NAT-PMP.
+	// Connected UDP limits replies to the discovered gateway endpoint.
 	var buf [1100]byte
 	exchange := func(req []byte) ([]byte, error) {
 		if err := c.SetDeadline(time.Now().Add(time.Second)); err != nil {
@@ -195,18 +179,12 @@ func (l *Lease) update(ctx context.Context, lifetime uint32) error {
 		}
 		return buf[:n], nil
 	}
-	if l.Method == "PCP" {
-		req := l.pcpRequest(lifetime)
-		res, err := exchange(req)
+	if l.protocol == ProtocolPCP {
+		res, err := exchange(l.pcpRequest(lifetime))
 		if err != nil {
 			return err
 		}
-		// RFC 6887 Appendix A. Never downgrade on a denial or timeout.
-		if len(res) == 8 && res[0] == 0 && be.Uint16(res[2:]) == 1 && !l.External.IsValid() {
-			l.Method = "NAT-PMP"
-		} else {
-			return l.parsePCP(res, lifetime)
-		}
+		return l.parsePCP(res, lifetime)
 	}
 	return l.pmp(exchange, lifetime)
 }

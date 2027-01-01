@@ -97,26 +97,14 @@ func (g *localCandidates) startMapping(ctx context.Context, target portmap.Targe
 	})
 }
 
-// A gateway discovered after the last host may still be usable. Only fall
-// back to a different local address when there is exactly one candidate.
-func (g *localCandidates) gatewayHost(local netip.Addr) (netip.AddrPort, bool) {
-	if ep, ok := g.hosts[local]; ok {
-		return ep, true
-	}
-	if len(g.hosts) == 1 {
-		for _, only := range g.hosts {
-			return only, true
-		}
-	}
-	return netip.AddrPort{}, false
-}
-
 func (g *localCandidates) finish(ctx context.Context) {
 	g.emitPortMapping()
 	if g.canMap(ctx) {
 		target := g.plan.WaitGateway(ctx, 1500*time.Millisecond)
-		if ep, ok := g.gatewayHost(target.Local); ok && target.Available() {
-			g.startMapping(ctx, target, ep)
+		if target.Available() {
+			if ep, ok := g.hosts[target.Local]; ok {
+				g.startMapping(ctx, target, ep)
+			}
 		}
 	}
 	if g.mapped != nil {

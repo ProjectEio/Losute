@@ -159,7 +159,7 @@ type GatewayRoute struct {
 	Default bool
 }
 
-// Keep the same interface order for gateway selection and address fallback.
+// Keep the same interface order for gateway selection.
 func (s Snapshot) ipv4Links(yield func(Link) bool) {
 	for _, primary := range []bool{true, false} {
 		for _, link := range s.links {
@@ -213,19 +213,4 @@ func (s Snapshot) PrivateSource() netip.Addr {
 		}
 	}
 	return source
-}
-
-// PrivateIPv4Addrs lists distinct local addresses, default routes first.
-func (s Snapshot) PrivateIPv4Addrs() []netip.Addr {
-	var out []netip.Addr
-	seen := make(map[netip.Addr]bool)
-	for link := range s.ipv4Links {
-		for _, ip := range link.Addresses {
-			if privateIPv4(ip) && !seen[ip] {
-				seen[ip] = true
-				out = append(out, ip)
-			}
-		}
-	}
-	return out
 }
