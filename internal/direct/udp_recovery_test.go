@@ -21,11 +21,22 @@ func TestSilentUDP4ChecksRespectTrickledCandidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := pairChecks{punchEligible: true, feed: remoteFeed{accepted: []ice.Candidate{cand}}}
-	silent := ice.CandidatePairStats{State: ice.CandidatePairStateInProgress, RequestsSent: 7}
+	start := time.Unix(100, 0)
+	silent := ice.CandidatePairStats{State: ice.CandidatePairStateInProgress, RequestsSent: 7,
+		FirstRequestTimestamp: start, LastRequestTimestamp: start.Add(firstInspection)}
 	if !c.exhausted([]ice.CandidatePairStats{silent}) || c.exhausted(nil) {
 		t.Fatal("unexpected silent checklist handling")
 	}
+	c.responseBudget = firstInspection
+	if c.exhausted([]ice.CandidatePairStats{silent}) {
+		t.Fatal("ignored peer delay")
+	}
+	c.responseBudget = 0
+	late, inbound, reply := silent, silent, silent
+	late.FirstRequestTimestamp = silent.LastRequestTimestamp.Add(-interval)
+	inbound.RequestsReceived, reply.ResponsesReceived = 1, 1
 	for _, active := range []ice.CandidatePairStats{
+		late, inbound, reply,
 		{State: ice.CandidatePairStateInProgress, RequestsSent: 6},
 		{State: ice.CandidatePairStateInProgress, RequestsSent: 8, RequestsReceived: 1},
 		{State: ice.CandidatePairStateInProgress, RequestsSent: 8, ResponsesReceived: 1},
@@ -121,13 +132,18 @@ func TestPunchedGraceUsesStandby(t *testing.T) {
 	s.opts.Networks = []ice.NetworkType{ice.NetworkTypeUDP4, ice.NetworkTypeUDP6}
 	first := route.Sample{Name: "udp4", Up: true, RTT: 20}
 	p := &peer{paths: map[string]*path{"udp4": {sample: first}, "udp6": {sample: route.Sample{Name: "udp6", Up: true, RTT: 22}}}}
+	p.paths["udp4"].ice.SetupMS = retryBase.Milliseconds()
 	start := time.Now()
 	l := livePath{room: &s, peer: p, path: p.paths["udp4"], network: "udp4", conn: &directUDPConn{}, beats: heartbeat.New(start, first)}
 	l.beats.Ping(start.Add(time.Second), false)
 	if l.expired(start.Add(4*time.Second)) || p.Plan.Primary != "udp6" || p.Plan.Secondary != "" {
 		t.Fatal("lost mapping or routed to silent path", p.Plan)
 	}
-	if !l.expired(start.Add(11 * time.Second)) {
+	if !l.expired(start.Add(maxRetryDelay + interval)) {
 		t.Fatal("silent socket was never released")
+	}
+	p.paths["udp4"].ice.SetupMS = maxRetryDelay.Milliseconds()
+	if l.expired(start.Add(maxRetryDelay - interval)) {
+		t.Fatal("ignored the cost of rebuilding a slow path")
 	}
 }

@@ -6,8 +6,11 @@ import (
 	"time"
 )
 
-// MinReportInterval bounds the sampling error of bursts in short windows.
-const MinReportInterval = 50 * time.Millisecond
+const (
+	// MinReportInterval bounds the sampling error of bursts in short windows.
+	MinReportInterval = 50 * time.Millisecond
+	ReportInterval    = 150 * time.Millisecond
+)
 
 // Receiver measures a sliding 64-packet window on one transport. Recent
 // sequence numbers remain provisional while reordered packets can arrive.
@@ -130,6 +133,9 @@ type Controller struct {
 
 const InitialRate = 64000.0
 
+// Keep the established clean-path startup and the noisy-path ramp disjoint.
+const cleanJitterMS = 6
+
 func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
 	prev := c.smoothed
 	// If a path comes back, or both delay and jitter collapse, re-probe
@@ -161,7 +167,7 @@ func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
 		base.Jitter = max(base.Jitter, f.Jitter)
 		base.Burst = max(base.Burst, f.Burst)
 		base.Queue = max(0, f.Queue-1.6*base.Jitter)
-		c.adjustRate(base, prev, f, wasLoaded)
+		c.adjustRate(&base, prev, f, wasLoaded)
 		c.previousQueue = base.Queue
 	} else {
 		base.Queue = f.Queue * .45
@@ -182,20 +188,32 @@ func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
 	return base
 }
 
-func (c *Controller) adjustRate(base, prev Sample, f Report, wasLoaded bool) {
+func (c *Controller) adjustRate(base *Sample, prev Sample, f Report, wasLoaded bool) {
+	// On a noisy path, jitter subtraction can hide an entire bottleneck.
+	// Require independent evidence from the round trip and falling delivery
+	// before treating the receiver's raw delay as a queue.
+	confirmed := min(f.Queue, base.RTT-base.MinRTT)
+	noisy := max(base.Jitter, prev.Jitter) >= cleanJitterMS
+	shortfall := noisy && base.MinRTT > 0 && confirmed > 0 && f.Delivery < c.rate && wasLoaded
+	backlogged := shortfall && confirmed > base.Jitter
+	if backlogged {
+		base.Queue = max(base.Queue, confirmed)
+	}
 	sustained := base.Queue > 10 && c.previousQueue > 8
 	tailDrop := f.Loss > .24 && f.Loss > c.probe.Loss+.15 && base.Queue > 2
 	pressure := base.Queue > 20 || sustained || tailDrop
-	reliable := f.Delivery > 1500 && (base.Jitter < 10 || base.Queue > 35)
+	reliable := f.Delivery > 1500 && (base.Jitter < 10 || base.Queue > 35 || backlogged)
 	switch {
 	case pressure && reliable:
-		c.backoff(base)
+		c.backoff(*base)
 		if base.Jitter < 10 && base.Loss == 0 {
 			c.service = max(f.Delivery, c.recent[1], c.recent[2])
 		}
 		c.limited = 10
+	case shortfall:
+		// Don't raise the rate while a fresh queue could still be jitter.
 	case f.Delivery > .80*c.rate && base.Queue < 6:
-		c.rate += max(100, c.rate*c.growth(base, prev, wasLoaded))
+		c.rate += max(100, c.rate*c.growth(*base, prev, f, wasLoaded))
 	case base.Queue < 4 && c.limited == 0 && c.rate < InitialRate:
 		c.rate += 350
 	}
@@ -204,7 +222,7 @@ func (c *Controller) adjustRate(base, prev Sample, f Report, wasLoaded bool) {
 // Draining a queue does not make the bottleneck disappear. Close half the
 // gap to the observed service rate and approach it in small steps. Only two
 // consecutive low-delay reports above it justify another fast ramp.
-func (c *Controller) growth(v, prev Sample, wasLoaded bool) float64 {
+func (c *Controller) growth(v, prev Sample, f Report, wasLoaded bool) float64 {
 	clearQueue := v.Queue < 3 && c.previousQueue < 3
 	if c.service > 0 && v.Loss < .02 {
 		if !clearQueue || min(c.recent[0], prev.Delivery) <= 1.06*c.service {
@@ -215,10 +233,26 @@ func (c *Controller) growth(v, prev Sample, wasLoaded bool) float64 {
 	if c.limited > 0 {
 		return .018
 	}
-	if clearQueue && v.Jitter < 6 && v.Loss < .02 && prev.Up && prev.Loss < .02 && prev.Jitter < 6 && wasLoaded {
+	if clearQueue && v.Jitter < cleanJitterMS && v.Loss < .02 && prev.Up && prev.Loss < .02 && prev.Jitter < cleanJitterMS && wasLoaded {
 		return 1
 	}
-	return .08
+	const normalGrowth = .08
+	if !clearQueue || !wasLoaded || !prev.Up || v.Late || prev.Late || v.MinRTT <= 0 ||
+		v.Loss > 0 || prev.Loss > 0 || f.Reordered != 0 || prev.Reordered != 0 {
+		return normalGrowth
+	}
+	// Limit acceleration to the fraction of a probe's response budget
+	// accounted for by propagation. More variation leaves less headroom.
+	jitter := max(v.Jitter, prev.Jitter)
+	if f.Queue > min(jitter, v.MinRTT) || v.RTT-v.MinRTT > jitter {
+		return normalGrowth
+	}
+	// At saturation, a single extra report's worth of writes must fit
+	// inside the pacer's existing latency budget.
+	headroom := float64(MaxQueue) / float64(ReportInterval)
+	v.Jitter, v.RTT = jitter, max(v.RTT, v.MinRTT)
+	fraction := v.MinRTT * float64(time.Millisecond) / float64(v.ResponseBudget())
+	return max(normalGrowth, min(headroom, fraction))
 }
 
 // Use the last three reports to avoid treating the packet count in a

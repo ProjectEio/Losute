@@ -9,6 +9,7 @@ param(
     [string]$ReleaseVersion,
     [switch]$Offline,
     [switch]$UsbTest,
+    [switch]$NativeUDP4,
     [switch]$NativeTCP6,
     [switch]$NativeTCP4,
     [switch]$Install
@@ -16,7 +17,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
-if ($NativeTCP6 -or $NativeTCP4) { $UsbTest = $true }
+if ($NativeTCP6 -or $NativeTCP4 -or $NativeUDP4) { $UsbTest = $true }
 if ($ReleaseVersion -and ($UsbTest -or $Install)) { throw 'USB tests and install require a debug build.' }
 if (!$IsWindows) { throw 'Use Windows PowerShell 7 and an Android SDK for Windows.' }
 if (!$Sdk) { $Sdk = $env:ANDROID_SDK_ROOT }
@@ -48,6 +49,10 @@ function Test-LosuteUsb([string]$Package, [string]$Filter) {
             $env:GOARCH = 'amd64'
             $env:CGO_ENABLED = '0'
             go test -tags usbtest -count=1 -timeout=60s -run '^TestUSBNetwork$' -v ./internal/direct
+            if ($NativeUDP4) {
+                $env:LOSUTE_USB_UDP4 = '1'
+                go test -tags usbtest -count=1 -timeout=75s -run '^TestUSBNativeUDP4$' -v ./internal/direct
+            }
             if ($NativeTCP6) {
                 $env:LOSUTE_USB_NATIVE6 = '1'
                 go test -tags usbtest -count=1 -timeout=65s -run '^TestUSBNativeTCP6$' -v ./internal/direct
@@ -63,7 +68,7 @@ function Test-LosuteUsb([string]$Package, [string]$Filter) {
 }
 
 $previous = @{}
-foreach ($name in 'GOOS','GOARCH','CGO_ENABLED','CC','ANDROID_HOME','LOSUTE_USB_ADB','LOSUTE_USB_TEST','LOSUTE_USB_NATIVE6','LOSUTE_USB_NATIVE4') {
+foreach ($name in 'GOOS','GOARCH','CGO_ENABLED','CC','ANDROID_HOME','LOSUTE_USB_ADB','LOSUTE_USB_TEST','LOSUTE_USB_NATIVE6','LOSUTE_USB_NATIVE4','LOSUTE_USB_UDP4') {
     $previous[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 Push-Location -LiteralPath $PSScriptRoot
@@ -128,7 +133,7 @@ try {
         Test-LosuteUsb 'vnet' '^(Test.*|FuzzRoomPacket)$'
         Test-LosuteUsb 'app' '^(TestAllServicesOnVirtualIP|TestMobilePortAction|TestMobileNetworkLifecycle|TestInvitationFailureKeepsNetwork)$'
         $directTests = @(
-            'TCP.*', 'Network.*', 'PairedUDP.*', 'LoopbackNetwork', 'LoopbackMultipleMembers',
+            'TCP.*', 'Network.*', 'PairedUDP.*', 'Punched.*', 'SilentUDP4.*', 'LoopbackNetwork', 'LoopbackMultipleMembers',
             'MessageDirection', 'MessageHistory', 'VNetOverICE', 'GenericIPNetwork',
             'WriterHandoff.*', 'Handoff.*', 'FirstPacketAfterIdle.*', 'LateHeartbeat.*', 'Live.*PayloadBlackhole',
             'LANPort.*', 'ReceiveReady', 'DeviceFairness', 'DeviceQueueBoundAndLease', 'DeviceWriterBackpressure', 'PacedBurstUsesFeedbackWindow',

@@ -9,6 +9,12 @@ import (
 	"github.com/pion/ice/v4"
 )
 
+const (
+	retryBase     = 1500 * time.Millisecond
+	maxRetryShift = 3
+	maxRetryDelay = retryBase << maxRetryShift
+)
+
 func (s *Session) maintain(p *peer, l *path, n ice.NetworkType) {
 	failures := 0
 	for gen := 1; p.ctx.Err() == nil; gen++ {
@@ -33,7 +39,7 @@ func (s *Session) maintain(p *peer, l *path, n ice.NetworkType) {
 
 		// A newer peer generation supersedes an in-flight check or a
 		// retry delay. Avoid repeated binds on hosts without this family.
-		delay := 1500 * time.Millisecond
+		delay := retryBase
 		switch {
 		case state == "restart":
 			continue
@@ -42,11 +48,11 @@ func (s *Session) maintain(p *peer, l *path, n ice.NetworkType) {
 		case state == "timeout" || state == "exhausted":
 			// Repeated failures (e.g. two strict filters) should not
 			// continually flood the shared uplink with new checks.
-			delay <<= min(failures, 3)
+			delay <<= min(failures, maxRetryShift)
 			// Bound the long-running retry rate even when unanswered
 			// IPv4 checks finish early on a restrictive network.
-			if n == ice.NetworkTypeUDP4 && failures >= 3 {
-				delay = max(delay, 17*time.Second-time.Since(started))
+			if n == ice.NetworkTypeUDP4 && delay == maxRetryDelay {
+				delay += max(0, gatherBudget-time.Since(started))
 			}
 			failures++
 		case strings.HasPrefix(state, "tcp-"):

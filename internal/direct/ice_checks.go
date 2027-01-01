@@ -8,6 +8,11 @@ import (
 	"github.com/pion/ice/v4"
 )
 
+const (
+	gatherBudget    = 5 * time.Second
+	firstInspection = 1500 * time.Millisecond
+)
+
 func hasGlobalUDP4(cands []ice.Candidate) bool {
 	for _, c := range cands {
 		ip := net.ParseIP(c.Address())
@@ -30,6 +35,7 @@ type pairChecks struct {
 	feed                       remoteFeed
 	conn                       *ice.Conn
 	punchEligible, tcpEligible bool
+	responseBudget             time.Duration
 }
 
 func (c *pairChecks) update(s *Session, p *peer, local, remote offer) (string, bool) {
@@ -89,11 +95,15 @@ func (c *pairChecks) exhausted(pairs []ice.CandidatePairStats) bool {
 	if !c.punchEligible || len(pairs) == 0 || !hasGlobalUDP4(c.feed.accepted) {
 		return false
 	}
+	// Base the decision on time actually spent checking each pair. A
+	// burst of requests is not evidence of sustained silence.
+	window := max(firstInspection/2, 2*c.responseBudget)
 	for _, pair := range pairs {
 		if pair.State == ice.CandidatePairStateFailed {
 			continue
 		}
-		if pair.State != ice.CandidatePairStateInProgress || pair.RequestsSent < 7 ||
+		if pair.State != ice.CandidatePairStateInProgress || pair.FirstRequestTimestamp.IsZero() ||
+			pair.LastRequestTimestamp.Sub(pair.FirstRequestTimestamp) < window ||
 			pair.RequestsReceived != 0 || pair.ResponsesReceived != 0 {
 			return false
 		}
@@ -108,7 +118,7 @@ func (s *Session) checkPairs(p *peer, l *path, n ice.NetworkType, gen int, start
 	}
 	timeout := time.NewTimer(25 * time.Second)
 	defer timeout.Stop()
-	gather := time.NewTimer(5 * time.Second)
+	gather := time.NewTimer(gatherBudget)
 	defer gather.Stop()
 	var inspect *time.Timer
 	var tick <-chan time.Time
@@ -120,6 +130,9 @@ func (s *Session) checkPairs(p *peer, l *path, n ice.NetworkType, gen int, start
 	for {
 		s.mu.Lock()
 		local, remote := l.local, l.remote
+		if len(p.Plan.Paths) > 0 {
+			checks.responseBudget = p.Plan.Paths[0].ResponseBudget()
+		}
 		obsolete := s.obsolete(l, gen)
 		s.mu.Unlock()
 		if obsolete {
@@ -130,7 +143,7 @@ func (s *Session) checkPairs(p *peer, l *path, n ice.NetworkType, gen int, start
 		}
 		if checks.conn != nil && inspect == nil {
 			timeout.Reset(13 * time.Second)
-			inspect = time.NewTimer(1500 * time.Millisecond)
+			inspect = time.NewTimer(firstInspection)
 			tick = inspect.C
 		}
 		s.mu.Lock()

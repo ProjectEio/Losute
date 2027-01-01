@@ -40,6 +40,7 @@ type portValidation struct {
 	candidate   netip.AddrPort
 	proof       [wire.PathProofSize]byte
 	until, next time.Time
+	retry       time.Duration
 	migrated    func()
 }
 
@@ -71,12 +72,13 @@ func (c *directUDPConn) validatePort(from netip.AddrPort, packet []byte, now tim
 	if plain[0] != wire.Ping || len(plain) < 9+wire.ReportSize || now.Before(v.next) {
 		return
 	}
+	retry := max(2*interval, v.retry)
 	if !pending {
-		v.candidate, v.until = from, now.Add(1500*time.Millisecond)
+		v.candidate, v.until = from, now.Add(max(retryBase, 2*retry))
 		v.proof[0] = wire.PathChallenge
 		rand.Read(v.proof[1:])
 	}
-	v.next = now.Add(250 * time.Millisecond)
+	v.next = now.Add(retry)
 	_, _ = c.conn.WriteTo(c.pair.Seal(nil, nil, v.proof[:], v.tx), net.UDPAddrFromAddrPort(from))
 }
 

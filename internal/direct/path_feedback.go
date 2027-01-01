@@ -82,7 +82,10 @@ func (l *livePath) expired(now time.Time) bool {
 	if _, punched := l.conn.(*directUDPConn); punched && alternate && l.path.plan == s.plan.Load() {
 		// Already excluded from routing. Keep the expensive mapping alive
 		// across a brief cellular outage while a healthy path carries traffic.
-		grace = 10 * time.Second
+		// A slow negotiation is more expensive to replace than a fast one.
+		// Bound retention by the longest ordinary restart delay.
+		setup := time.Duration(l.path.ice.SetupMS) * time.Millisecond
+		grace = min(maxRetryDelay, 2*grace+setup)
 	} else if l.network == "udp4" && s.mappingChanged.After(m.Last) {
 		grace = max(900*time.Millisecond, 2*m.Timeout())
 	}

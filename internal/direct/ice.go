@@ -56,7 +56,7 @@ func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network stri
 	}
 	if udp, ok := c.(*directUDPConn); ok {
 		udp.pair = p.pair
-		udp.rebind = portValidation{tx: link.tx, rx: link.rx, migrated: func() {
+		udp.rebind = portValidation{tx: link.tx, rx: link.rx, retry: link.beats.Timeout(), migrated: func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			if l.out == out {

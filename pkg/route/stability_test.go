@@ -22,14 +22,14 @@ func TestLiveSelectionFiltersBriefInversions(t *testing.T) {
 		if live.ChooseAt(paths, true, true, now).Primary != oldLive && i != 0 {
 			after++
 		}
-		now = now.Add(150 * time.Millisecond)
+		now = now.Add(ReportInterval)
 	}
 	t.Logf("alternating RTT, switches %d -> %d", before, after)
 	if before != 99 || after != 0 || live.current != "udp6" {
 		t.Fatal("noisy paths changed primary")
 	}
 	if live.ChooseAt(paths, true, true, now).Primary != "udp6" ||
-		live.ChooseAt(paths, true, true, now.Add(150*time.Millisecond)).Primary != "udp4" {
+		live.ChooseAt(paths, true, true, now.Add(ReportInterval)).Primary != "udp4" {
 		t.Fatal("sustained improvement was ignored")
 	}
 }

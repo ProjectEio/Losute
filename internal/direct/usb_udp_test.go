@@ -63,7 +63,7 @@ func TestUSBNativeUDP4(t *testing.T) {
 			t.Error("remove reverse")
 		}
 	}()
-	cmd := exec.CommandContext(ctx, adb, "-d", "shell", "-T", bin, "-test.run", "^TestUSBNativeUDP4$", "-test.timeout", "96s", "-test.v")
+	cmd := exec.CommandContext(ctx, adb, "-d", "shell", "-T", bin, "-test.run", "^TestUSBNativeUDP4$", "-test.timeout", "59s", "-test.v")
 	cmd.Stdin = strings.NewReader(s.Status().Code + "\n")
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
@@ -91,6 +91,12 @@ func watchUDP4(t *testing.T, s *Session, phone bool) {
 	var last string
 	var sent, received int
 	var since, lastSent time.Time
+	hold := 14 * time.Second
+	if phone {
+		// The desktop keeps the host alive while waiting for the Android
+		// subprocess. Let it take its last sample before the phone leaves.
+		hold += time.Second
+	}
 	for {
 		select {
 		case <-s.ctx.Done():
@@ -128,7 +134,7 @@ func watchUDP4(t *testing.T, s *Session, phone bool) {
 					received++
 				}
 			}
-			if received == 40 && sent == 40 && now.Sub(since) > 14*time.Second {
+			if received == 40 && sent == 40 && now.Sub(since) > hold {
 				t.Logf("udp-test first=%v messages=%d rtt=%.1fms jitter=%.1fms loss=%.2f drops=%d", since.Sub(start), received, p.Paths[0].RTT, p.Paths[0].Jitter, p.Paths[0].Loss, p.Dropped)
 				return
 			}

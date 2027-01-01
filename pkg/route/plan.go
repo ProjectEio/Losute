@@ -24,6 +24,12 @@ type Sample struct {
 	Reordered             int
 }
 
+// ResponseBudget is the ordinary round trip plus the variation already
+// allowed by the heartbeat. It is not a path failure timeout.
+func (v Sample) ResponseBudget() time.Duration {
+	return time.Duration((v.RTT + 4*v.Jitter) * float64(time.Millisecond))
+}
+
 func (v *Sample) cost(jitterFloor float64) float64 {
 	score := v.RTT + 2*v.Jitter + 300*v.Loss + 3*v.Queue + 5*max(0, v.Jitter-jitterFloor)
 	if isTCP(v.Name) {
@@ -102,14 +108,16 @@ func (s *Selector) hold(live []Sample, now time.Time) bool {
 			continue
 		}
 		if !best.Late {
-			if old.Late || old.Loss >= .05 || old.Queue >= 10 || old.Burst >= 2 ||
-				old.RTT-best.RTT >= 30 || old.Jitter > max(20, 3*best.Jitter) {
+			if old.needsHandoff(best) {
 				return false
 			}
 			if s.challenger != best.Name || now.Before(s.since) {
 				s.challenger, s.since = best.Name, now
 			}
-			if now.Sub(s.since) >= 300*time.Millisecond {
+			// Allow at least two ordinary reports and a full response
+			// window on the slower path before acting on a marginal gain.
+			confirm := max(2*ReportInterval, old.ResponseBudget(), best.ResponseBudget())
+			if now.Sub(s.since) >= confirm {
 				return false
 			}
 		} else {
@@ -123,6 +131,14 @@ func (s *Selector) hold(live []Sample, now time.Time) bool {
 		return true
 	}
 	return false
+}
+
+func (v Sample) needsHandoff(best Sample) bool {
+	// A whole queue budget saved in propagation or jitter is worth an
+	// immediate handoff. Use the existing congestion and loss signals.
+	excess := max(v.RTT-best.RTT, v.Jitter-best.Jitter)
+	return v.Late || v.tailDrop || v.unconfirmed || v.Burst > 1 ||
+		v.Loss >= .05 || v.Queue >= 10 || excess >= float64(MaxQueue.Milliseconds())
 }
 
 // ProtectNext races a single datagram over the standby. The writer still

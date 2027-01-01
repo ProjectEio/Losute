@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	Interval       = 150 * time.Millisecond
+	Interval       = route.ReportInterval
 	growthInterval = route.MinReportInterval
 	maxTimeout     = 1800 * time.Millisecond
 	// Include both endpoints of the response window and one delayed tick.
@@ -47,8 +47,7 @@ func (m *Window) FeedbackInterval(f route.Report) time.Duration {
 	if !v.Up || v.Late || v.RTT <= 0 || v.Loss > 0 || f.Loss > 0 || f.Reordered != 0 {
 		return Interval
 	}
-	windowMS := float64(growthInterval / time.Millisecond)
-	if v.RTT+4*v.Jitter > windowMS/4 || f.Queue+f.Jitter >= 3 {
+	if v.ResponseBudget() > growthInterval/4 || f.Queue+f.Jitter >= 3 {
 		return Interval
 	}
 	if f.Delivery >= .8*route.InitialRate && f.Delivery > 1.2*previous {
@@ -140,8 +139,7 @@ func (m *Window) late(now time.Duration) bool {
 	}
 	for id := max(m.acknowledged, m.retired) + 1; id <= m.seq; id++ {
 		if f := &m.pending[id%flightSlots]; !f.padded {
-			budget := time.Duration((m.Sample.RTT + 4*m.Sample.Jitter) * float64(time.Millisecond))
-			return now-f.sent > budget
+			return now-f.sent > m.Sample.ResponseBudget()
 		}
 	}
 	return false
