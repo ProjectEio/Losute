@@ -71,7 +71,18 @@ export type Room = {
   Provider: InviteProvider
   Warning: string
   InviteError: string
-  PublicSignal: '' | 'opening' | 'checking' | 'ready' | 'unverified'
+  PublicSignal:
+    | ''
+    | 'opening'
+    | 'checking'
+    | 'ready'
+    | 'dns'
+    | 'timeout'
+    | 'unreachable'
+    | 'http-error'
+    | 'protocol'
+    | 'invalid'
+  SignalHTTP?: number
   Access: 'system' | 'mapping'
   ActiveServices: number
   Peers: Peer[]

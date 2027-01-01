@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/pion/ice/v4"
+	"losute/internal/direct/signaling"
 	"losute/pkg/tunnel"
 )
 
@@ -30,7 +31,7 @@ func TestFailedPublicationKeepsListener(t *testing.T) {
 	if err := s.Switch(tunnel.ProviderDevTunnel); err == nil {
 		t.Fatal("published without GitHub login")
 	}
-	if s.Status().Code != before || !signalReady(t.Context(), s.invite.base, tunnel.ProviderLocal) {
+	if s.Status().Code != before || signaling.Check(t.Context(), s.invite.base, tunnel.ProviderLocal).State != "ready" {
 		t.Fatal("failed replacement closed the existing listener")
 	}
 }

@@ -26,15 +26,15 @@ const patterns: Record<string, string> = {
   unobserved: '无响应',
   single: '仅一个样本',
   stable: '映射一致',
-  tentative: '可能等差',
   sequential: '连续等差',
   alternating: '交替变化',
   incomplete: '样本不完整',
-  irregular: '未发现规律',
+  irregular: '端口差值不一致',
   'multi-exit': '多出口',
 }
 
 export function observationLabel(m: MappingObservation) {
+  if (m.Pattern === 'difference') return `两次映射端口差 ${m.Delta && m.Delta > 0 ? '+' : ''}${m.Delta}`
   const label = patterns[m.Pattern]
   const step = m.Delta ? ` · 步长 ${m.Delta > 0 ? '+' : ''}${m.Delta}` : ''
   return label + step

@@ -93,10 +93,10 @@ func TestVirtualSTUNAndRebinding(t *testing.T) {
 			observe := func() stun.Bindings {
 				t.Helper()
 				replies, err := stun.Observe(t.Context(), conn, srv, time.Second, false)
-				if err != nil || len(replies) != len(srv) {
+				if err != nil || len(replies.Bindings) != len(srv) {
 					t.Fatalf("STUN round failed: %v, %v", replies, err)
 				}
-				return replies
+				return replies.Bindings
 			}
 			first := observe()
 			view, latest := first.Analyze(srv, nil)

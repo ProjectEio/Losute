@@ -75,7 +75,7 @@ export function withDiscovery() {
     DHCPGateways: 1,
     UDP4: { Pattern: 'multi-exit', Samples: 3, Replies: 4, Exits: 2, Changes: 3 },
     TCP4: {
-      Pattern: 'tentative',
+      Pattern: 'difference',
       Samples: 2,
       Delta: -2,
       Replies: 2,

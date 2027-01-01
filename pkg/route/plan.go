@@ -13,6 +13,7 @@ import (
 type Sample struct {
 	unconfirmed           bool // recent writes have no matching receiver delivery yet
 	tailDrop              bool // loss above probe baseline with rising transit time
+	Late                  bool `json:"-"` // awaiting a heartbeat beyond the measured RTT and jitter
 	Stalled               bool // probes work but data is not arriving
 	Name                  string
 	Up                    bool
@@ -69,11 +70,20 @@ func (s *Selector) Choose(samples []Sample, multi, auto bool) Plan {
 		// Temporary duplication must not replace active FEC or bypass a brake.
 		main := p.Paths[0]
 		quiet := main.Queue < 8 && main.Loss < .025 && main.Jitter <= 10
-		if main.unconfirmed && quiet && p.Secondary != "" && p.M == 0 && !p.Brake {
-			p.Duplicate = true
+		atRisk := main.Late || main.unconfirmed && quiet
+		if atRisk {
+			p.ProtectNext()
 		}
 	}
 	return p
+}
+
+// ProtectNext races a single datagram over the standby. The writer still
+// enforces its queue deadline and the shared uplink budget.
+func (p *Plan) ProtectNext() {
+	if p.Secondary != "" && p.M == 0 && !p.Brake && !p.Cautious && !p.draining {
+		p.Duplicate = true
+	}
 }
 
 // Ignore jitter that affects all paths equally. Rank only healthy links
@@ -113,7 +123,10 @@ func (p *Plan) addAlternates(rest []Sample) {
 	rtt := p.Paths[0].RTT
 	limit := max(2*rtt, rtt+95)
 	for _, v := range rest {
-		if v.Loss <= .7 && v.RTT <= limit {
+		if v.Late {
+			continue
+		}
+		if v.Loss <= .7 && (v.RTT <= limit || p.Paths[0].Late && len(p.Paths) == 1) {
 			p.Paths = append(p.Paths, v)
 		}
 	}

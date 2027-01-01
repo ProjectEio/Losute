@@ -263,6 +263,21 @@ test('Network settings follow an invitation issued while the dialog is open', as
   assert.deepEqual(posts, [])
 })
 
+test('A live room shows the real invitation error and clears it on recovery', async (t) => {
+  const room = network()
+  room.Code = invite
+  room.PublicSignal = 'http-error'
+  room.SignalHTTP = 404
+  const { page, refresh, posts } = await desktop(t, room)
+  const status = page.getByText('邀请入口返回 HTTP 404')
+  await status.waitFor()
+  room.PublicSignal = 'ready'
+  delete room.SignalHTTP
+  await refresh()
+  await status.waitFor({ state: 'hidden' })
+  assert.deepEqual(posts, [])
+})
+
 test('Desktop network statistics show local capability and mapping evidence', async (t) => {
   const { page, button } = await desktop(t, withDiscovery())
   await button('交换统计').click()

@@ -31,9 +31,9 @@ func lookup(ctx context.Context, resolver UDPResolver, ipv6 bool, host, endpoint
 
 // Resolve concurrently, then restore request order. DNS response timing
 // must never create an apparent port sequence or a false mapping change.
-func (p *Pool) Resolve(parent context.Context, resolver UDPResolver, ipv6 bool) ([]netip.AddrPort, func(stun.Bindings)) {
+func (p *Pool) Resolve(parent context.Context, resolver UDPResolver, ipv6 bool) ([]netip.AddrPort, func(stun.Round)) {
 	if parent.Err() != nil {
-		return nil, func(stun.Bindings) {}
+		return nil, func(stun.Round) {}
 	}
 	uris, ids := p.ObserveTargets()
 	ctx, cancel := context.WithTimeout(parent, time.Second)
@@ -71,13 +71,13 @@ collect:
 			index[ep] = ids[i]
 		}
 	}
-	return servers, func(replies stun.Bindings) {
+	return servers, func(replies stun.Round) {
 		if parent.Err() != nil {
 			return
 		}
 		for ep, id := range index {
-			_, ok := replies[ep]
-			p.RecordUDP(id, ep.Addr(), 0, ok)
+			_, ok := replies.Bindings[ep]
+			p.RecordUDP(id, ep.Addr(), replies.RTT[ep], ok)
 		}
 	}
 }

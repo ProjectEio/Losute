@@ -2,6 +2,7 @@ package direct
 
 import (
 	"context"
+	"losute/internal/network"
 	"net/netip"
 	"slices"
 	"time"
@@ -19,14 +20,14 @@ type localCandidates struct {
 	path    *path
 	network ice.NetworkType
 	user    string
-	plan    *networkPlan
+	plan    *network.Plan
 
-	hosts      map[netip.Addr]netip.AddrPort
-	staticSent bool
-	mapped     <-chan struct{}
+	hosts       map[netip.Addr]netip.AddrPort
+	mappingSent bool
+	mapped      <-chan struct{}
 }
 
-func (s *Session) candidateHandler(ctx context.Context, p *peer, l *path, n ice.NetworkType, user string, plan *networkPlan) func(ice.Candidate) {
+func (s *Session) candidateHandler(ctx context.Context, p *peer, l *path, n ice.NetworkType, user string, plan *network.Plan) func(ice.Candidate) {
 	g := localCandidates{session: s, peer: p, path: l, network: n, user: user, plan: plan}
 	return func(c ice.Candidate) {
 		if c == nil {
@@ -55,20 +56,24 @@ func (g *localCandidates) addHost(ctx context.Context, c ice.Candidate) {
 	if _, exists := g.hosts[ip]; !exists {
 		g.hosts[ip] = ep
 	}
-	g.emitStatic()
-	if g.canMap(ctx) && g.plan.gatewayDone() {
-		target := g.plan.gatewayTarget()
+	g.emitPortMapping()
+	if g.canMap(ctx) && g.plan.GatewayDone() {
+		target := g.plan.GatewayTarget()
 		if target.Available() && target.Local == ip {
 			g.startMapping(ctx, target, ep)
 		}
 	}
 }
 
-func (g *localCandidates) emitStatic() {
-	if g.staticSent || len(g.hosts) == 0 {
+func (g *localCandidates) emitPortMapping() {
+	if g.mappingSent || len(g.hosts) == 0 {
 		return
 	}
-	local, public := g.plan.autoNAT1To1()
+	mapping := &g.plan.UDP
+	if g.network.IsTCP() {
+		mapping = &g.plan.TCP
+	}
+	local, public := mapping.Current(time.Now())
 	ep, ok := g.hosts[local]
 	if !ok || !public.IsValid() {
 		return
@@ -76,12 +81,12 @@ func (g *localCandidates) emitStatic() {
 	external, err := mappedCandidate(g.network, netip.AddrPortFrom(public, ep.Port()))
 	if err == nil {
 		g.session.gather(g.peer, g.path, g.user, external.Marshal())
-		g.staticSent = true
+		g.mappingSent = true
 	}
 }
 
 func (g *localCandidates) canMap(ctx context.Context) bool {
-	return g.mapped == nil && len(g.hosts) != 0 && g.plan.gatewayEnabled && ctx.Err() == nil
+	return g.mapped == nil && len(g.hosts) != 0 && g.plan.GatewayEnabled && ctx.Err() == nil
 }
 
 func (g *localCandidates) startMapping(ctx context.Context, target portmap.Target, ep netip.AddrPort) {
@@ -107,9 +112,9 @@ func (g *localCandidates) gatewayHost(local netip.Addr) (netip.AddrPort, bool) {
 }
 
 func (g *localCandidates) finish(ctx context.Context) {
-	g.emitStatic()
+	g.emitPortMapping()
 	if g.canMap(ctx) {
-		target := g.plan.waitGateway(ctx, 1500*time.Millisecond)
+		target := g.plan.WaitGateway(ctx, 1500*time.Millisecond)
 		if ep, ok := g.gatewayHost(target.Local); ok && target.Available() {
 			g.startMapping(ctx, target, ep)
 		}

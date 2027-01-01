@@ -194,6 +194,36 @@ func (s Snapshot) PrivateIPv4Gateways() []GatewayRoute {
 	return out
 }
 
+// PrivateSource resolves a wildcard socket only if route ownership is
+// unambiguous. Keep the default interface ahead of unrelated LAN links.
+func (s Snapshot) PrivateSource() netip.Addr {
+	var source netip.Addr
+	for link := range s.ipv4Links {
+		if source.IsValid() && !link.Default4 {
+			break
+		}
+		if !link.Default4 {
+			continue
+		}
+		for _, ip := range link.Addresses {
+			if !privateIPv4(ip) {
+				continue
+			}
+			if source.IsValid() && source != ip {
+				return netip.Addr{}
+			}
+			source = ip
+		}
+	}
+	if source.IsValid() {
+		return source
+	}
+	if ips := s.PrivateIPv4Addrs(); len(ips) == 1 {
+		return ips[0]
+	}
+	return netip.Addr{}
+}
+
 // PrivateIPv4Addrs lists distinct local addresses, default routes first.
 func (s Snapshot) PrivateIPv4Addrs() []netip.Addr {
 	var out []netip.Addr

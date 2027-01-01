@@ -20,6 +20,9 @@ func (s *Session) Status() Status {
 		Messages: append([]Message{}, s.messages...),
 		Peers:    make([]PeerView, 0, len(s.peers)),
 	}
+	if s.publicSignal == "http-error" {
+		v.SignalHTTP = s.signalHTTP
+	}
 	if d := s.lan.device; d != nil && d.mapper != nil {
 		v.ActiveServices = d.mapper.Active()
 	}
@@ -34,7 +37,7 @@ func (s *Session) Status() Status {
 		if s.inviteCtx.Err() == nil {
 			v.Code = s.invite.base + "#" + s.invite.secret
 		} else {
-			v.PublicSignal = ""
+			v.PublicSignal, v.SignalHTTP = "", 0
 		}
 	}
 	s.mu.Unlock()

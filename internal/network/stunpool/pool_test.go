@@ -96,7 +96,7 @@ func TestSTUNPoolTCPSelectionAndFailover(t *testing.T) {
 	pool.RecordTCP(servers[7], 90*time.Millisecond, true)
 	pool.RecordTCP(servers[0], 0, false)
 
-	got := pool.TCPCandidates(1, "", 4)
+	got := pool.tcpServers(1, "", 4)
 	if len(got) != 4 {
 		t.Fatalf("got %d candidates, want 4", len(got))
 	}
@@ -110,7 +110,7 @@ func TestSTUNPoolTCPSelectionAndFailover(t *testing.T) {
 	}
 
 	// Exclude primary when selecting alternates.
-	alts := pool.TCPCandidates(1, servers[4], 3)
+	alts := pool.tcpServers(1, servers[4], 3)
 	for _, s := range alts {
 		if s == servers[4] {
 			t.Fatalf("excluded primary %q appeared in alternates %v", servers[4], alts)

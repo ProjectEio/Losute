@@ -51,7 +51,7 @@ func TestNetworkValidationAndLoopbackDoNotProbe(t *testing.T) {
 	}
 	s := testSession(t, o)
 	for _, v6 := range []bool{false, true} {
-		p := s.plan.Load().family(v6)
+		p := s.plan.Load().Family(v6)
 		if p.UDPCount() != 0 || p.TCPCount() != 0 {
 			t.Fatal("loopback started STUN")
 		}
@@ -84,14 +84,14 @@ func TestNetworkRefreshSerializesCallbacks(t *testing.T) {
 		t.Fatal("unchanged routes reset discovery")
 	}
 	s.Reconnect()
-	waitFor(t, func() bool { return old.ctx.Err() == context.Canceled })
+	waitFor(t, func() bool { return old.Context.Err() == context.Canceled })
 	if reads.Load() != 4 {
 		t.Fatal("duplicate or stale discovery after manual refresh", reads.Load())
 	}
 	manual := s.plan.Load()
 	changed.Store(true)
 	s.NetworkChanged()
-	waitFor(t, func() bool { return manual.ctx.Err() == context.Canceled && !s.Status().Network.IPv4.DefaultRoute })
+	waitFor(t, func() bool { return manual.Context.Err() == context.Canceled && !s.Status().Network.IPv4.DefaultRoute })
 	s.Close()
 	s.NetworkChanged()
 	s.Reconnect()
@@ -109,7 +109,7 @@ func TestNetworkHandoverIgnoresOldResults(t *testing.T) {
 	urls := []string{"stun:example.org"}
 	s := testSession(t, Options{Name: "handover", NetworkSource: source, STUN: urls, TCPSTUN: urls})
 	old := s.plan.Load()
-	if old.v4.UDPCount() != 1 || old.v4.TCPCount() != 1 || old.v6.UDPCount() != 0 || old.v6.TCPCount() != 0 || !s.networkView.IPv6.Available || s.networkView.IPv6.DefaultRoute || s.networkView.DHCPGateways != 1 {
+	if old.IPv4.UDPCount() != 1 || old.IPv4.TCPCount() != 1 || old.IPv6.UDPCount() != 0 || old.IPv6.TCPCount() != 0 || !s.networkView.IPv6.Available || s.networkView.IPv6.DefaultRoute || s.networkView.DHCPGateways != 1 {
 		t.Fatalf("unexpected initial selection %+v", s.networkView)
 	}
 	body, err := json.Marshal(s.networkView)
@@ -129,7 +129,7 @@ func TestNetworkHandoverIgnoresOldResults(t *testing.T) {
 	link.Default4, link.Default6 = false, true
 	link.Name = "cell-test"
 	next := s.installNetwork(inventory.Capture(source))
-	if old.ctx.Err() != context.Canceled || next.ctx.Err() != nil || next.v4.UDPCount() != 0 || next.v6.TCPCount() != 1 || next.v6.UDPCount() != 1 || s.plan.Load() != next {
+	if old.Context.Err() != context.Canceled || next.Context.Err() != nil || next.IPv4.UDPCount() != 0 || next.IPv6.TCPCount() != 1 || next.IPv6.UDPCount() != 1 || s.plan.Load() != next {
 		t.Fatal("route change did not replace discovery pools")
 	}
 	select {
@@ -252,8 +252,8 @@ func TestAutoGatewayDiscoveryAndHandover(t *testing.T) {
 	}
 	s := testSession(t, Options{Name: "auto-gw", NetworkSource: source, discoverGateway: discover})
 	s.startDiscovery()
-	waitFor(t, func() bool { return s.plan.Load().gatewayDone() })
-	target := s.plan.Load().gatewayTarget()
+	waitFor(t, func() bool { return s.plan.Load().GatewayDone() })
+	target := s.plan.Load().GatewayTarget()
 	if discovered.Load() != 1 || target.IP != ip("192.168.10.1") || target.Local != ip("192.168.10.22") || !target.HasPCP {
 		t.Fatalf("unexpected initial auto gateway: %+v calls=%d", target, discovered.Load())
 	}
@@ -262,9 +262,9 @@ func TestAutoGatewayDiscoveryAndHandover(t *testing.T) {
 	gwIP.Store("10.20.0.1")
 	s.NetworkChanged()
 	waitFor(t, func() bool {
-		return discovered.Load() == 2 && s.plan.Load().gatewayDone() && s.plan.Load().gatewayTarget().IP == ip("10.20.0.1")
+		return discovered.Load() == 2 && s.plan.Load().GatewayDone() && s.plan.Load().GatewayTarget().IP == ip("10.20.0.1")
 	})
-	if s.plan.Load().gatewayTarget().Local != ip("10.20.0.88") {
-		t.Fatalf("unexpected handover gateway: %+v", s.plan.Load().gatewayTarget())
+	if s.plan.Load().GatewayTarget().Local != ip("10.20.0.88") {
+		t.Fatalf("unexpected handover gateway: %+v", s.plan.Load().GatewayTarget())
 	}
 }

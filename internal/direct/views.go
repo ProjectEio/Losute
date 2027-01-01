@@ -39,6 +39,7 @@ type Status struct {
 	ForwardBytes                      int64
 	ID, Name, Code, Provider, Warning string
 	PublicSignal, InviteError         string
+	SignalHTTP                        int `json:",omitempty"`
 	Access                            Access
 	ActiveServices                    int
 	Peers                             []PeerView

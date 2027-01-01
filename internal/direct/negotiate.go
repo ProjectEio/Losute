@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
-	"losute/pkg/route"
 )
 
 func (s *Session) maintain(p *peer, l *path, n ice.NetworkType) {
@@ -25,13 +24,10 @@ func (s *Session) maintain(p *peer, l *path, n ice.NetworkType) {
 
 		state := s.attempt(p, l, n, gen)
 		s.mu.Lock()
-		l.ice.State = state
-		if l.out != nil {
+		if l.ice.State == "connected" {
 			failures = 0
-			l.out = nil
-			l.sample = route.Sample{Name: n.String()}
-			s.choose(p)
 		}
+		l.ice.State = state
 		s.mu.Unlock()
 
 		// A newer peer generation supersedes an in-flight check or a

@@ -31,7 +31,7 @@ func TestOrderedPatterns(t *testing.T) {
 		delta int
 	}{
 		{"unobserved", nil, 0}, {"single", []uint16{4000}, 0}, {"stable", []uint16{4000, 4000, 4000}, 0},
-		{"tentative", []uint16{4000, 4002}, 2}, {"sequential", []uint16{4000, 4002, 4004, 4006}, 2},
+		{"difference", []uint16{4000, 4002}, 2}, {"sequential", []uint16{4000, 4002, 4004, 4006}, 2},
 		{"sequential", []uint16{4004, 4002, 4000}, -2}, {"alternating", []uint16{4004, 4002, 4004, 4002}, 0},
 		{"irregular", []uint16{4000, 4003, 4004}, 0}, {"irregular", []uint16{2000, 2020, 2015}, 0},
 		{"irregular", []uint16{4000, 6000, 8000}, 0}, {"irregular", []uint16{65535, 1024, 1025}, 0},
@@ -119,7 +119,7 @@ func TestObserveBothFamiliesAndCancellation(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := Observe(t.Context(), client, []netip.AddrPort{dst}, time.Second, tc.v6)
-			if err != nil || got[dst].String() != tc.external {
+			if err != nil || got.Bindings[dst].String() != tc.external {
 				t.Fatal(err, got)
 			}
 			<-finished

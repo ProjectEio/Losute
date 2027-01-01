@@ -9,11 +9,7 @@ import (
 	"losute/internal/traversal"
 )
 
-const (
-	lease         = 15 * time.Second
-	signalVersion = "3"
-	invitePath    = "/v" + signalVersion + "/ice"
-)
+const lease = 15 * time.Second
 
 type offer struct {
 	Generation        int

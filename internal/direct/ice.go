@@ -5,6 +5,7 @@ import (
 	"io"
 	"time"
 
+	"losute/internal/direct/heartbeat"
 	"losute/pkg/route"
 )
 
@@ -19,7 +20,7 @@ type livePath struct {
 	generation                   int
 	tx, rx                       []byte
 	sealed, packet               []byte
-	probes                       measurements
+	beats                        heartbeat.Window
 	receiver                     route.Receiver
 	controller                   route.Controller
 	serial, lastReport, checkSeq uint64
@@ -38,9 +39,9 @@ func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network stri
 	epoch := binary.BigEndian.AppendUint64(nil, uint64(gen))
 	link := livePath{
 		room: s, peer: p, path: l, conn: c, network: network, generation: gen,
-		tx:     append([]byte("direct:"+s.id+p.ID+network), epoch...),
-		rx:     append([]byte("direct:"+p.ID+s.id+network), epoch...),
-		probes: measurements{pending: make(map[uint64]probeFlight), last: time.Now(), sample: initial},
+		tx:    append([]byte("direct:"+s.id+p.ID+network), epoch...),
+		rx:    append([]byte("direct:"+p.ID+s.id+network), epoch...),
+		beats: heartbeat.New(time.Now(), initial),
 	}
 	link.run(out)
 }
@@ -85,6 +86,7 @@ func (l *livePath) run(out <-chan route.Packet) {
 	defer timer.Stop()
 	var sendAt <-chan time.Time
 	var staged route.Packet
+	defer func() { l.retire(out, staged) }()
 	readOut := out
 	if l.heartbeat() != nil {
 		return
@@ -104,8 +106,9 @@ func (l *livePath) run(out <-chan route.Packet) {
 				return
 			}
 		case pkt := <-readOut:
+			staged = pkt
 			if delay := time.Until(pkt.At); delay > 0 {
-				staged, readOut = pkt, nil
+				readOut = nil
 				timer.Reset(delay)
 				sendAt = timer.C
 				continue
@@ -113,11 +116,13 @@ func (l *livePath) run(out <-chan route.Packet) {
 			if l.transmit(pkt) != nil {
 				return
 			}
+			staged = route.Packet{}
 		case <-sendAt:
 			readOut, sendAt = out, nil
 			if l.transmit(staged) != nil {
 				return
 			}
+			staged = route.Packet{}
 		case <-tick.C:
 			if l.heartbeat() != nil || l.expired(time.Now()) {
 				return

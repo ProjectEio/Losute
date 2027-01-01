@@ -86,7 +86,7 @@ func TestPairedUDPRetryInterruptedByHandover(t *testing.T) {
 			break
 		}
 	}
-	a.installNetwork(a.plan.Load().snapshot)
+	a.installNetwork(a.plan.Load().Snapshot)
 	select {
 	case ok := <-result:
 		if ok {

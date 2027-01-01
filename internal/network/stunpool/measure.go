@@ -33,8 +33,8 @@ func (p *Pool) MeasureTCP(parent context.Context, ipv6 bool, gen int, accept fun
 	samples := stun.Bindings{dst: b.Mapped()}
 	order := []netip.AddrPort{dst}
 	used := map[netip.Addr]bool{dst.Addr(): true}
-	for _, srv := range p.TCPCandidates(gen, primary, 5) {
-		if ctx.Err() != nil || len(order) >= 4 {
+	for _, srv := range p.tcpServers(gen, primary, 5) {
+		if ctx.Err() != nil || len(samples) >= maxObserveSTUN {
 			break
 		}
 		attempt, stop := context.WithTimeout(ctx, 1100*time.Millisecond)
@@ -62,7 +62,7 @@ func (p *Pool) MeasureTCP(parent context.Context, ipv6 bool, gen int, accept fun
 }
 
 func (p *Pool) primaryTCP(ctx context.Context, ipv6 bool, gen int, accept func(netip.AddrPort) bool) (*tcpopen.Binding, string) {
-	for _, srv := range p.TCPCandidates(gen, "", 5) {
+	for _, srv := range p.tcpServers(gen, "", 5) {
 		if ctx.Err() != nil {
 			return nil, ""
 		}

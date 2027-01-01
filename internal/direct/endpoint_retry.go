@@ -14,7 +14,7 @@ import (
 func (s *Session) retryEndpoint(p *peer, l *path, gen int, base net.PacketConn, remote traversal.Offer, tx, rx []byte, stable bool) (punchResult, bool) {
 	const maxSockets = 48
 	plan := s.plan.Load()
-	if p.ctx.Err() != nil || plan.ctx.Err() != nil || s.genSuperseded(l, gen) {
+	if p.ctx.Err() != nil || plan.Context.Err() != nil || s.genSuperseded(l, gen) {
 		return punchResult{}, false
 	}
 	pool := newPunchPool(p.pair, rx)
@@ -36,7 +36,7 @@ func (s *Session) retryEndpoint(p *peer, l *path, gen int, base net.PacketConn, 
 		select {
 		case <-p.ctx.Done():
 			return pool.miss(false)
-		case <-plan.ctx.Done():
+		case <-plan.Context.Done():
 			return pool.miss(false)
 		case <-l.changed:
 			if s.genSuperseded(l, gen) {

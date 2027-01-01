@@ -2,7 +2,6 @@
 package stunpool
 
 import (
-	"net/netip"
 	"sync"
 	"time"
 
@@ -21,20 +20,13 @@ const (
 )
 
 type udpSTUNEntry struct {
-	uri          *stun.URI
-	ip           netip.Addr
-	rtt          time.Duration
-	ok           bool
-	failures     int
-	backoffUntil time.Time
+	uri *stun.URI
+	health
 }
 
 type tcpSTUNEntry struct {
-	addr         string
-	rtt          time.Duration
-	ok           bool
-	failures     int
-	backoffUntil time.Time
+	addr string
+	health
 }
 
 type Pool struct {

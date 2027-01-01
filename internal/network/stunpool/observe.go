@@ -34,5 +34,5 @@ func (p *Pool) MeasureUDP(ctx context.Context, resolver UDPResolver, ipv6 bool, 
 		ap := udp.AddrPort()
 		local = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
 	}
-	return Observation{View: view, Local: local, Latest: latest, bindings: current}, err
+	return Observation{View: view, Local: local, Latest: latest, bindings: current.Bindings}, err
 }

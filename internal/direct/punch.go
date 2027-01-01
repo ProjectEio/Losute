@@ -57,9 +57,9 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 	}()
 
 	plan, ctx, cancel := s.startSetup(p, l, gen)
-	measurement, err := plan.v4.MeasureUDP(ctx, s.opts.iceNet, false, baseSock, stunpool.Observation{})
+	measurement, err := plan.IPv4.MeasureUDP(ctx, s.opts.iceNet, false, baseSock, stunpool.Observation{})
 	cancel()
-	if p.ctx.Err() != nil || plan.ctx.Err() != nil {
+	if p.ctx.Err() != nil || plan.Context.Err() != nil {
 		return "restart"
 	}
 	if err != nil || !measurement.Latest.IsValid() {

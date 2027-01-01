@@ -13,7 +13,7 @@ const vite = await createServer({
 after(() => vite.close())
 const load = (id) => vite.ssrLoadModule('/src/' + id + '.ts')
 
-test('Lane selection tracks direct, secondary, stalled and unverified candidates independently', async () => {
+test('Lane selection tracks direct, secondary, stalled and inactive paths independently', async () => {
   const { lanes } = await load('features/diagnostics/paths/lanes')
   const room = network()
   const peer = room.Peers[0]
@@ -105,8 +105,11 @@ test('Invitation actions follow the latest room snapshot while a dialog is open'
     ['opening', '', 'opening'],
     ['opening', 'old', 'opening'],
     ['', '', 'create'],
-    ['unverified', '', 'create'],
-    ['unverified', 'old', 'replace'],
+    ['http-error', '', 'create'],
+    ['http-error', 'old', 'replace'],
+    ['dns', 'old', 'replace'],
+    ['timeout', 'old', 'replace'],
+    ['protocol', 'old', 'replace'],
     ['checking', 'valid', 'done'],
     ['ready', 'valid', 'done'],
   ]) {

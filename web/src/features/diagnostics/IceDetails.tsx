@@ -44,7 +44,7 @@ export function IceDetails({ peer: p }: { peer: Peer }) {
           {x.Generation > 0 && (
             <small>
               第 {x.Generation} 轮{x.Migrations ? ` · 迁移 ${x.Migrations} 次` : ''}
-              {'　候选 本机'} {x.Local}
+              {'　地址数 本机'} {x.Local}
               {!x.Complete && '（收集中）'} / 对端 {x.Remote}
               {x.Gateway && '　网关 ' + x.Gateway}
               {transportDetails(x)}

@@ -1,27 +1,24 @@
 package direct
 
 import (
-	"bytes"
 	"context"
 	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"time"
 
-	"losute/pkg/tunnel"
+	"losute/internal/direct/signaling"
 )
 
 func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodHead && r.URL.Path == invitePath {
+	if r.Method == http.MethodHead && r.URL.Path == signaling.Path {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Losute-ICE", signalVersion)
+		w.Header().Set("X-Losute-ICE", signaling.Version)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if r.Method != http.MethodPost || r.URL.Path != invitePath {
+	if r.Method != http.MethodPost || r.URL.Path != signaling.Path {
 		http.NotFound(w, r)
 		return
 	}
@@ -53,29 +50,12 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(encodeSignalResponse(records))
 }
 
-var client = &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-
 var errExpired = errors.New("成员租期已过，重新注册")
 
 func (i Invitation) exchange(ctx context.Context, rec record) (map[string]record, error) {
-	payload := encodeSignalRequest(rec)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, i.base+invitePath, bytes.NewReader(payload))
+	res, err := signaling.Post(ctx, i.base, i.provider, i.token, encodeSignalRequest(rec))
 	if err != nil {
 		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("Accept", "application/octet-stream")
-	req.Header.Set("Authorization", "Bearer "+i.token)
-	if i.provider == tunnel.ProviderDevTunnel {
-		req.Header.Set("X-Tunnel-Skip-AntiPhishing-Page", "true")
-	}
-	res, err := client.Do(req)
-	if err != nil {
-		var dns *net.DNSError
-		if errors.As(err, &dns) {
-			return nil, errors.New("无法解析邀请入口，新建入口可能需要约一分钟才能连通")
-		}
-		return nil, errors.New("暂时无法连接邀请人，请等待对方的入口验证完成后重试")
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusConflict {

@@ -295,7 +295,7 @@ test('Android shows route evidence and measured STUN results separately at 320px
   const stats = page.locator('.mStatistics')
   await stats.getByText('有地址，无默认路由').waitFor()
   await stats.getByText('DHCP 网关 / 服务器').waitFor()
-  await stats.getByText('可能等差 · 步长 -2').waitFor()
+  await stats.getByText('两次映射端口差 -2').waitFor()
   await stats.getByText('3 个样本').waitFor()
   assert.equal(await stats.locator('.stunReadings dt').count(), 2)
   room.Network.IPv6.DefaultRoute = true

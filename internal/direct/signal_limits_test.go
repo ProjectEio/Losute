@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"losute/internal/direct/signaling"
 	"losute/internal/traversal"
 )
 
@@ -101,7 +102,7 @@ func TestSignalDuplicateAndLengthChecks(t *testing.T) {
 func TestSignalAdmissionIgnoresInvalidRequests(t *testing.T) {
 	h := newBook("1111111111111111", "token", nil)
 	post := func(raw []byte) int {
-		req := httptest.NewRequest(http.MethodPost, invitePath, bytes.NewReader(raw))
+		req := httptest.NewRequest(http.MethodPost, signaling.Path, bytes.NewReader(raw))
 		req.Header.Set("Authorization", "Bearer token")
 		reply := httptest.NewRecorder()
 		h.ServeHTTP(reply, req)

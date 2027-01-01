@@ -8,7 +8,7 @@ import (
 
 func (s *Session) canOpenTCP(n ice.NetworkType) bool {
 	return !s.opts.LoopbackOnly && s.opts.iceNet == nil &&
-		(n == ice.NetworkTypeTCP6 || n == ice.NetworkTypeTCP4 && s.plan.Load().v4.TCPCount() > 0)
+		(n == ice.NetworkTypeTCP6 || n == ice.NetworkTypeTCP4 && s.plan.Load().IPv4.TCPCount() > 0)
 }
 
 var nonPublicTCP = []netip.Prefix{

@@ -425,7 +425,7 @@ func testLivePayloadBlackhole(t *testing.T, persistent bool) {
 	if !ok {
 		t.Fatal("backup failed to deliver a IPv4 datagram")
 	}
-	t.Logf("first IPv4 delivery %d ms, confirmed failover %d ms", first.Sub(start).Milliseconds(), elapsed.Milliseconds())
+	t.Logf("first IPv4 delivery %v, confirmed failover %v", first.Sub(start), elapsed)
 	if err := a.SendMessage("", "via TCP"); err != nil {
 		t.Fatal(err)
 	}

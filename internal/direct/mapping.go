@@ -1,6 +1,7 @@
 package direct
 
 import (
+	"losute/internal/network"
 	"net"
 	"net/netip"
 	"time"
@@ -8,8 +9,6 @@ import (
 	"losute/internal/network/stunpool"
 	"losute/pkg/stun"
 )
-
-var sharedCGNAT = netip.MustParsePrefix("100.64.0.0/10")
 
 func (s *Session) observationSocket(v6 bool) (net.PacketConn, error) {
 	network := "udp4"
@@ -22,8 +21,8 @@ func (s *Session) observationSocket(v6 bool) (net.PacketConn, error) {
 	return net.ListenUDP(network, nil)
 }
 
-func (s *Session) watchMappings(plan *networkPlan, v6 bool) {
-	pool := plan.family(v6)
+func (s *Session) watchMappings(plan *network.Plan, v6 bool) {
+	pool := plan.Family(v6)
 	recheck := s.recheck
 	if v6 {
 		recheck = s.recheck6
@@ -35,23 +34,23 @@ func (s *Session) watchMappings(plan *networkPlan, v6 bool) {
 	}
 	monitor := stunpool.Monitor{IPv6: v6, Resolver: s.opts.iceNet, Open: s.observationSocket, Idle: idle, Recheck: recheck}
 	first := true
-	pool.WatchUDP(plan.ctx, monitor, func(obs stunpool.Observation) {
+	pool.WatchUDP(plan.Context, monitor, func(obs stunpool.Observation) {
 		s.recordObservation(plan, v6, obs.View)
 		if !v6 {
-			s.recordAutoNAT1To1(plan, true, obs.View, obs.Local, obs.Latest)
+			s.recordPortMapping(plan, &plan.UDP, obs.View, obs.Local, obs.Latest)
 		}
 		// Avoid competing with the ordered first round for NAT allocations.
-		if first && s.opts.iceNet == nil && plan.ctx.Err() == nil {
-			s.workers.Go(func() { pool.Warm(plan.ctx, v6) })
+		if first && s.opts.iceNet == nil && plan.Context.Err() == nil {
+			s.workers.Go(func() { pool.Warm(plan.Context, v6) })
 		}
 		first = false
 	})
 }
 
-func (s *Session) recordObservation(plan *networkPlan, v6 bool, view stun.MappingView) {
+func (s *Session) recordObservation(plan *network.Plan, v6 bool, view stun.MappingView) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.plan.Load() != plan || plan.ctx.Err() != nil {
+	if s.plan.Load() != plan || plan.Context.Err() != nil {
 		return
 	}
 	current := &s.networkView.UDP4
@@ -69,37 +68,40 @@ func (s *Session) recordObservation(plan *networkPlan, v6 bool, view stun.Mappin
 	*current = view
 }
 
-func isPublicIPv4(ip netip.Addr) bool {
-	return ip.Is4() && ip.IsGlobalUnicast() && !ip.IsPrivate() && !sharedCGNAT.Contains(ip)
+func (s *Session) watchTCPMappings(plan *network.Plan, v6 bool) {
+	plan.Family(v6).WatchTCP(plan.Context, v6, publicTCP, func(m stunpool.Measurement) {
+		s.mu.Lock()
+		if s.plan.Load() != plan || plan.Context.Err() != nil {
+			s.mu.Unlock()
+			return
+		}
+		if v6 {
+			s.networkView.TCP6 = m.View
+		} else {
+			s.networkView.TCP4 = m.View
+		}
+		s.mu.Unlock()
+		if !v6 {
+			s.recordPortMapping(plan, &plan.TCP, m.View, m.Local, m.Latest)
+		}
+	})
 }
 
-// recordAutoNAT1To1 automatically detects port-preserving 1:1 NAT (such as
-// cloud EIP, router DMZ, or static 1:1 NAT) from STUN observations without
-// manual NAT1To1 configuration.
-func (s *Session) recordAutoNAT1To1(plan *networkPlan, isUDP bool, view stun.MappingView, local, latest netip.AddrPort) {
-	if s.plan.Load() != plan || plan.ctx.Err() != nil || !latest.IsValid() || local.Port() == 0 {
+func (s *Session) recordPortMapping(plan *network.Plan, mapping *network.PortMapping, view stun.MappingView, local, external netip.AddrPort) {
+	if s.plan.Load() != plan || plan.Context.Err() != nil || view.Replies == 0 {
 		return
 	}
-	if !isPublicIPv4(latest.Addr()) || local.Port() != latest.Port() || view.Exits != 1 {
-		return
+	if local.Addr().IsUnspecified() {
+		local = netip.AddrPortFrom(s.mappingSource(plan), local.Port())
 	}
-	singlePool := (isUDP && plan.v4.UDPCount() == 1) || (!isUDP && plan.v4.TCPCount() == 1)
-	if view.Mode != "consistent" && !(view.Mode == "single" && singlePool) {
-		return
+	if mapping.Record(time.Now(), view, local, external) {
+		s.wakeUnconnectedIPv4(plan)
 	}
-	localIP := s.resolvePrivateIPv4(plan, local.Addr(), latest.Addr())
-	if !localIP.IsValid() {
-		return
-	}
-	if !plan.setAutoNAT1To1(localIP, latest.Addr()) {
-		return
-	}
-	s.wakeUnconnectedIPv4(plan)
 }
 
 // Both a gateway lease target and a newly observed 1:1 mapping change the
 // candidates available to idle IPv4 paths. Ignore results from old plans.
-func (s *Session) wakeUnconnectedIPv4(plan *networkPlan) {
+func (s *Session) wakeUnconnectedIPv4(plan *network.Plan) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.plan.Load() != plan {
@@ -114,30 +116,13 @@ func (s *Session) wakeUnconnectedIPv4(plan *networkPlan) {
 	}
 }
 
-func (s *Session) resolvePrivateIPv4(plan *networkPlan, observed, remote netip.Addr) netip.Addr {
-	if observed.Is4() && observed.IsPrivate() {
-		return observed
-	}
-	if gws := plan.snapshot.PrivateIPv4Gateways(); len(gws) > 0 {
-		return gws[0].Local
-	}
-	if addrs := plan.snapshot.PrivateIPv4Addrs(); len(addrs) > 0 {
-		return addrs[0]
-	}
+// A wildcard socket does not identify an interface. With multiple possible
+// addresses, leave selection to the actual socket's STUN exchange.
+func (s *Session) mappingSource(plan *network.Plan) netip.Addr {
 	if s.opts.iceNet != nil {
 		return s.privateInterfaceIPv4()
 	}
-	// Dialing UDP queries the OS routing table without sending any datagram.
-	c, err := net.DialUDP("udp4", nil, net.UDPAddrFromAddrPort(netip.AddrPortFrom(remote, 3478)))
-	if err != nil {
-		return netip.Addr{}
-	}
-	defer func() { _ = c.Close() }()
-	ip := c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
-	if ip.Is4() && ip.IsPrivate() {
-		return ip
-	}
-	return netip.Addr{}
+	return plan.Snapshot.PrivateSource()
 }
 
 // An injected network owns its interfaces. Never fall back to a host route.
@@ -146,6 +131,7 @@ func (s *Session) privateInterfaceIPv4() netip.Addr {
 	if err != nil {
 		return netip.Addr{}
 	}
+	var source netip.Addr
 	for _, iface := range ifaces {
 		addrs, err := iface.Addrs()
 		if err != nil {
@@ -158,9 +144,12 @@ func (s *Session) privateInterfaceIPv4() netip.Addr {
 			}
 			ip, ok := netip.AddrFromSlice(network.IP.To4())
 			if ok && ip.IsPrivate() {
-				return ip
+				if source.IsValid() && source != ip {
+					return netip.Addr{}
+				}
+				source = ip
 			}
 		}
 	}
-	return netip.Addr{}
+	return source
 }

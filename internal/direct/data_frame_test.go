@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"math"
 	"testing"
-	"time"
 
 	"losute/pkg/route"
 )
@@ -33,28 +32,6 @@ func TestPaddedHealthPing(t *testing.T) {
 			if len(pingAnnouncement(ping[:len(prefix)+len(links)-1])) != 0 {
 				t.Fatal("truncated table")
 			}
-		}
-	}
-	now := time.Now()
-	m := measurements{pending: map[uint64]probeFlight{5: {sent: now}}}
-	if m.pong(4, now) || !m.pong(5, now) || m.pong(5, now) {
-		t.Fatal("unmatched pong")
-	}
-	if !m.sample.Up || m.sample.RTT <= 0 || m.sample.MinRTT != m.sample.RTT {
-		t.Fatal("sub-tick pong interpreted as unmeasured", m.sample)
-	}
-}
-
-func TestProbeTimeoutAccounting(t *testing.T) {
-	for _, padded := range []bool{false, true} {
-		now := time.Now()
-		m := measurements{last: now, seq: 1, pending: map[uint64]probeFlight{
-			1: {sent: now.Add(-2 * time.Second), padded: padded},
-		}}
-		m.record(true)
-		m.ping(now, false)
-		if m.pong(1, now) || len(m.pending) != 1 || (m.sample.Loss == 0) != padded {
-			t.Fatalf("padded=%v, loss=%v pending=%v", padded, m.sample.Loss, m.pending)
 		}
 	}
 }

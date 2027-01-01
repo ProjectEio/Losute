@@ -94,11 +94,11 @@ func TestObservationMatchesSenderAndTransaction(t *testing.T) {
 	}()
 	alias := netip.AddrPortFrom(netip.AddrFrom16(dst.Addr().As16()), dst.Port())
 	results, err := Observe(t.Context(), client, []netip.AddrPort{alias, alias}, time.Second, false)
-	if err != nil || len(results) != 1 || results[dst].Port() != 6003 {
+	if err != nil || len(results.Bindings) != 1 || results.RTT[dst] <= 0 || results.Bindings[dst].Port() != 6003 {
 		t.Fatal(results, err)
 	}
 	view, latest := results.Analyze([]netip.AddrPort{alias}, nil)
-	if view.Pattern != "single" || latest != results[dst] {
+	if view.Pattern != "single" || latest != results.Bindings[dst] {
 		t.Fatal("mapped server disappeared during analysis", view, latest)
 	}
 }

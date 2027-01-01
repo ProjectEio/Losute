@@ -83,7 +83,7 @@ func allPairsFailed(pairs []ice.CandidatePairStats) bool {
 func (s *Session) checkPairs(p *peer, l *path, n ice.NetworkType, gen int, start time.Time, user string, agent *ice.Agent, selected <-chan [2]string) (string, bool) {
 	checks := pairChecks{
 		agent: agent, network: n, generation: gen,
-		punchEligible: n == ice.NetworkTypeUDP4 && s.plan.Load().v4.UDPCount() > 0,
+		punchEligible: n == ice.NetworkTypeUDP4 && s.plan.Load().IPv4.UDPCount() > 0,
 	}
 	timeout := time.NewTimer(25 * time.Second)
 	defer timeout.Stop()

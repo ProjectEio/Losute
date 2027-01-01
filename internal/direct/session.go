@@ -46,6 +46,7 @@ type Session struct {
 	invite                    Invitation
 	inviteCtx                 context.Context
 	publicSignal, inviteError string
+	signalHTTP                int
 	peers                     map[string]*peer
 	messages                  []Message
 	warning                   string

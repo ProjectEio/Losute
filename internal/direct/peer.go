@@ -3,6 +3,7 @@ package direct
 import (
 	"context"
 	"crypto/cipher"
+	"losute/internal/network"
 	"sync"
 	"time"
 
@@ -43,7 +44,7 @@ type peer struct {
 
 type path struct {
 	stopSetup     context.CancelFunc
-	plan          *networkPlan
+	plan          *network.Plan
 	tcpObserved   time.Time
 	tcpMapping    string
 	endpoint      string

@@ -116,7 +116,7 @@ func TestNetworkOfferEvidence(t *testing.T) {
 		delta   int
 		want    int16
 	}{
-		{"tentative", 2, 2}, {"tentative", 1, 0}, {"sequential", -2, -2}, {"incomplete", 0, 0}, {"irregular", 0, 0}, {"alternating", 0, 0}, {"single", 0, 0},
+		{"difference", 2, 2}, {"difference", 1, 0}, {"sequential", -2, -2}, {"incomplete", 0, 0}, {"irregular", 0, 0}, {"alternating", 0, 0}, {"single", 0, 0},
 	} {
 		got := FromObservation(ep, stun.MappingView{Mode: "variable-port", Pattern: tc.pattern, Delta: tc.delta}, prior)
 		if got.Delta != tc.want || got.Port != ep.Port() {

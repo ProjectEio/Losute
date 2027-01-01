@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Check, Copy, LogOut, Pencil, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import type { Room } from '@/core/model/room'
 import { useControls } from '@/core/dashboard/controls'
+import { inviteStatus, showInviteStatus } from '@/features/invitations/invitation'
 import { Avatar } from '@/features/profile/Avatar'
 import { useCopy } from '@/shared/hooks/useCopy'
 import { Confirm } from '@/shared/ui/Dialog'
@@ -94,14 +95,9 @@ function RoomIdentity({ room }: { room: Room }) {
         <Pencil />
       </button>
       <code>{room.LAN.IP}</code>
-      {room.PublicSignal === 'checking' && !room.Peers.length && (
-        <span role="status" className="checking">
-          正在验证邀请入口…
-        </span>
-      )}
-      {room.PublicSignal === 'unverified' && !room.Peers.length && (
-        <span role="status" className="unverified">
-          邀请入口不可用
+      {showInviteStatus(room) && (
+        <span role="status" className={room.PublicSignal === 'checking' ? 'checking' : 'entryError'}>
+          {inviteStatus(room)}
         </span>
       )}
     </div>

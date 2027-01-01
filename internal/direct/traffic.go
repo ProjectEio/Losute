@@ -64,15 +64,20 @@ func (s *Session) sendDirect(p *peer, data []byte, forwarding bool) error {
 	}
 	p.seq++
 	now := time.Now()
-	p.lastSend = now
 	// Only this producer can enqueue while Session.mu is held. Consumers
 	// can free more slots. Saturated writers are skipped before admission.
 	plan := s.guard.Apply(now, p.Plan)
+	// After an idle interval, heartbeats alone cannot establish that a
+	// payload will pass. Protect the first packet without changing the plan.
+	if !forwarding && now.Sub(p.lastSend) >= idleAfter {
+		plan.ProtectNext()
+	}
 	packets, err := p.pacer.ScheduleInto(&s.batch, plan, now, p.seq, data, p.freeSlots)
 	if err != nil {
 		p.Dropped++
 		return err
 	}
+	p.lastSend = now
 	if forwarding {
 		s.forwardBytes += int64(route.WireBytes(packets))
 		s.forwarded++

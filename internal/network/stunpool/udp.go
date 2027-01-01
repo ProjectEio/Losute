@@ -2,134 +2,77 @@ package stunpool
 
 import (
 	"net/netip"
-	"sort"
 	"time"
 
 	"github.com/pion/stun/v4"
 )
 
-// ICEURLs returns all endpoints for small lists, or a bounded healthy
-// distinct-IP subset for large pools.
+// ICE and measurement rounds share the same evidence, including small
+// catalogs. Keep all configured endpoints when the catalog fits the limit.
 func (p *Pool) ICEURLs(gen int) []*stun.URI {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.udp) <= maxActiveUDPSTUN {
-		out := make([]*stun.URI, len(p.udp))
-		for i := range p.udp {
-			out[i] = p.udp[i].uri
-		}
-		return out
-	}
-	idxs := p.pickUDP(time.Now(), max(gen-1, 0), maxActiveUDPSTUN, false)
-	out := make([]*stun.URI, len(idxs))
-	for i, idx := range idxs {
-		out[i] = p.udp[idx].uri
-	}
-	return out
+	urls, _ := p.selectUDP(max(gen-1, 0), maxActiveUDPSTUN)
+	return urls
 }
 
 func (p *Pool) ObserveTargets() ([]*stun.URI, []int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	limit := maxObserveSTUN
 	if len(p.udp) <= maxActiveUDPSTUN {
-		uris := make([]*stun.URI, len(p.udp))
-		idxs := make([]int, len(p.udp))
-		for i := range p.udp {
-			uris[i], idxs[i] = p.udp[i].uri, i
-		}
-		return uris, idxs
+		limit = len(p.udp)
 	}
-	idxs := p.pickUDP(time.Now(), p.udpCursor, maxObserveSTUN, true)
-	uris := make([]*stun.URI, len(idxs))
-	for i, idx := range idxs {
-		uris[i] = p.udp[idx].uri
+	uris, ids := p.selectUDP(p.udpCursor, limit)
+	if len(p.udp) > limit {
+		p.udpCursor += limit
 	}
-	return uris, idxs
+	return uris, ids
 }
 
-func (p *Pool) pickUDP(now time.Time, rotate, limit int, advance bool) []int {
-	var healthy, untried, backedOff []int
-	for i := range p.udp {
-		e := &p.udp[i]
-		switch {
-		case e.ok && !now.Before(e.backoffUntil):
-			healthy = append(healthy, i)
-		case !e.ok && !now.Before(e.backoffUntil):
-			untried = append(untried, i)
-		default:
-			backedOff = append(backedOff, i)
-		}
+func (p *Pool) selectUDP(rotate, limit int) ([]*stun.URI, []int) {
+	now := time.Now()
+	var order ranking
+	for i, e := range p.udp {
+		order.add(i, e.health, now)
 	}
-	sort.Slice(healthy, func(i, j int) bool { return p.udp[healthy[i]].rtt < p.udp[healthy[j]].rtt })
-	sort.Slice(backedOff, func(i, j int) bool {
-		return p.udp[backedOff[i]].backoffUntil.Before(p.udp[backedOff[j]].backoffUntil)
-	})
+	order.order(rotate, func(i int) health { return p.udp[i].health })
 
-	picked := make([]int, 0, limit)
-	usedIdx := make(map[int]bool, limit)
-	usedIP := make(map[netip.Addr]bool, limit)
-	add := func(idx int, distinctIP bool) {
-		if len(picked) >= limit || usedIdx[idx] {
-			return
+	// Multiple ports on the same IP are useful as a fallback, but they
+	// cannot contribute independent observations.
+	used := make(map[netip.Addr]bool)
+	var aliases []int
+	ids := make([]int, 0, min(limit, len(p.udp)))
+	for _, i := range order.ready {
+		ip := p.udp[i].ip
+		if ip.IsValid() && used[ip] {
+			aliases = append(aliases, i)
+			continue
 		}
-		ip := p.udp[idx].ip
-		if distinctIP && ip.IsValid() && usedIP[ip] {
-			return
-		}
-		usedIdx[idx] = true
-		if ip.IsValid() {
-			usedIP[ip] = true
-		}
-		picked = append(picked, idx)
-	}
-
-	if n := len(healthy); n > 0 {
-		for off := range n {
-			add(healthy[(rotate+off)%n], true)
+		used[ip] = true
+		ids = append(ids, i)
+		if len(ids) == limit {
+			break
 		}
 	}
-	if n := len(untried); len(picked) < limit && n > 0 {
-		start := (rotate * limit) % n
-		for off := range n {
-			add(untried[(start+off)%n], false)
-		}
-		if advance {
-			p.udpCursor++
-		}
+	for _, group := range [][]int{order.fresh, aliases, order.delayed} {
+		ids = append(ids, group[:min(len(group), limit-len(ids))]...)
 	}
-	for _, idx := range healthy {
-		add(idx, false)
+	uris := make([]*stun.URI, len(ids))
+	for i, id := range ids {
+		uris[i] = p.udp[id].uri
 	}
-	for _, idx := range backedOff {
-		add(idx, false)
-	}
-	return picked
+	return uris, ids
 }
 
 func (p *Pool) RecordUDP(idx int, ip netip.Addr, rtt time.Duration, ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if idx < 0 || idx >= len(p.udp) {
-		return
-	}
 	e := &p.udp[idx]
-	if ip.IsGlobalUnicast() {
-		e.ip = ip
+	if ip.IsValid() {
+		e.ip = ip.Unmap()
 	}
-	if ok {
-		e.ok, e.failures, e.backoffUntil = true, 0, time.Time{}
-		if rtt > 0 {
-			if e.rtt == 0 {
-				e.rtt = rtt
-			} else {
-				e.rtt = (e.rtt*3 + rtt) / 4
-			}
-		}
-		return
-	}
-	e.ok = false
-	e.failures++
-	e.backoffUntil = time.Now().Add(min(stunBaseBackoff<<min(e.failures-1, 6), stunMaxBackoff))
+	e.record(time.Now(), rtt, ok)
 }
 
 func (p *Pool) HealthyUDP() int {

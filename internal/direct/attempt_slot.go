@@ -2,16 +2,17 @@ package direct
 
 import (
 	"context"
+	"losute/internal/network"
 	"sync"
 )
 
 // Each path has one negotiation worker. Keep the cancel function only
 // while blocking on a measurement or TCP handshake, never for transport.
-func (s *Session) startSetup(p *peer, l *path, gen int) (*networkPlan, context.Context, func()) {
+func (s *Session) startSetup(p *peer, l *path, gen int) (*network.Plan, context.Context, func()) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	plan := s.plan.Load()
-	ctx, cancel := plan.setup(p.ctx)
+	ctx, cancel := plan.Setup(p.ctx)
 	if s.obsolete(l, gen) {
 		cancel()
 		return plan, ctx, func() {}
@@ -34,20 +35,20 @@ func (s *Session) acquireSlot(p *peer, l *path, gen int, slots chan struct{}) (f
 		s.mu.Lock()
 		obsolete := s.obsolete(l, gen)
 		s.mu.Unlock()
-		if obsolete || p.ctx.Err() != nil || plan.ctx.Err() != nil {
+		if obsolete || p.ctx.Err() != nil || plan.Context.Err() != nil {
 			return nil, false
 		}
 		select {
 		case slots <- struct{}{}:
 			release := sync.OnceFunc(func() { <-slots })
-			if plan.ctx.Err() != nil || p.ctx.Err() != nil || s.genSuperseded(l, gen) {
+			if plan.Context.Err() != nil || p.ctx.Err() != nil || s.genSuperseded(l, gen) {
 				release()
 				return nil, false
 			}
 			return release, true
 		case <-p.ctx.Done():
 			return nil, false
-		case <-plan.ctx.Done():
+		case <-plan.Context.Done():
 			return nil, false
 		case <-l.changed:
 		}

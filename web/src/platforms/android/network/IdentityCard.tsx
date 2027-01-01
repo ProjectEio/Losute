@@ -1,7 +1,7 @@
 import { ArrowRightLeft, LogOut, Pencil, ShieldCheck, UserPlus } from 'lucide-react'
 import { useControls } from '@/core/dashboard/controls'
 import type { Room } from '@/core/model/room'
-import { inviteStatus } from '@/features/invitations/invitation'
+import { inviteStatus, showInviteStatus } from '@/features/invitations/invitation'
 import { Avatar } from '@/features/profile/Avatar'
 import { Busy } from '../ui/Title'
 import { CopyButton } from '../ui/CopyButton'
@@ -52,7 +52,7 @@ export function IdentityCard({ room, invite, leave }: { room: Room; invite: () =
           离开网络
         </button>
       </div>
-      {room.PublicSignal && room.PublicSignal !== 'ready' && room.PublicSignal !== 'opening' && (
+      {showInviteStatus(room) && (
         <p className="mSignal" role="status">
           {inviteStatus(room)}
         </p>

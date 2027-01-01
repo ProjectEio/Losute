@@ -163,17 +163,17 @@ func TestFailedChecklistRecovery(t *testing.T) {
 	checkDatagram(t, a, b, []byte("recovered"))
 }
 
-func TestAutoNAT1To1Discovery(t *testing.T) {
+func TestPortPreservingUDPMapping(t *testing.T) {
 	var allowSTUN atomic.Bool
 	allowSTUN.Store(true)
 	opts := virtualRoom(t, func(c vnet.Chunk) bool {
 		return allowSTUN.Load() || (c.SourceAddr().(*net.UDPAddr).Port != 3478 && c.DestinationAddr().(*net.UDPAddr).Port != 3478)
 	}, vnet.NATType{Mode: vnet.NATModeNAT1To1}, vnet.NATType{MappingBehavior: vnet.EndpointAddrPortDependent, FilteringBehavior: vnet.EndpointAddrPortDependent})
 	a := startWithOptions(t, "", opts[0])
-	// Wait for automatic STUN observation to detect the port-preserving 1:1 NAT
+	// Wait for automatic STUN observation to observe the port-preserving mapping
 	// without any manual NAT1To1 setting.
 	waitFor(t, func() bool {
-		local, pub := a.plan.Load().autoNAT1To1()
+		local, pub := a.plan.Load().UDP.Current(time.Now())
 		return local == netip.MustParseAddr("10.1.0.2") && pub == netip.MustParseAddr("198.51.100.1")
 	})
 	// Block STUN completely before peer B joins so the connection must rely

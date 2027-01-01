@@ -35,7 +35,7 @@ func (p Offer) Valid() bool {
 // (or a port) when this binding has insufficient or contrary evidence.
 func FromObservation(latest netip.AddrPort, live, prior stun.MappingView) Offer {
 	offer := Offer{Addr: latest.Addr(), Port: latest.Port(), Mode: toNATMode(live.Mode)}
-	if live.Pattern == "sequential" || live.Pattern == "tentative" && live.Delta == prior.Delta && (prior.Pattern == "tentative" || prior.Pattern == "sequential") {
+	if live.Pattern == "sequential" || live.Pattern == "difference" && live.Delta == prior.Delta && (prior.Pattern == "difference" || prior.Pattern == "sequential") {
 		offer.Delta = int16(live.Delta)
 	}
 	return offer

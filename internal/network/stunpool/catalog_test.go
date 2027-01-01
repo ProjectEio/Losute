@@ -22,7 +22,7 @@ func TestCatalogFamilyAndRoute(t *testing.T) {
 	}{{false, true, 5}, {true, true, 4}, {false, false, 3}, {true, false, 2}} {
 		p := ForFamily(uris, uris, tc.v6, tc.route)
 		if p.UDPCount() != tc.n || p.TCPCount() != tc.n {
-			t.Errorf("%+v got %v", tc, p.TCPCandidates(1, "", 10))
+			t.Errorf("%+v got %v", tc, p.tcpServers(1, "", 10))
 		}
 	}
 	for _, uri := range []string{"http://example.org", "turn:example.org", "stun:example.org:0", "stun:example.org:65536", "stun:"} {
@@ -80,7 +80,7 @@ func TestResolveOrderAndFamily(t *testing.T) {
 		if !slices.Equal(servers, want) {
 			t.Fatalf("ordered %v, want %v", servers, want)
 		}
-		record(stun.Bindings{servers[0]: servers[0]})
+		record(stun.Round{Bindings: stun.Bindings{servers[0]: servers[0]}, RTT: map[netip.AddrPort]time.Duration{servers[0]: time.Millisecond}})
 		if p.HealthyUDP() != 1 {
 			t.Fatal("health includes alias or invalid host")
 		}

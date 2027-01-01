@@ -12,10 +12,17 @@ import (
 // by that server. Compare rounds only on the same local socket.
 type Bindings map[netip.AddrPort]netip.AddrPort
 
+// Round keeps timings separate from the mapped endpoints. A missing reply
+// has no RTT. The next round compares only the bindings on this socket.
+type Round struct {
+	Bindings
+	RTT map[netip.AddrPort]time.Duration
+}
+
 // Observe sends one ordered batch on one socket. Cancellation releases
 // a blocked read and the deadline is cleared before the caller reuses it.
-func Observe(ctx context.Context, conn net.PacketConn, servers []netip.AddrPort, timeout time.Duration, ipv6 bool) (Bindings, error) {
-	out := make(Bindings, len(servers))
+func Observe(ctx context.Context, conn net.PacketConn, servers []netip.AddrPort, timeout time.Duration, ipv6 bool) (Round, error) {
+	out := Round{Bindings: make(Bindings, len(servers)), RTT: make(map[netip.AddrPort]time.Duration, len(servers))}
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
@@ -44,8 +51,9 @@ func Observe(ctx context.Context, conn net.PacketConn, servers []netip.AddrPort,
 			continue
 		}
 		tx := NewTxID()
+		sent := time.Now()
 		if _, err := conn.WriteTo(BuildBindingRequest(tx), net.UDPAddrFromAddrPort(dst)); err == nil {
-			pending[dst] = tx
+			pending[dst] = transaction{id: tx, sent: sent}
 		}
 	}
 	var buf [1500]byte
@@ -72,24 +80,30 @@ func serverEndpoint(server netip.AddrPort) netip.AddrPort {
 	return netip.AddrPortFrom(server.Addr().Unmap(), server.Port())
 }
 
-type transactions map[netip.AddrPort][12]byte
+type transaction struct {
+	id   [12]byte
+	sent time.Time
+}
+
+type transactions map[netip.AddrPort]transaction
 
 // A well-formed reply is only evidence for the endpoint and transaction
 // that received the request. Ignore late, duplicate and unrelated packets.
-func (pending transactions) accept(out Bindings, from netip.AddrPort, packet []byte, ipv6 bool) {
+func (pending transactions) accept(out Round, from netip.AddrPort, packet []byte, ipv6 bool) {
 	src := serverEndpoint(from)
 	expected, ok := pending[src]
 	if !ok {
 		return
 	}
 	tx, mapped, err := ParseBindingResponse(packet)
-	if err != nil || tx != expected {
+	if err != nil || tx != expected.id {
 		return
 	}
 	ip := mapped.AddrPort().Addr().Unmap()
 	if mapped.Port == 0 || ip.Is6() != ipv6 || !ip.IsGlobalUnicast() {
 		return
 	}
-	out[src] = netip.AddrPortFrom(ip, uint16(mapped.Port))
+	out.RTT[src] = max(time.Microsecond, time.Since(expected.sent))
+	out.Bindings[src] = netip.AddrPortFrom(ip, uint16(mapped.Port))
 	delete(pending, src)
 }

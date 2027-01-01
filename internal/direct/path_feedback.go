@@ -11,12 +11,12 @@ func (l *livePath) heartbeat() error {
 	s, p := l.room, l.peer
 	now := time.Now()
 	frameBytes := l.controller.CheckSize(now)
-	wasUp := l.probes.sample.Up
-	seq := l.probes.ping(now, frameBytes > 0)
+	wasUp := l.beats.Sample.Up
+	seq := l.beats.Ping(now, frameBytes > 0)
 	if frameBytes > 0 {
 		l.checkSeq = seq
 	}
-	if wasUp && !l.probes.sample.Up {
+	if wasUp && !l.beats.Sample.Up {
 		switch l.network {
 		case "udp4":
 			s.recheck.send()
@@ -56,24 +56,28 @@ func (l *livePath) heartbeat() error {
 // Allow short outages to heal. Never discard the last authenticated
 // socket solely on a timeout after leaving the invitation service.
 func (l *livePath) expired(now time.Time) bool {
-	s, p, m := l.room, l.peer, &l.probes
+	s, p, m := l.room, l.peer, &l.beats
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if now.Sub(l.path.updated) > interval*3/2 || m.sample.Up != l.path.sample.Up {
-		l.update(now, l.controller.Tick(now, m.sample))
+	if now.Sub(l.path.updated) > interval*3/2 || m.Sample.Up != l.path.sample.Up {
+		l.update(now, l.controller.Tick(now, m.Sample))
 	}
-	if m.sample.Up {
+	if m.Sample.Late != l.path.sample.Late {
+		l.path.sample.Late = m.Sample.Late
+		s.choose(p)
+	}
+	if m.Sample.Up {
 		return false
 	}
 	alternate := p.ViaID != "" || p.Plan.Primary != "" && p.Plan.Primary != l.network
 	if s.book != nil && !alternate {
 		return false
 	}
-	grace := min(7*time.Second, max(2400*time.Millisecond, 4*m.probeTimeout()))
-	if l.network == "udp4" && s.mappingChanged.After(m.last) {
-		grace = max(900*time.Millisecond, 2*m.probeTimeout())
+	grace := min(7*time.Second, max(2400*time.Millisecond, 4*m.Timeout()))
+	if l.network == "udp4" && s.mappingChanged.After(m.Last) {
+		grace = max(900*time.Millisecond, 2*m.Timeout())
 	}
-	return now.Sub(m.last) > grace
+	return now.Sub(m.Last) > grace
 }
 
 func (l *livePath) update(at time.Time, sample route.Sample) {
@@ -100,7 +104,7 @@ func (l *livePath) feedback(data []byte) error {
 	l.lastReport = seq
 	feedback := decodeReport(data[9:])
 	now := time.Now()
-	sample := l.controller.Feedback(now, l.probes.sample, feedback, 0)
+	sample := l.controller.Feedback(now, l.beats.Sample, feedback, 0)
 	l.room.mu.Lock()
 	l.room.readLinks(l.peer, links, now)
 	l.update(now, sample)
@@ -114,7 +118,17 @@ func (l *livePath) pong(data []byte) {
 		return
 	}
 	seq := binary.BigEndian.Uint64(data[1:])
-	if !l.probes.pong(seq, time.Now()) || seq != l.checkSeq {
+	late := l.beats.Sample.Late
+	if !l.beats.Pong(seq, time.Now()) {
+		return
+	}
+	if late && !l.beats.Sample.Late {
+		l.room.mu.Lock()
+		l.path.sample.Late = false
+		l.room.choose(l.peer)
+		l.room.mu.Unlock()
+	}
+	if seq != l.checkSeq {
 		return
 	}
 	l.controller.CheckPassed()

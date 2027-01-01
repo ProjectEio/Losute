@@ -41,7 +41,7 @@ func (s *Session) newAgent(n ice.NetworkType, l *path, gen int) (*ice.Agent, fun
 	if s.opts.LoopbackOnly {
 		opts = append(opts, ice.WithIncludeLoopback(), ice.WithIPFilter(func(ip net.IP) bool { return ip.IsLoopback() }))
 	}
-	if pool := s.plan.Load().family(n.IsIPv6()); n.IsUDP() && pool.UDPCount() > 0 {
+	if pool := s.plan.Load().Family(n.IsIPv6()); n.IsUDP() && pool.UDPCount() > 0 {
 		kinds = append(kinds, ice.CandidateTypeServerReflexive)
 		// Keep the existing socket when the last UDP route rebinds. Pion
 		// validates the request with this ICE generation's credentials before

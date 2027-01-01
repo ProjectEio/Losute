@@ -42,7 +42,7 @@
 .identity .checking {
   color: var(--blue);
 }
-.identity .unverified {
+.identity .entryError {
   color: #9a5c1e;
 }
 .identity code {

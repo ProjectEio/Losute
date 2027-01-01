@@ -36,7 +36,7 @@ func (s *Session) openTCP4(p *peer, l *path, gen int, localUser, remoteUser stri
 
 	plan, ctx, cancel := s.startSetup(p, l, gen)
 	defer cancel()
-	measurement := plan.v4.MeasureTCP(ctx, false, gen, publicTCP)
+	measurement := plan.IPv4.MeasureTCP(ctx, false, gen, publicTCP)
 	b := measurement.Binding
 	if b == nil && ctx.Err() != nil {
 		return none, "restart"

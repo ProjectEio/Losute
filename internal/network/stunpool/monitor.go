@@ -9,6 +9,9 @@ import (
 	"losute/pkg/stun"
 )
 
+// IdleInterval bounds the time between normal background measurements.
+const IdleInterval = 2 * time.Minute
+
 // Monitor owns the long-lived observation socket. It has no access to the
 // room, paired endpoints, virtual adapters or signaling messages.
 type Monitor struct {
@@ -49,7 +52,7 @@ func (p *Pool) WatchUDP(ctx context.Context, m Monitor, publish func(Observation
 		}
 		delay := 12 * time.Second
 		if m.Idle() {
-			delay = 2 * time.Minute
+			delay = IdleInterval
 		}
 		if !waitObservation(ctx, m.Recheck, delay) {
 			return
@@ -86,7 +89,7 @@ func (p *Pool) WatchTCP(ctx context.Context, ipv6 bool, accept func(netip.AddrPo
 			return
 		}
 		publish(result)
-		delay := 2 * time.Minute
+		delay := IdleInterval
 		if result.View.Replies < 2 {
 			delay = 30 * time.Second
 		}

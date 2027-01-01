@@ -9,27 +9,6 @@ import (
 	"losute/internal/network/portmap"
 )
 
-// discoverGateway automatically locates the local private IPv4 gateway's
-// PCP, NAT-PMP, or UPnP IGD control endpoint for the active network plan.
-func (s *Session) discoverGateway(plan *networkPlan) {
-	defer close(plan.gatewayReady)
-	raw := plan.snapshot.PrivateIPv4Gateways()
-	routes := make([]portmap.RouteEntry, len(raw))
-	for i, r := range raw {
-		routes[i] = portmap.RouteEntry{Local: r.Local, Gateway: r.Gateway, Default: r.Default}
-	}
-	discover := portmap.Discover
-	if s.opts.discoverGateway != nil {
-		discover = s.opts.discoverGateway
-	}
-	target, err := discover(plan.ctx, routes)
-	if err != nil || !target.Available() || plan.ctx.Err() != nil {
-		return
-	}
-	plan.setGateway(target)
-	s.wakeUnconnectedIPv4(plan)
-}
-
 // An external address is another way to reach the same socket. Only
 // announce it to the other side, never bind it on the local machine.
 func mappedCandidate(n ice.NetworkType, ep netip.AddrPort) (ice.Candidate, error) {
