@@ -17,12 +17,10 @@ func TestUPnPLease(t *testing.T) {
 		name           string
 		service        string
 		method         string
-		rejectAddAny   bool
 		wantFirstPort  uint16
 		wantSecondPort uint16
 	}{
-		{name: "IGDv2-AddAny", service: wanIP2, method: "UPnP IGD2", wantFirstPort: 45678, wantSecondPort: 45678},
-		{name: "IGDv2-FallbackAddPort", service: wanIP2, method: "UPnP IGD2", rejectAddAny: true, wantFirstPort: 45123, wantSecondPort: 45123},
+		{name: "IGDv2", service: wanIP2, method: "UPnP IGD2", wantFirstPort: 45678, wantSecondPort: 45678},
 		{name: "IGDv1", service: wanIP1, method: "UPnP IGD1", wantFirstPort: 45123, wantSecondPort: 45123},
 		{name: "WANPPPConnection", service: wanPPP1, method: "UPnP PPP", wantFirstPort: 45123, wantSecondPort: 45123},
 	} {
@@ -37,9 +35,8 @@ func TestUPnPLease(t *testing.T) {
 				case "GetExternalIPAddress":
 					args = "<NewExternalIPAddress>203.0.113.12</NewExternalIPAddress>"
 				case "AddAnyPortMapping":
-					if tc.rejectAddAny {
-						http.Error(w, "unsupported", http.StatusInternalServerError)
-						return
+					if tc.service != wanIP2 {
+						t.Errorf("unexpected AddAnyPortMapping for %s", tc.service)
 					}
 					args = fmt.Sprintf("<NewReservedPort>%d</NewReservedPort>", tc.wantFirstPort)
 					for _, check := range []string{"<NewLeaseDuration>120</NewLeaseDuration>", "<NewInternalPort>45123</NewInternalPort>", "<NewProtocol>TCP</NewProtocol>", "<NewPortMappingDescription>Losute-010203040506</NewPortMappingDescription>"} {
@@ -73,6 +70,7 @@ func TestUPnPLease(t *testing.T) {
 
 			l := Lease{
 				Method:   upnpMethodName(tc.service),
+				protocol: ProtocolUPnP,
 				internal: netip.MustParseAddrPort("127.0.0.1:45123"),
 				proto:    6,
 				control:  router.URL + "/control",
@@ -97,6 +95,35 @@ func TestUPnPLease(t *testing.T) {
 	}
 }
 
+func TestUPnPIGDv2DoesNotSilentlyFallback(t *testing.T) {
+	var actions []string
+	router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		action := strings.TrimSuffix(strings.TrimPrefix(r.Header.Get("SOAPAction"), `"`+wanIP2+"#"), `"`)
+		actions = append(actions, action)
+		if action == "GetExternalIPAddress" {
+			fmt.Fprintf(w, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:GetExternalIPAddressResponse xmlns:u="%s"><NewExternalIPAddress>203.0.113.12</NewExternalIPAddress></u:GetExternalIPAddressResponse></s:Body></s:Envelope>`, wanIP2)
+			return
+		}
+		http.Error(w, "unsupported", http.StatusInternalServerError)
+	}))
+	defer router.Close()
+
+	l := Lease{
+		Method:   "UPnP IGD2",
+		protocol: ProtocolUPnP,
+		internal: netip.MustParseAddrPort("127.0.0.1:45123"),
+		proto:    17,
+		control:  router.URL + "/control",
+		service:  wanIP2,
+	}
+	if err := l.Renew(t.Context()); err == nil {
+		t.Fatal("expected error when IGDv2 AddAnyPortMapping fails")
+	}
+	if len(actions) != 2 || actions[0] != "GetExternalIPAddress" || actions[1] != "AddAnyPortMapping" {
+		t.Fatalf("unexpected fallback actions: %v", actions)
+	}
+}
+
 func TestUPnPRejectsCGNATAndPrivateExternalIP(t *testing.T) {
 	for _, extIP := range []string{"100.64.10.2", "192.168.1.2", "10.0.0.5"} {
 		router := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -104,6 +131,7 @@ func TestUPnPRejectsCGNATAndPrivateExternalIP(t *testing.T) {
 		}))
 		l := Lease{
 			Method:   "UPnP IGD1",
+			protocol: ProtocolUPnP,
 			internal: netip.MustParseAddrPort("127.0.0.1:45123"),
 			proto:    17,
 			control:  router.URL + "/control",

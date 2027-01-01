@@ -1,6 +1,7 @@
 package portmap
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -28,13 +29,18 @@ func TestDistinctRoutesPreservesPreferredInterface(t *testing.T) {
 	}
 }
 
+func TestDiscoverRequiresKnownRoutes(t *testing.T) {
+	if _, err := Discover(t.Context(), nil); !errors.Is(err, errNoGateway) {
+		t.Fatalf("expected errNoGateway without routes, got %v", err)
+	}
+}
+
 func TestProbePCPPMP(t *testing.T) {
 	local := netip.MustParseAddr("127.0.0.1")
 	for _, tc := range []struct {
-		name    string
-		reply   func(req []byte) []byte
-		wantPCP bool
-		wantPMP bool
+		name  string
+		reply func(req []byte) []byte
+		want  Protocol
 	}{
 		{
 			name: "pcp-announce",
@@ -46,10 +52,10 @@ func TestProbePCPPMP(t *testing.T) {
 				}
 				return nil
 			},
-			wantPCP: true,
+			want: ProtocolPCP,
 		},
 		{
-			name: "pcp-downgrade-to-natpmp-public",
+			name: "pcp-unsupp-version-selects-natpmp-public",
 			reply: func(req []byte) []byte {
 				if len(req) == 24 && req[0] == 2 {
 					return []byte{0, 0x80, 0, 1, 0, 0, 0, 1}
@@ -59,7 +65,7 @@ func TestProbePCPPMP(t *testing.T) {
 				}
 				return nil
 			},
-			wantPMP: true,
+			want: ProtocolNATPMP,
 		},
 		{
 			name: "natpmp-rejects-cgnat",
@@ -72,6 +78,7 @@ func TestProbePCPPMP(t *testing.T) {
 				}
 				return nil
 			},
+			want: ProtocolNone,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -93,15 +100,15 @@ func TestProbePCPPMP(t *testing.T) {
 					}
 				}
 			}()
-			hasPCP, hasPMP := probePCPPMP(t.Context(), local, srv.LocalAddr().(*net.UDPAddr).AddrPort())
-			if hasPCP != tc.wantPCP || hasPMP != tc.wantPMP {
-				t.Fatalf("got pcp=%v pmp=%v, want pcp=%v pmp=%v", hasPCP, hasPMP, tc.wantPCP, tc.wantPMP)
+			got := probePCPPMP(t.Context(), local, srv.LocalAddr().(*net.UDPAddr).AddrPort())
+			if got != tc.want {
+				t.Fatalf("got protocol=%v, want %v", got, tc.want)
 			}
 		})
 	}
 }
 
-func TestParseDeviceDescriptionAndSSRFProtection(t *testing.T) {
+func TestSelectUPnPServiceAndSSRFProtection(t *testing.T) {
 	gw := netip.MustParseAddr("192.168.1.1")
 	location := "http://192.168.1.1:5000/rootDesc.xml"
 	xmlDoc := []byte(`<?xml version="1.0"?>
@@ -145,25 +152,16 @@ func TestParseDeviceDescriptionAndSSRFProtection(t *testing.T) {
   </device>
 </root>`)
 
-	svcs, err := parseDeviceDescription(location, gw, xmlDoc, false)
-	if err != nil {
-		t.Fatal(err)
+	svc, ok := selectUPnPService(location, gw, xmlDoc, false)
+	if !ok {
+		t.Fatal("expected highest-priority validated service")
 	}
-	if len(svcs) != 3 {
-		t.Fatalf("expected 3 validated services, got %+v", svcs)
-	}
-	want := []UPnPService{
-		{ControlURL: "http://192.168.1.1:5000/ctl/IPConn2", ServiceType: wanIP2},
-		{ControlURL: "http://192.168.1.1:5000/ctl/IPConn1", ServiceType: wanIP1},
-		{ControlURL: "http://192.168.1.1:5000/ctl/PPPConn", ServiceType: wanPPP1},
-	}
-	for i := range want {
-		if svcs[i] != want[i] {
-			t.Fatalf("service[%d] = %+v, want %+v", i, svcs[i], want[i])
-		}
+	want := upnpService{ControlURL: "http://192.168.1.1:5000/ctl/IPConn2", ServiceType: wanIP2}
+	if svc != want {
+		t.Fatalf("selected %+v, want %+v", svc, want)
 	}
 
-	// Reject spoofed/non-private/credentialed/redirect-prone SSDP locations.
+	// Reject spoofed/non-private/credentialed/pathless SSDP locations.
 	for _, bad := range []string{
 		"http://localhost/rootDesc.xml",
 		"http://127.0.0.1/rootDesc.xml",
@@ -179,8 +177,7 @@ func TestParseDeviceDescriptionAndSSRFProtection(t *testing.T) {
 	}
 }
 
-func TestSSDPDiscoveryAndAutomaticProtocolFallback(t *testing.T) {
-	// 1. Stand up a loopback UPnP HTTP server (device description + IGDv1 SOAP).
+func TestSSDPDiscoveryRestrictsToKnownGatewayAndOpensSelectedUPnP(t *testing.T) {
 	var srvURL string
 	upnpSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/desc.xml" {
@@ -201,7 +198,6 @@ func TestSSDPDiscoveryAndAutomaticProtocolFallback(t *testing.T) {
 	defer upnpSrv.Close()
 	srvURL = upnpSrv.URL
 
-	// 2. Stand up a loopback SSDP responder returning the XML descriptor location.
 	ssdpSrv, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
@@ -223,39 +219,33 @@ func TestSSDPDiscoveryAndAutomaticProtocolFallback(t *testing.T) {
 	}()
 
 	loopback := netip.MustParseAddr("127.0.0.1")
-	found := ssdpProbe(t.Context(), loopback, []*net.UDPAddr{ssdpSrv.LocalAddr().(*net.UDPAddr)}, true)
+	// An unlisted gateway must be ignored.
+	unlisted := ssdpProbe(t.Context(), loopback, []*net.UDPAddr{ssdpSrv.LocalAddr().(*net.UDPAddr)}, map[netip.Addr]bool{}, true)
+	if len(unlisted) != 0 {
+		t.Fatalf("accepted SSDP reply from unlisted host: %+v", unlisted)
+	}
+
+	found := ssdpProbe(t.Context(), loopback, []*net.UDPAddr{ssdpSrv.LocalAddr().(*net.UDPAddr)}, map[netip.Addr]bool{loopback: true}, true)
 	if len(found) != 1 || found[srvURL+"/desc.xml"] != loopback {
 		t.Fatalf("unexpected SSDP result: %+v", found)
 	}
-	svcs, err := fetchUPnPServices(t.Context(), loopback, loopback, srvURL+"/desc.xml", true)
-	if err != nil || len(svcs) != 1 || svcs[0].ControlURL != srvURL+"/ctl/IPConn" || svcs[0].ServiceType != wanIP1 {
-		t.Fatalf("unexpected UPnP services: %+v err=%v", svcs, err)
+	svc, ok := fetchBestUPnPService(t.Context(), loopback, loopback, srvURL+"/desc.xml", true)
+	if !ok || svc.ControlURL != srvURL+"/ctl/IPConn" || svc.ServiceType != wanIP1 {
+		t.Fatalf("unexpected UPnP service: %+v ok=%v", svc, ok)
 	}
 
-	// 3. Stand up a rejecting PCP responder and verify Target.openAt falls back to UPnP IGD1 automatically.
-	pcpReject, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
+	target := Target{
+		IP:          loopback,
+		Local:       loopback,
+		Protocol:    ProtocolUPnP,
+		ControlURL:  svc.ControlURL,
+		ServiceType: svc.ServiceType,
 	}
-	defer pcpReject.Close()
-	go func() {
-		var buf [256]byte
-		_ = pcpReject.SetReadDeadline(time.Now().Add(2 * time.Second))
-		n, src, err := pcpReject.ReadFromUDP(buf[:])
-		if err != nil || n < 60 {
-			return
-		}
-		buf[1] = 129
-		buf[3] = 2 // NOT_AUTHORIZED
-		_, _ = pcpReject.WriteToUDP(buf[:60], src)
-	}()
-
-	target := Target{IP: loopback, Local: loopback, HasPCP: true, UPnPServices: svcs}
-	lease, err := target.openAt(t.Context(), netip.MustParseAddrPort("127.0.0.1:46001"), false, pcpReject.LocalAddr().(*net.UDPAddr).AddrPort())
+	lease, err := target.openAt(t.Context(), netip.MustParseAddrPort("127.0.0.1:46001"), false, netip.AddrPort{})
 	if err != nil {
-		t.Fatalf("expected automatic fallback from PCP to UPnP IGD1: %v", err)
+		t.Fatalf("failed to open selected UPnP IGD1 lease: %v", err)
 	}
 	if lease.Method != "UPnP IGD1" || lease.External.String() != "198.51.100.25:46001" {
-		t.Fatalf("unexpected lease after fallback: %+v", lease)
+		t.Fatalf("unexpected UPnP lease: %+v", lease)
 	}
 }

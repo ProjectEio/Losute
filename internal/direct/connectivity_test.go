@@ -191,20 +191,29 @@ func TestNetworkPendingSetupEndsOnSupersedingOffer(t *testing.T) {
 	}
 }
 
-func TestGatewayHostFallbackRequiresSingleInterface(t *testing.T) {
-	one := netip.MustParseAddrPort("192.168.0.10:5000")
-	two := netip.MustParseAddrPort("10.0.0.10:6000")
-	other := netip.MustParseAddr("172.16.0.10")
-	g := localCandidates{hosts: map[netip.Addr]netip.AddrPort{one.Addr(): one}}
-	if ep, ok := g.gatewayHost(other); !ok || ep != one {
-		t.Fatal("single-interface fallback lost")
+func TestNetworkGatewayIgnoresUnrelatedInterface(t *testing.T) {
+	// The gateway may appear after ICE has gathered the only available host.
+	// Even then, a lease on another interface cannot describe this socket.
+	target := portmap.Target{
+		IP: netip.MustParseAddr("192.168.1.1"), Local: netip.MustParseAddr("192.168.1.2"),
+		Protocol: portmap.ProtocolPCP,
 	}
-	g.hosts[two.Addr()] = two
-	if _, ok := g.gatewayHost(other); ok {
-		t.Fatal("ambiguous gateway matched a different interface")
+	discover := func(context.Context, []portmap.RouteEntry) (portmap.Target, error) {
+		return target, nil
 	}
-	if ep, ok := g.gatewayHost(two.Addr()); !ok || ep != two {
-		t.Fatal("exact match lost on a multi-interface host")
+	s := testSession(t, Options{Name: "other-interface", discoverGateway: discover})
+	plan := s.plan.Load()
+	if !plan.GatewayEnabled || !plan.DiscoverGateway(discover) {
+		t.Fatal("gateway result missing")
+	}
+	host := netip.MustParseAddrPort("10.0.0.2:6000")
+	g := localCandidates{
+		session: s, plan: plan, peer: &peer{ctx: t.Context()}, path: &path{}, network: ice.NetworkTypeUDP4,
+		hosts: map[netip.Addr]netip.AddrPort{host.Addr(): host},
+	}
+	g.finish(t.Context())
+	if g.mapped != nil || !g.path.local.Complete {
+		t.Fatal("the unrelated gateway should not start mapping or block gathering")
 	}
 }
 
@@ -245,16 +254,16 @@ func TestAutoGatewayDiscoveryAndHandover(t *testing.T) {
 		}
 		discovered.Add(1)
 		return portmap.Target{
-			IP:     routes[0].Gateway,
-			Local:  routes[0].Local,
-			HasPCP: true,
+			IP:       routes[0].Gateway,
+			Local:    routes[0].Local,
+			Protocol: portmap.ProtocolPCP,
 		}, nil
 	}
 	s := testSession(t, Options{Name: "auto-gw", NetworkSource: source, discoverGateway: discover})
 	s.startDiscovery()
 	waitFor(t, func() bool { return s.plan.Load().GatewayDone() })
 	target := s.plan.Load().GatewayTarget()
-	if discovered.Load() != 1 || target.IP != ip("192.168.10.1") || target.Local != ip("192.168.10.22") || !target.HasPCP {
+	if discovered.Load() != 1 || target.IP != ip("192.168.10.1") || target.Local != ip("192.168.10.22") || target.Protocol != portmap.ProtocolPCP {
 		t.Fatalf("unexpected initial auto gateway: %+v calls=%d", target, discovered.Load())
 	}
 
