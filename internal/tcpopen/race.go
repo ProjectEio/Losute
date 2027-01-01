@@ -50,6 +50,19 @@ func (r *tcpRace) claim(tc *net.TCPConn) error {
 	return nil
 }
 
+// Only finite batches signal exhausted. Other attempts keep listening
+// until their parent expires, even when every outbound worker has returned.
+func (r *tcpRace) wait(parent context.Context, exhausted <-chan struct{}) (*net.TCPConn, error) {
+	select {
+	case c := <-r.winCh:
+		return r.finish(c, nil)
+	case <-exhausted:
+		return r.finish(nil, context.DeadlineExceeded)
+	case <-parent.Done():
+		return r.finish(nil, parent.Err())
+	}
+}
+
 func (r *tcpRace) finish(chosen *net.TCPConn, fallbackErr error) (*net.TCPConn, error) {
 	r.cancel()
 	r.wg.Wait()
@@ -79,9 +92,7 @@ func (r *tcpRace) startListener(network string, local netip.AddrPort, peerIP net
 	if async {
 		verifySem = make(chan struct{}, 8)
 	}
-	r.wg.Add(1)
-	go func() {
-		defer r.wg.Done()
+	r.wg.Go(func() {
 		defer stopListen()
 		defer ln.Close()
 		rejected := 0
@@ -101,16 +112,7 @@ func (r *tcpRace) startListener(network string, local netip.AddrPort, peerIP net
 				continue
 			}
 			if async {
-				select {
-				case verifySem <- struct{}{}:
-					r.wg.Add(1)
-					go func(conn *net.TCPConn) {
-						defer r.wg.Done()
-						defer func() { <-verifySem }()
-						_ = r.claim(conn)
-					}(tc)
-				case <-r.ctx.Done():
-					_ = tc.Close()
+				if !r.verifyAsync(tc, verifySem) {
 					return
 				}
 				continue
@@ -123,5 +125,19 @@ func (r *tcpRace) startListener(network string, local netip.AddrPort, peerIP net
 				return
 			}
 		}
-	}()
+	})
+}
+
+func (r *tcpRace) verifyAsync(conn *net.TCPConn, limit chan struct{}) bool {
+	select {
+	case limit <- struct{}{}:
+		r.wg.Go(func() {
+			defer func() { <-limit }()
+			_ = r.claim(conn)
+		})
+		return true
+	case <-r.ctx.Done():
+		_ = conn.Close()
+		return false
+	}
 }

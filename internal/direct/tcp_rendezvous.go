@@ -62,84 +62,73 @@ func (s *Session) openTCP4(p *peer, l *path, gen int, localUser, remoteUser stri
 	}
 
 	verify, take := s.tcpVerifier(p, "tcp4", gen, localUser, remoteUser)
-	peerEP := netip.AddrPortFrom(remotePunch.Addr, remotePunch.Port)
+	attempt := tcp4Attempt{
+		binding: b, localPunch: localPunch, remotePunch: remotePunch,
+		peerEP: netip.AddrPortFrom(remotePunch.Addr, remotePunch.Port),
+		first:  s.id < p.ID, verify: verify, take: take,
+	}
+	strategy := traversal.ChooseTCP(localPunch, remotePunch, attempt.first)
+	res, err := attempt.run(ctx, strategy, func() { s.markRetry(l, gen) })
+	if res.stream != nil {
+		return res, ""
+	}
+	return none, tcpFailure(err)
+}
 
-	runDirect := func(budget time.Duration) (tcpOpenResult, error) {
-		ctx, cancel := context.WithTimeout(ctx, budget)
-		c, err := b.Dial(ctx, peerEP, verify)
-		cancel()
-		return take(c, "so", "so"), err
-	}
-	runScan := func(total int, budget time.Duration) (tcpOpenResult, error) {
-		stride := 0
-		if total >= tcpScanTargets {
-			stride = tcpSpraySockets
-		}
-		ports, seqCount := predictPorts(remotePunch.Port, int(remotePunch.Delta), total, stride, randomUint64())
-		ctx, cancel := context.WithTimeout(ctx, budget)
-		c, err := b.Scan(ctx, remotePunch.Addr, ports, verify)
-		cancel()
-		remoteType := "birthday"
-		if c != nil {
-			if ra, ok := c.RemoteAddr().(*net.TCPAddr); ok && slices.Contains(ports[:seqCount], uint16(ra.Port)) {
-				remoteType = "predicted"
-			}
-		}
-		return take(c, "so", remoteType), err
-	}
-	runSpray := func(sockets int, budget time.Duration) (tcpOpenResult, error) {
-		ctx, cancel := context.WithTimeout(ctx, budget)
-		c, err := tcpopen.Spray(ctx, peerEP, sockets, verify)
-		cancel()
-		localType := "birthday"
-		if localPunch.Delta != 0 {
-			localType = "predicted"
-		}
-		return take(c, localType, "so"), err
-	}
+// An attempt owns one immutable pair of offers. Its verifier and result
+// lookup share the same generation and are discarded together.
+type tcp4Attempt struct {
+	binding                 *tcpopen.Binding
+	localPunch, remotePunch traversal.Offer
+	peerEP                  netip.AddrPort
+	first                   bool
+	verify                  tcpopen.Verify
+	take                    func(*net.TCPConn, string, string) tcpOpenResult
+}
 
+func (a *tcp4Attempt) run(ctx context.Context, strategy traversal.TCPStrategy, markRetry func()) (tcpOpenResult, error) {
 	var res tcpOpenResult
 	var err error
-	switch strategy := traversal.ChooseTCP(localPunch, remotePunch, s.id < p.ID); strategy {
+	switch strategy {
 	case traversal.TCPDirect:
-		res, err = runDirect(6 * time.Second)
+		res, err = a.runDirect(ctx, 6*time.Second)
 	case traversal.TCPRetryEndpoint:
-		res, err = runDirect(3200 * time.Millisecond)
+		res, err = a.runDirect(ctx, 3200*time.Millisecond)
 		if res.stream == nil && ctx.Err() == nil && !errors.Is(err, errTCPProof) {
-			s.markRetry(l, gen)
+			markRetry()
 			fallback, stop := context.WithTimeout(ctx, 3500*time.Millisecond)
-			c, retryErr := tcpopen.RetryEndpoint(fallback, peerEP, verify)
+			c, retryErr := tcpopen.RetryEndpoint(fallback, a.peerEP, a.verify)
 			stop()
-			res = take(c, "paired", "paired")
+			res = a.take(c, "paired", "paired")
 			if err == nil || !errors.Is(retryErr, context.DeadlineExceeded) {
 				err = retryErr
 			}
 		}
 	case traversal.TCPScan:
-		res, err = runScan(tcpScanTargets, 6*time.Second)
+		res, err = a.runScan(ctx, tcpScanTargets, 6*time.Second)
 	case traversal.TCPSpray:
-		res, err = runSpray(tcpSpraySockets, 6*time.Second)
+		res, err = a.runSpray(ctx, tcpSpraySockets, 6*time.Second)
 	case traversal.TCPSeqDiagAsc, traversal.TCPSeqDiagDesc:
 		ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
-		c, derr := tcpopen.DialSeq(ctx, buildTCPSeqTargets(remotePunch, strategy == traversal.TCPSeqDiagAsc), verify)
+		c, derr := tcpopen.DialSeq(ctx, buildTCPSeqTargets(a.remotePunch, strategy == traversal.TCPSeqDiagAsc), a.verify)
 		cancel()
-		res, err = take(c, "predicted", "predicted"), derr
+		res, err = a.take(c, "predicted", "predicted"), derr
 	case traversal.TCPDirectThenScan:
-		if res, err = runDirect(1600 * time.Millisecond); res.stream == nil && ctx.Err() == nil {
-			res, err = runScan(tcpScanTargets, 4500*time.Millisecond)
+		if res, err = a.runDirect(ctx, 1600*time.Millisecond); res.stream == nil && ctx.Err() == nil {
+			res, err = a.runScan(ctx, tcpScanTargets, 4500*time.Millisecond)
 		}
 	case traversal.TCPDirectThenSpray:
-		if res, err = runDirect(1600 * time.Millisecond); res.stream == nil && ctx.Err() == nil {
-			res, err = runSpray(tcpSpraySockets, 4500*time.Millisecond)
+		if res, err = a.runDirect(ctx, 1600*time.Millisecond); res.stream == nil && ctx.Err() == nil {
+			res, err = a.runSpray(ctx, tcpSpraySockets, 4500*time.Millisecond)
 		}
 	case traversal.TCPFallbackBoth:
-		if res, err = runDirect(1800 * time.Millisecond); res.stream == nil && ctx.Err() == nil {
-			scanFirst := s.id < p.ID
+		if res, err = a.runDirect(ctx, 1800*time.Millisecond); res.stream == nil && ctx.Err() == nil {
+			scanFirst := a.first
 			for pass := range 2 {
 				if (pass == 0) == scanFirst {
-					res, err = runScan(tcpHalfTargets, 2600*time.Millisecond)
+					res, err = a.runScan(ctx, tcpHalfTargets, 2600*time.Millisecond)
 				} else {
-					res, err = runSpray(tcpHalfSpray, 2600*time.Millisecond)
+					res, err = a.runSpray(ctx, tcpHalfSpray, 2600*time.Millisecond)
 				}
 				if res.stream != nil || ctx.Err() != nil {
 					break
@@ -147,8 +136,41 @@ func (s *Session) openTCP4(p *peer, l *path, gen int, localUser, remoteUser stri
 			}
 		}
 	}
-	if res.stream != nil {
-		return res, ""
+	return res, err
+}
+
+func (a *tcp4Attempt) runDirect(ctx context.Context, budget time.Duration) (tcpOpenResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	c, err := a.binding.Dial(ctx, a.peerEP, a.verify)
+	cancel()
+	return a.take(c, "so", "so"), err
+}
+
+func (a *tcp4Attempt) runScan(ctx context.Context, total int, budget time.Duration) (tcpOpenResult, error) {
+	stride := 0
+	if total >= tcpScanTargets {
+		stride = tcpSpraySockets
 	}
-	return none, tcpFailure(err)
+	ports, seqCount := predictPorts(a.remotePunch.Port, int(a.remotePunch.Delta), total, stride, randomUint64())
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	c, err := a.binding.Scan(ctx, a.remotePunch.Addr, ports, a.verify)
+	cancel()
+	remoteType := "birthday"
+	if c != nil {
+		if ra, ok := c.RemoteAddr().(*net.TCPAddr); ok && slices.Contains(ports[:seqCount], uint16(ra.Port)) {
+			remoteType = "predicted"
+		}
+	}
+	return a.take(c, "so", remoteType), err
+}
+
+func (a *tcp4Attempt) runSpray(ctx context.Context, sockets int, budget time.Duration) (tcpOpenResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	c, err := tcpopen.Spray(ctx, a.peerEP, sockets, a.verify)
+	cancel()
+	localType := "birthday"
+	if a.localPunch.Delta != 0 {
+		localType = "predicted"
+	}
+	return a.take(c, localType, "so"), err
 }

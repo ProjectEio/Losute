@@ -19,40 +19,14 @@ func (b *Binding) Scan(ctx context.Context, peerIP netip.Addr, ports []uint16, v
 		return nil, errors.New("invalid TCP scan target")
 	}
 	local := b.Local()
-	anchorRemote := addrPortOf(b.anchor.RemoteAddr())
+	batch := bindingBatch{binding: b, peer: peerIP, local: local, server: b.Server()}
 	race := newTCPRace(ctx, verify)
 	shield := openPunchShield(peerIP, local.Port())
 	defer shield.Close()
 	race.startListener("tcp4", local, peerIP, 32, true)
 
 	if shield != nil {
-		// Fast zero-socket raw low-TTL SYN sweep: punches all Cone pinholes
-		// across local NATs in ~100ms while startListener passively accepts.
-		race.wg.Add(1)
-		go func() {
-			defer race.wg.Done()
-			for pass := range 2 {
-				for i, port := range ports {
-					if race.ctx.Err() != nil {
-						return
-					}
-					if port < 1024 {
-						continue
-					}
-					target := netip.AddrPortFrom(peerIP, port)
-					if target == b.mapped || target == local || target == anchorRemote {
-						continue
-					}
-					shield.InjectSYN(local, target, prePunchTTL)
-					if (i+1)%8 == 0 && !sleepCtx(race.ctx, time.Millisecond) {
-						return
-					}
-				}
-				if pass == 0 && !sleepCtx(race.ctx, 900*time.Millisecond) {
-					return
-				}
-			}
-		}()
+		race.wg.Go(func() { batch.runShield(race, shield, ports) })
 	}
 
 	osPorts := ports
@@ -62,62 +36,89 @@ func (b *Binding) Scan(ctx context.Context, peerIP netip.Addr, ports []uint16, v
 		osPorts = osPorts[:64]
 	}
 
-	race.wg.Add(1)
-	go func() {
-		defer race.wg.Done()
-		const (
-			maxConcurrent = 64
-			holdTimeout   = 220 * time.Millisecond
-			paceEvery     = 4
-			paceDelay     = 12 * time.Millisecond
-		)
-		sem := make(chan struct{}, maxConcurrent)
-		d := net.Dialer{LocalAddr: b.anchor.LocalAddr(), Control: reuse}
-		// Full pass followed by a quick re-probe of the leading sequential window.
-		for _, pass := range [2][]uint16{osPorts, osPorts[:min(len(osPorts), 48)]} {
-			for i, port := range pass {
-				if port < 1024 {
-					continue
-				}
-				target := netip.AddrPortFrom(peerIP, port)
-				if target == b.mapped || target == local || target == anchorRemote {
-					continue
-				}
-				select {
-				case sem <- struct{}{}:
-				case <-race.ctx.Done():
-					return
-				}
-				race.wg.Add(1)
-				go func(dst string) {
-					defer race.wg.Done()
-					defer func() { <-sem }()
-					attemptCtx, acancel := context.WithTimeout(race.ctx, holdTimeout)
-					conn, err := d.DialContext(attemptCtx, "tcp4", dst)
-					acancel()
-					if err != nil {
-						return
-					}
-					tc := conn.(*net.TCPConn)
-					if addrPortOf(tc.LocalAddr()) != local {
-						_ = tc.Close()
-						return
-					}
-					_ = race.claim(tc)
-				}(target.String())
-				if (i+1)%paceEvery == 0 && !sleepCtx(race.ctx, paceDelay) {
-					return
-				}
+	race.wg.Go(func() { batch.runDials(race, osPorts) })
+
+	return race.wait(ctx, nil)
+}
+
+// Both workers share one binding snapshot and the same endpoint exclusions.
+type bindingBatch struct {
+	binding       *Binding
+	peer          netip.Addr
+	local, server netip.AddrPort
+}
+
+func (batch *bindingBatch) allowed(target netip.AddrPort) bool {
+	return target.Port() >= 1024 && target != batch.binding.mapped && target != batch.local && target != batch.server
+}
+
+func (batch *bindingBatch) runShield(race *tcpRace, shield *punchShield, ports []uint16) {
+	for pass := range 2 {
+		for i, port := range ports {
+			if race.ctx.Err() != nil {
+				return
+			}
+			target := netip.AddrPortFrom(batch.peer, port)
+			if !batch.allowed(target) {
+				continue
+			}
+			shield.InjectSYN(batch.local, target, prePunchTTL)
+			if (i+1)%8 == 0 && !sleepCtx(race.ctx, time.Millisecond) {
+				return
 			}
 		}
-	}()
-
-	select {
-	case c := <-race.winCh:
-		return race.finish(c, nil)
-	case <-ctx.Done():
-		return race.finish(nil, ctx.Err())
+		if pass == 0 && !sleepCtx(race.ctx, 900*time.Millisecond) {
+			return
+		}
 	}
+}
+
+func (batch *bindingBatch) runDials(race *tcpRace, osPorts []uint16) {
+	const (
+		maxConcurrent = 64
+		holdTimeout   = 220 * time.Millisecond
+		paceEvery     = 4
+		paceDelay     = 12 * time.Millisecond
+	)
+	sem := make(chan struct{}, maxConcurrent)
+	d := net.Dialer{LocalAddr: batch.binding.anchor.LocalAddr(), Control: reuse}
+	// Full pass followed by a quick re-probe of the leading sequential window.
+	for _, pass := range [2][]uint16{osPorts, osPorts[:min(len(osPorts), 48)]} {
+		for i, port := range pass {
+			target := netip.AddrPortFrom(batch.peer, port)
+			if !batch.allowed(target) {
+				continue
+			}
+			select {
+			case sem <- struct{}{}:
+			case <-race.ctx.Done():
+				return
+			}
+			dst := target.String()
+			race.wg.Go(func() {
+				defer func() { <-sem }()
+				batch.dial(race, &d, dst, holdTimeout)
+			})
+			if (i+1)%paceEvery == 0 && !sleepCtx(race.ctx, paceDelay) {
+				return
+			}
+		}
+	}
+}
+
+func (batch *bindingBatch) dial(race *tcpRace, d *net.Dialer, dst string, timeout time.Duration) {
+	attemptCtx, acancel := context.WithTimeout(race.ctx, timeout)
+	conn, err := d.DialContext(attemptCtx, "tcp4", dst)
+	acancel()
+	if err != nil {
+		return
+	}
+	tc := conn.(*net.TCPConn)
+	if addrPortOf(tc.LocalAddr()) != batch.local {
+		_ = tc.Close()
+		return
+	}
+	_ = race.claim(tc)
 }
 
 // Spray implements the Symmetric/Sprayer side of TCP birthday hole punching.
@@ -134,59 +135,52 @@ func Spray(ctx context.Context, peer netip.AddrPort, count int, verify Verify) (
 	target := peer.String()
 	d := net.Dialer{}
 
-	const (
-		rampDelay      = 12 * time.Millisecond
-		attemptTimeout = 1800 * time.Millisecond
-		refusedDelay   = 260 * time.Millisecond
-		timeoutDelay   = 120 * time.Millisecond
-	)
+	const rampDelay = 12 * time.Millisecond
 
-	race.wg.Add(1)
-	go func() {
-		defer race.wg.Done()
+	race.wg.Go(func() {
 		for i := range count {
 			if race.ctx.Err() != nil {
 				return
 			}
-			race.wg.Add(1)
-			go func() {
-				defer race.wg.Done()
-				for race.ctx.Err() == nil {
-					attemptCtx, acancel := context.WithTimeout(race.ctx, attemptTimeout)
-					conn, err := d.DialContext(attemptCtx, "tcp4", target)
-					acancel()
-					if err == nil {
-						if race.claim(conn.(*net.TCPConn)) == nil {
-							return
-						}
-						if !sleepCtx(race.ctx, refusedDelay) {
-							return
-						}
-						continue
-					}
-					if race.ctx.Err() != nil {
-						return
-					}
-					wait := timeoutDelay
-					if errors.Is(err, refused) {
-						wait = refusedDelay
-					}
-					if !sleepCtx(race.ctx, wait) {
-						return
-					}
-				}
-			}()
+			race.wg.Go(func() { race.dialWorker(&d, target) })
 			if i+1 < count && !sleepCtx(race.ctx, rampDelay) {
 				return
 			}
 		}
-	}()
+	})
 
-	select {
-	case c := <-race.winCh:
-		return race.finish(c, nil)
-	case <-ctx.Done():
-		return race.finish(nil, ctx.Err())
+	return race.wait(ctx, nil)
+}
+
+func (r *tcpRace) dialWorker(d *net.Dialer, target string) {
+	const (
+		attemptTimeout = 1800 * time.Millisecond
+		refusedDelay   = 260 * time.Millisecond
+		timeoutDelay   = 120 * time.Millisecond
+	)
+	for r.ctx.Err() == nil {
+		attemptCtx, acancel := context.WithTimeout(r.ctx, attemptTimeout)
+		conn, err := d.DialContext(attemptCtx, "tcp4", target)
+		acancel()
+		if err == nil {
+			if r.claim(conn.(*net.TCPConn)) == nil {
+				return
+			}
+			if !sleepCtx(r.ctx, refusedDelay) {
+				return
+			}
+			continue
+		}
+		if r.ctx.Err() != nil {
+			return
+		}
+		wait := timeoutDelay
+		if errors.Is(err, refused) {
+			wait = refusedDelay
+		}
+		if !sleepCtx(r.ctx, wait) {
+			return
+		}
 	}
 }
 
@@ -209,9 +203,7 @@ func DialSeq(ctx context.Context, targets []netip.AddrPort, verify Verify) (*net
 	sem := make(chan struct{}, maxConcurrent)
 	d := net.Dialer{}
 
-	race.wg.Add(1)
-	go func() {
-		defer race.wg.Done()
+	race.wg.Go(func() {
 		for i, target := range targets {
 			if !target.Addr().Is4() || target.Port() < 1024 {
 				continue
@@ -221,9 +213,8 @@ func DialSeq(ctx context.Context, targets []netip.AddrPort, verify Verify) (*net
 			case <-race.ctx.Done():
 				return
 			}
-			race.wg.Add(1)
-			go func(dst string) {
-				defer race.wg.Done()
+			dst := target.String()
+			race.wg.Go(func() {
 				defer func() { <-sem }()
 				attemptCtx, acancel := context.WithTimeout(race.ctx, attemptTimeout)
 				conn, err := d.DialContext(attemptCtx, "tcp4", dst)
@@ -231,12 +222,12 @@ func DialSeq(ctx context.Context, targets []netip.AddrPort, verify Verify) (*net
 				if err == nil {
 					_ = race.claim(conn.(*net.TCPConn))
 				}
-			}(target.String())
+			})
 			if i+1 < len(targets) && !sleepCtx(race.ctx, paceDelay) {
 				return
 			}
 		}
-	}()
+	})
 
 	allDone := make(chan struct{})
 	go func() {
@@ -244,12 +235,5 @@ func DialSeq(ctx context.Context, targets []netip.AddrPort, verify Verify) (*net
 		close(allDone)
 	}()
 
-	select {
-	case c := <-race.winCh:
-		return race.finish(c, nil)
-	case <-allDone:
-		return race.finish(nil, context.DeadlineExceeded)
-	case <-ctx.Done():
-		return race.finish(nil, ctx.Err())
-	}
+	return race.wait(ctx, allDone)
 }

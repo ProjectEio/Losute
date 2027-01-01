@@ -96,23 +96,23 @@ func (n *punchNominator) paired(ev punchEvent, nominate bool, deadline *time.Tim
 	return result, ok
 }
 
-func (pool *punchPool) respond(txAAD []byte, ev punchEvent, localType, remoteType string) (punchResult, bool) {
-	sock := pool.socks[ev.sock]
+func (pl *punchPool) respond(txAAD []byte, ev punchEvent, localType, remoteType string) (punchResult, bool) {
+	sock := pl.socks[ev.sock]
 	fromUA := net.UDPAddrFromAddrPort(ev.from)
 	switch ev.kind {
 	case punchProbe:
-		_, _ = sock.WriteTo(sealPunch(pool.pair, txAAD, punchAck, 0), fromUA)
+		_, _ = sock.WriteTo(sealPunch(pl.pair, txAAD, punchAck, 0), fromUA)
 	case punchNominate:
-		confirmPkt := sealPunch(pool.pair, txAAD, punchConfirm, ev.cookie)
+		confirmPkt := sealPunch(pl.pair, txAAD, punchConfirm, ev.cookie)
 		_, _ = sock.WriteTo(confirmPkt, fromUA)
-		winner := pool.detach(ev.sock, false)
+		winner := pl.detach(ev.sock, false)
 		return punchResult{
 			conn: &directUDPConn{
 				conn:          winner,
 				remote:        ev.from,
 				remoteUA:      fromUA,
-				pair:          pool.pair,
-				rxAAD:         pool.rxAAD,
+				pair:          pl.pair,
+				rxAAD:         pl.rxAAD,
 				confirmCookie: ev.cookie,
 				confirmPacket: confirmPkt,
 				confirmUntil:  time.Now().Add(2 * time.Second),

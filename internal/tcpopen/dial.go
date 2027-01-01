@@ -1,6 +1,7 @@
 package tcpopen
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net"
@@ -47,65 +48,11 @@ func dial(ctx context.Context, d net.Dialer, network string, peer netip.AddrPort
 	}
 
 	errCh := make(chan error, 1)
-	race.wg.Add(1)
-	go func() {
-		defer race.wg.Done()
-		const (
-			attemptTimeout = 2 * time.Second
-			initialBackoff = 150 * time.Millisecond
-			maxBackoff     = 400 * time.Millisecond
-		)
-		backoff := initialBackoff
-		var lastErr error
-		for race.ctx.Err() == nil {
-			attemptCtx, acancel := context.WithTimeout(race.ctx, attemptTimeout)
-			conn, err := d.DialContext(attemptCtx, network, peer.String())
-			acancel()
-			if err == nil {
-				tc := conn.(*net.TCPConn)
-				if addrPortOf(tc.LocalAddr()) != local {
-					_ = tc.Close()
-					errCh <- errors.New("TCP mapping changed")
-					return
-				}
-				if verr := race.claim(tc); verr != nil {
-					lastErr = verr
-					if !sleepCtx(race.ctx, backoff) {
-						break
-					}
-					backoff = min(backoff*3/2, maxBackoff)
-					continue
-				}
-				return
-			}
-			if race.ctx.Err() != nil {
-				break
-			}
-			if errors.Is(err, refused) {
-				lastErr = ErrRefused
-				if !sleepCtx(race.ctx, backoff) {
-					break
-				}
-				backoff = min(backoff*3/2, maxBackoff)
-				continue
-			}
-			var nerr net.Error
-			if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &nerr) && nerr.Timeout()) {
-				lastErr = err
-				if !sleepCtx(race.ctx, 100*time.Millisecond) {
-					break
-				}
-				continue
-			}
+	race.wg.Go(func() {
+		if err := race.dialUntilClaimed(&d, network, peer.String(), local); err != nil {
 			errCh <- err
-			return
 		}
-		if lastErr != nil {
-			errCh <- lastErr
-			return
-		}
-		errCh <- race.ctx.Err()
-	}()
+	})
 
 	select {
 	case c := <-race.winCh:
@@ -113,6 +60,52 @@ func dial(ctx context.Context, d net.Dialer, network string, peer netip.AddrPort
 	case err := <-errCh:
 		return race.finish(nil, err)
 	}
+}
+
+// A successful claim publishes to winCh. Only terminal errors go to errCh.
+func (r *tcpRace) dialUntilClaimed(d *net.Dialer, network, target string, local netip.AddrPort) error {
+	const maxBackoff = 400 * time.Millisecond
+	backoff := 150 * time.Millisecond
+	var lastErr error
+	for r.ctx.Err() == nil {
+		attempt, cancel := context.WithTimeout(r.ctx, 2*time.Second)
+		conn, err := d.DialContext(attempt, network, target)
+		cancel()
+		switch {
+		case err == nil:
+			tc := conn.(*net.TCPConn)
+			if addrPortOf(tc.LocalAddr()) != local {
+				_ = tc.Close()
+				return errors.New("TCP mapping changed")
+			}
+			lastErr = r.claim(tc)
+			if lastErr == nil {
+				return nil
+			}
+		case r.ctx.Err() != nil:
+			return cmp.Or(lastErr, r.ctx.Err())
+		case errors.Is(err, refused):
+			lastErr = ErrRefused
+		case dialTimedOut(err):
+			lastErr = err
+			if !sleepCtx(r.ctx, 100*time.Millisecond) {
+				return lastErr
+			}
+			continue
+		default:
+			return err
+		}
+		if !sleepCtx(r.ctx, backoff) {
+			return lastErr
+		}
+		backoff = min(backoff*3/2, maxBackoff)
+	}
+	return cmp.Or(lastErr, r.ctx.Err())
+}
+
+func dialTimedOut(err error) bool {
+	nerr, ok := errors.AsType[net.Error](err)
+	return errors.Is(err, context.DeadlineExceeded) || (ok && nerr.Timeout())
 }
 
 var ErrRefused = errors.New("peer refused TCP open")
