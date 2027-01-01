@@ -16,6 +16,7 @@ type Sample struct {
 	Late                  bool `json:"-"` // awaiting a heartbeat beyond the measured RTT and jitter
 	Stalled               bool // probes work but data is not arriving
 	Name                  string
+	ShardBytes            int `json:",omitempty"` // usable data per frame on this direction
 	Up                    bool
 	RTT, Jitter, Loss     float64 // milliseconds; Loss is a fraction
 	MinRTT                float64 `json:"-"`

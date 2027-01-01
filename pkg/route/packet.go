@@ -8,15 +8,24 @@ import (
 )
 
 // A 1500-byte IPv4 packet replaces its 20-byte header with two tags.
-// Large datagrams use the existing erasure-code reassembly window even
-// without parity. The outer packet size stays below IPv6's minimum MTU.
+// Large datagrams use the erasure-code window even without parity.
 const MaxPayload = 1500 - 20 + 2
 const (
-	header         = 13 // sequence, original size, K, M, shard index
-	maxShardBytes  = 1153
+	header         = 13   // sequence, original size, K, M, shard index
+	maxShardBytes  = 1153 // default for transports with no measured budget
+	ShardHeader    = header
 	maxShards      = 6 // Up to six data shards and six parity shards per packet.
 	maxWirePayload = MaxPayload + maxRelayOverhead
 )
+
+// An unset budget is conservative. A caller cannot advertise more space
+// than the decoder accepts or less than a full block can encode.
+func (v Sample) ShardLimit() int {
+	if v.ShardBytes <= 0 {
+		return maxShardBytes
+	}
+	return min(MaxPayload, max((maxWirePayload+maxShards-1)/maxShards, v.ShardBytes))
+}
 
 var ErrFrame = errors.New("invalid datagram or no direct path")
 

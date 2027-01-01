@@ -7,7 +7,6 @@ import (
 
 // Plain data on one uncapped path needs no ranking. After the slot check
 // in ScheduleInto we only need to honor that writer's outstanding debt.
-// A virtual MTU datagram needs at most two data shards.
 func (s *Pacer) singleWriter(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte) ([]Packet, error) {
 	i := s.slot(p.Primary, now)
 	if i < 0 {
@@ -31,9 +30,9 @@ func (s *Pacer) singleWriter(batch *Batch, p *Plan, now, admission time.Time, se
 	next := start
 	for j := range packets {
 		send := next
-		// For two halves of one unmetered datagram, avoid a second timer
+		// For shards of one unmetered datagram, avoid a second timer
 		// below a millisecond. The next datagram pays the full time for
-		// both shards, even when their send timestamps coincide.
+		// all shards, even when their send timestamps coincide.
 		if tx < time.Millisecond || send.After(admission) {
 			send = start
 		}
@@ -87,7 +86,7 @@ func (s *Pacer) schedule(batch *Batch, p *Plan, now, admission time.Time, seq ui
 		pending: *s, plan: *p, slots: slots, now: now, admission: admission, deadline: now.Add(MaxQueue),
 		size: float64(p.shardSize(len(data)) + FrameOverhead), jitterLimit: max(18, 1.5*p.Paths[0].Jitter),
 		spread:      len(p.Paths) > 1 && p.frames() == 1,
-		split:       len(data) > maxShardBytes && p.K == 2,
+		split:       p.K > 1 && len(data) > p.Paths[0].ShardLimit(),
 		preferShort: p.Cautious && s.demand < .45*p.Paths[0].rate(),
 	}
 	if batch != nil {
@@ -180,6 +179,9 @@ func (d *draft) reserve(frame []byte, avoid, other string, repair bool) bool {
 // Evaluate the path without changing its slot or charging serialization time.
 func (d *draft) candidate(j int, repair bool) (candidate, bool) {
 	v := &d.plan.Paths[j]
+	if d.size > float64(v.ShardLimit()+FrameOverhead) {
+		return candidate{}, false
+	}
 	slot := d.pending.slot(v.Name, d.now)
 	if slot < 0 {
 		return candidate{}, false

@@ -133,7 +133,7 @@ try {
         Test-LosuteUsb 'vnet' '^(Test.*|FuzzRoomPacket)$'
         Test-LosuteUsb 'app' '^(TestAllServicesOnVirtualIP|TestMobilePortAction|TestMobileNetworkLifecycle|TestInvitationFailureKeepsNetwork)$'
         $directTests = @(
-            'TCP.*', 'Network.*', 'PairedUDP.*', 'Punched.*', 'SilentUDP4.*', 'LoopbackNetwork', 'LoopbackMultipleMembers',
+            'TCP.*', 'Network.*', 'PairedUDP.*', 'Punched.*', 'SilentUDP4.*', 'MTU.*', 'LoopbackNetwork', 'LoopbackMultipleMembers',
             'MessageDirection', 'MessageHistory', 'VNetOverICE', 'GenericIPNetwork',
             'WriterHandoff.*', 'Handoff.*', 'FirstPacketAfterIdle.*', 'LateHeartbeat.*', 'Live.*PayloadBlackhole',
             'LANPort.*', 'ReceiveReady', 'DeviceFairness', 'DeviceQueueBoundAndLease', 'DeviceWriterBackpressure', 'PacedBurstUsesFeedbackWindow',

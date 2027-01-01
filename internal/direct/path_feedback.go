@@ -2,6 +2,7 @@ package direct
 
 import (
 	"encoding/binary"
+	"errors"
 	"time"
 
 	"losute/internal/direct/wire"
@@ -11,13 +12,19 @@ import (
 func (l *livePath) heartbeat(tick *time.Ticker) error {
 	s, p := l.room, l.peer
 	now := time.Now()
+	l.syncMTU()
 	frameBytes := l.controller.CheckSize(now)
+	if l.mtu.envelope != 0 {
+		frameBytes = min(frameBytes, l.mtu.limit()+route.ShardHeader)
+	}
 	wasUp := l.beats.Sample.Up
 	seq := l.beats.Ping(now, frameBytes > 0)
 	if frameBytes > 0 {
 		l.checkSeq = seq
 	}
 	if wasUp && !l.beats.Sample.Up {
+		l.path.mtuEpoch.Add(1)
+		l.syncMTU()
 		switch l.network {
 		case "udp4":
 			s.recheck.send()
@@ -45,6 +52,13 @@ func (l *livePath) heartbeat(tick *time.Ticker) error {
 	// Keep feedback ahead of bulk profile updates on the writer.
 	l.packet = wire.PadPing(b, frameBytes)
 	if err := l.write(l.packet); err != nil {
+		if errors.Is(err, errDatagramSize) {
+			l.reduceMTU(len(l.packet), now)
+			return nil
+		}
+		return err
+	}
+	if err := l.probeMTU(now); err != nil {
 		return err
 	}
 	if book == nil || !active {
@@ -97,6 +111,13 @@ func (l *livePath) update(at time.Time, sample route.Sample) {
 		l.checkSeq = 0
 	}
 	l.path.updated = at
+	if l.mtu.envelope != 0 {
+		if sample.Stalled && !l.path.sample.Stalled {
+			l.mtu.shrink(l.mtu.maximum()+1, at)
+			l.path.ice.PathMTU = 0
+		}
+		sample.ShardBytes = l.mtu.limit()
+	}
 	l.path.sample = sample
 	l.room.choose(l.peer)
 }

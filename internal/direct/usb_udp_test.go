@@ -10,12 +10,12 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/pion/ice/v4"
+	"losute/pkg/route"
 	"losute/pkg/stun"
 	"losute/pkg/tunnel"
 )
@@ -23,12 +23,21 @@ import (
 // Only the initial directory crosses USB. No data socket or ICE candidate
 // is forwarded. Leave the user's dashboard and existing room untouched.
 func TestUSBNativeUDP4(t *testing.T) {
+	testUSBNativeUDP(t, ice.NetworkTypeUDP4)
+}
+
+func TestUSBNativeUDP6(t *testing.T) {
+	testUSBNativeUDP(t, ice.NetworkTypeUDP6)
+}
+
+func testUSBNativeUDP(t *testing.T, network ice.NetworkType) {
+	t.Helper()
 	phone := runtime.GOOS == "android"
 	adb, bin := os.Getenv("LOSUTE_USB_ADB"), os.Getenv("LOSUTE_USB_TEST")
-	if !phone && (adb == "" || bin == "" || os.Getenv("LOSUTE_USB_UDP4") != "1") {
-		t.Skip("opt in to UDP4 phone test")
+	if !phone && (adb == "" || bin == "" || os.Getenv("LOSUTE_USB_"+strings.ToUpper(network.String())) != "1") {
+		t.Skip("opt in to native phone test")
 	}
-	opts := Options{Name: "desktop", Networks: []ice.NetworkType{ice.NetworkTypeUDP4}, STUN: stun.DefaultUDPServers, STUNInterfaces: true}
+	opts := Options{Name: "desktop", Networks: []ice.NetworkType{network}, STUN: stun.DefaultUDPServers, STUNInterfaces: true}
 	timeout := 60 * time.Second
 	if phone {
 		timeout -= 4 * time.Second
@@ -46,7 +55,7 @@ func TestUSBNativeUDP4(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s.Close()
-		watchUDP4(t, s, true)
+		watchUDP(t, s, true, network.String())
 		return
 	}
 	s, err := Host(ctx, opts, tunnel.ProviderLocal)
@@ -63,7 +72,7 @@ func TestUSBNativeUDP4(t *testing.T) {
 			t.Error("remove reverse")
 		}
 	}()
-	cmd := exec.CommandContext(ctx, adb, "-d", "shell", "-T", bin, "-test.run", "^TestUSBNativeUDP4$", "-test.timeout", "59s", "-test.v")
+	cmd := exec.CommandContext(ctx, adb, "-d", "shell", "-T", bin, "-test.run", "^"+t.Name()+"$", "-test.timeout", "59s", "-test.v")
 	cmd.Stdin = strings.NewReader(s.Status().Code + "\n")
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
@@ -77,19 +86,30 @@ func TestUSBNativeUDP4(t *testing.T) {
 				t.Log("phone", tail)
 			}
 		}
-		if err != nil || !strings.Contains(buf.String(), "--- PASS: TestUSBNativeUDP4") {
+		if err != nil || !strings.Contains(buf.String(), "--- PASS: "+t.Name()) {
 			t.Errorf("phone failed %v", err)
 		}
 	}()
-	watchUDP4(t, s, false)
+	watchUDP(t, s, false, network.String())
 }
 
-func watchUDP4(t *testing.T, s *Session, phone bool) {
+func usbMessage(network string, phone bool, seq int) string {
+	sizes := [...]int{48, 1200, 1350, route.MaxPayload - 1}
+	prefix := fmt.Sprintf("%s/%t/%d/", network, phone, seq)
+	return prefix + strings.Repeat("x", sizes[seq%len(sizes)]-len(prefix))
+}
+
+func watchUDP(t *testing.T, s *Session, phone bool, network string) {
 	start := time.Now()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	var last string
-	var sent, received int
+	const total = 40
+	pending := make(map[string]struct{}, total)
+	for seq := range total {
+		pending[usbMessage(network, !phone, seq)] = struct{}{}
+	}
+	var sent int
 	var since, lastSent time.Time
 	hold := 14 * time.Second
 	if phone {
@@ -100,7 +120,7 @@ func watchUDP4(t *testing.T, s *Session, phone bool) {
 	for {
 		select {
 		case <-s.ctx.Done():
-			t.Fatal("test timed out")
+			t.Fatalf("udp-test timed out sent=%d received=%d", sent, total-len(pending))
 		case now := <-tick.C:
 			v := s.Status()
 			if len(v.Peers) != 1 || len(v.Peers[0].ICE) != 1 {
@@ -108,33 +128,38 @@ func watchUDP4(t *testing.T, s *Session, phone bool) {
 			}
 			p := v.Peers[0]
 			a := p.ICE[0]
-			key := fmt.Sprintf("gen=%d %s candidates=%d/%d mapped=%s %s/%s", a.Generation, a.State, a.Local, a.Remote, v.Network.UDP4.Pattern, a.LocalType, a.RemoteType)
-			if a.State == "punching" {
+			key := fmt.Sprintf("gen=%d %s candidates=%d/%d %s/%s mtu=%d shard=%d", a.Generation, a.State, a.Local, a.Remote, a.LocalType, a.RemoteType, a.PathMTU, a.ShardBytes)
+			if network == "udp4" {
+				key += " mapped=" + string(v.Network.UDP4.Pattern)
+			}
+			if network == "udp4" && a.State == "punching" {
 				key += describeUDP4(s)
 			}
 			if key != last {
 				t.Logf("udp-test %.2fs %s", now.Sub(start).Seconds(), key)
 				last = key
 			}
-			if p.Plan.Primary != "udp4" {
+			if p.Plan.Primary != network {
 				continue
 			}
 			if since.IsZero() {
 				since = now
 			}
-			if sent < 40 && now.Sub(lastSent) >= 250*time.Millisecond {
-				if s.SendMessage("", fmt.Sprintf("udp4/%t/%d", phone, sent)) == nil {
+			if sent < total && now.Sub(lastSent) >= 250*time.Millisecond {
+				if s.SendMessage(p.ID, usbMessage(network, phone, sent)) == nil {
 					sent++
 					lastSent = now
 				}
 			}
-			received = 0
+			// Local and remote messages share one rolling history. Track
+			// complete payloads across snapshots, including split frames.
 			for _, m := range v.Messages {
-				if strings.HasPrefix(m.Text, "udp4/"+strconv.FormatBool(!phone)+"/") {
-					received++
+				if !m.Mine {
+					delete(pending, m.Text)
 				}
 			}
-			if received == 40 && sent == 40 && now.Sub(since) > hold {
+			received := total - len(pending)
+			if received == total && sent == total && a.PathMTU > 0 && now.Sub(since) > hold {
 				t.Logf("udp-test first=%v messages=%d rtt=%.1fms jitter=%.1fms loss=%.2f drops=%d", since.Sub(start), received, p.Paths[0].RTT, p.Paths[0].Jitter, p.Paths[0].Loss, p.Dropped)
 				return
 			}

@@ -24,7 +24,7 @@ type block struct {
 // packets own their data and remain valid when their window slot is reused.
 func (d *Decoder) Push(frame []byte) ([]byte, int) {
 	// Validate the entire frame before advancing the replay window.
-	if len(frame) <= header || len(frame) > header+maxShardBytes {
+	if len(frame) <= header || len(frame) > header+MaxPayload {
 		return nil, 0
 	}
 	seq := binary.BigEndian.Uint64(frame)

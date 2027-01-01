@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/cipher"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"losute/internal/network"
@@ -45,6 +46,8 @@ type peer struct {
 }
 
 type path struct {
+	mtuEpoch      atomic.Uint64
+	probeNet      *probeNet
 	stopSetup     context.CancelFunc
 	plan          *network.Plan
 	tcpObserved   time.Time

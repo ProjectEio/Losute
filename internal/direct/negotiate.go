@@ -109,6 +109,7 @@ func (s *Session) attempt(p *peer, l *path, n ice.NetworkType, gen int) string {
 		if l.out != nil {
 			l.ice.LocalType, l.ice.RemoteType = local.Type().String(), remote.Type().String()
 			l.ice.Migrations++
+			l.mtuEpoch.Add(1)
 			s.mu.Unlock()
 			return
 		}

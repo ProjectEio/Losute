@@ -88,8 +88,8 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	}
 	size := len(data) + FrameOverhead
 	s.observe(now, size)
-	minData := (len(data) + maxShardBytes - 1) / maxShardBytes
 	slots, available := p.writerSlots(freeSlots)
+	minData, fallback := p.shardCounts(len(data), slots)
 	if available < minData {
 		return nil, ErrBusy
 	}
@@ -111,9 +111,30 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	if errors.Is(err, ErrBusy) && p.K > minData {
 		p.dropRedundancy()
 		p.K = minData
+		packets, err = s.schedule(batch, &p, now, admission, seq, data, slots)
+	}
+	// Failed drafts commit no reservations. A busy wide path can still
+	// hand the whole datagram to a smaller path before encoding it.
+	if errors.Is(err, ErrBusy) && fallback > minData && available >= fallback {
+		p.dropRedundancy()
+		p.K = fallback
 		return s.schedule(batch, &p, now, admission, seq, data, slots)
 	}
 	return packets, err
+}
+
+func (p *Plan) shardCounts(size int, slots [maxPaths]int) (int, int) {
+	limit, common := p.Paths[0].ShardLimit(), MaxPayload
+	for i, v := range p.Paths {
+		if slots[i] > 0 {
+			common = min(common, v.ShardLimit())
+		}
+	}
+	// Copies and parity need to fit their independent destinations.
+	if p.M > 0 || p.Duplicate || slots[0] == 0 {
+		limit = common
+	}
+	return (size + limit - 1) / limit, (size + common - 1) / common
 }
 
 // Snapshot each writer only once. The fallback uses the same slots as

@@ -2,6 +2,7 @@ package direct
 
 import (
 	"encoding/binary"
+	"errors"
 	"io"
 	"time"
 
@@ -27,6 +28,7 @@ type livePath struct {
 	tx, rx                       []byte
 	sealed, packet               []byte
 	beats                        heartbeat.Window
+	mtu                          pathMTU
 	receiver                     route.Receiver
 	controller                   route.Controller
 	serial, lastReport, checkSeq uint64
@@ -36,12 +38,18 @@ type livePath struct {
 func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network string, gen int, rtt float64) {
 	// ICE has already checked the pair. No additional RTT before first data.
 	initial := route.Sample{Name: network, Up: true, RTT: rtt, MinRTT: rtt, Rate: route.InitialRate}
+	mtu := l.mtuFor(c, network, p.pair.Overhead())
+	initial.ShardBytes = mtu.limit()
+	if network == "tcp4" || network == "tcp6" {
+		initial.ShardBytes = route.MaxPayload
+	}
 	out := make(chan route.Packet, writerSlots)
 	s.mu.Lock()
 	if p.writable == nil {
 		p.writable = make(notice, 1)
 	}
 	l.out, l.sample, l.updated = out, initial, time.Time{}
+	l.ice.PathMTU = 0
 	p.writable.send()
 	s.choose(p)
 	s.wake.send()
@@ -53,6 +61,7 @@ func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network stri
 		tx:    append([]byte("direct:"+s.id+p.ID+network), epoch...),
 		rx:    append([]byte("direct:"+p.ID+s.id+network), epoch...),
 		beats: heartbeat.New(time.Now(), initial),
+		mtu:   mtu,
 	}
 	if udp, ok := c.(*directUDPConn); ok {
 		udp.pair = p.pair
@@ -62,6 +71,7 @@ func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network stri
 			defer s.mu.Unlock()
 			if l.out == out {
 				l.ice.Migrations++
+				l.mtuEpoch.Add(1)
 			}
 		}}
 	}
@@ -70,7 +80,10 @@ func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network stri
 
 func (l *livePath) write(data []byte) error {
 	l.sealed = l.peer.pair.Seal(l.sealed[:0], nil, data, l.tx)
-	_, err := l.conn.Write(l.sealed)
+	n, err := l.conn.Write(l.sealed)
+	if l.mtu.envelope != 0 && (messageTooLarge(err) || err == nil && n != len(l.sealed)) {
+		return errDatagramSize
+	}
 	return err
 }
 
@@ -201,11 +214,21 @@ func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
 		l.room.mu.Unlock()
 		return nil
 	}
+	l.syncMTU()
+	if l.mtu.envelope != 0 && len(pkt.Frame) > l.mtu.limit()+route.ShardHeader {
+		l.moveLarge(pkt, now)
+		return nil
+	}
 	l.serial++
 	l.packet = binary.BigEndian.AppendUint64(append(l.packet[:0], wire.Data), l.serial)
 	l.packet = binary.BigEndian.AppendUint64(l.packet, uint64(now.UnixMicro()))
 	l.packet = append(l.packet, pkt.Frame...)
 	if err := l.write(l.packet); err != nil {
+		if errors.Is(err, errDatagramSize) {
+			l.reduceMTU(len(l.packet), now)
+			l.moveLarge(pkt, now)
+			return nil
+		}
 		return err
 	}
 	l.controller.Sent(time.Now(), len(pkt.Frame))
@@ -215,6 +238,8 @@ func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
 func (l *livePath) handle(data []byte) error {
 	s, p := l.room, l.peer
 	switch data[0] {
+	case wire.MTUProbe, wire.MTUAck:
+		return l.mtuControl(data, time.Now())
 	case wire.Ping:
 		return l.feedback(data)
 	case wire.Pong:

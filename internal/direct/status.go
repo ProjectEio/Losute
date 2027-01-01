@@ -107,6 +107,9 @@ func (s *Session) peerView(p *peer, now time.Time, space *viewSpace) PeerView {
 			continue
 		}
 		iv := l.ice
+		if l.out != nil {
+			iv.ShardBytes = l.sample.ShardLimit()
+		}
 		iv.Local = len(l.local.Candidates)
 		iv.Complete = l.local.Complete
 		if n.String() == "tcp4" {

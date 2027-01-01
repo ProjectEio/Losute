@@ -18,6 +18,8 @@ type ICEView struct {
 	SetupMS                               int64
 	Gateway                               string
 	TCPMapping                            string
+	PathMTU                               int `json:",omitempty"`
+	ShardBytes                            int `json:",omitempty"`
 }
 
 // One independently nominated pair per transport and address family.
@@ -37,6 +39,13 @@ func (s *Session) newAgent(n ice.NetworkType, l *path, gen int) (*ice.Agent, fun
 	}
 	if s.opts.iceNet != nil {
 		opts = append(opts, ice.WithNet(s.opts.iceNet))
+	} else if n.IsUDP() {
+		probes, err := newProbeNet(n.IsIPv6())
+		if err != nil {
+			return nil, nil, err
+		}
+		l.probeNet = probes
+		opts = append(opts, ice.WithNet(probes))
 	}
 	if s.opts.LoopbackOnly {
 		opts = append(opts, ice.WithIncludeLoopback(), ice.WithIPFilter(func(ip net.IP) bool { return ip.IsLoopback() }))

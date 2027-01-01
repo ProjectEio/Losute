@@ -31,6 +31,12 @@ func TestSilentUDP4ChecksRespectTrickledCandidates(t *testing.T) {
 	if c.exhausted([]ice.CandidatePairStats{silent}) {
 		t.Fatal("ignored peer delay")
 	}
+	c.responseBudget = time.Minute
+	bounded := silent
+	bounded.LastRequestTimestamp = start.Add(gatherBudget)
+	if !c.exhausted([]ice.CandidatePairStats{bounded}) {
+		t.Fatal("jitter extended the inspection beyond the gather budget")
+	}
 	c.responseBudget = 0
 	late, inbound, reply := silent, silent, silent
 	late.FirstRequestTimestamp = silent.LastRequestTimestamp.Add(-interval)
@@ -75,7 +81,12 @@ func TestPunchedPortValidation(t *testing.T) {
 	if c.rebind.candidate.IsValid() {
 		t.Fatal("unverified address elicited a challenge")
 	}
+	c.retryBudget.Store(int64(3 * interval))
 	c.validatePort(addr(next), ping, now)
+	c.retryBudget.Store(int64(4 * interval))
+	if c.rebind.retry != 3*interval {
+		t.Fatal("changed retry budget of a pending challenge")
+	}
 	challenge := readProof(t, next, pb, tx)
 	if c.remoteUA.Load().AddrPort() != addr(old) {
 		t.Fatal("replayed ping changed port")
@@ -85,6 +96,9 @@ func TestPunchedPortValidation(t *testing.T) {
 	c.validatePort(addr(old), reply, now)
 	c.validatePort(addr(next), reply, now.Add(2*time.Second))
 	c.validatePort(addr(next), ping, now.Add(2*time.Second))
+	if c.rebind.retry != 4*interval {
+		t.Fatal("new challenge ignored updated retry budget")
+	}
 	c.validatePort(addr(next), reply, now.Add(2*time.Second))
 	if count != 0 {
 		t.Fatal("wrong address, expired or stale response changed port")

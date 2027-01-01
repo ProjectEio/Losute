@@ -31,6 +31,8 @@ type IceStatus = {
   RemoteType: string
   Complete: boolean
   SetupMS: number
+  PathMTU?: number
+  ShardBytes?: number
   Gateway: string
   TCPMapping?: string
 }

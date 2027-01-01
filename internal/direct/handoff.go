@@ -36,7 +36,7 @@ func (l *livePath) retire(out <-chan route.Packet, staged route.Packet) {
 // The receiving writer applies its own authenticated transport framing.
 func (p *peer) handoff(pkt route.Packet, now time.Time) {
 	for _, next := range p.Plan.Paths {
-		if p.freeSlots(next.Name) == 0 {
+		if next.Name == pkt.Path || p.freeSlots(next.Name) == 0 {
 			continue
 		}
 		if moved, ok := p.pacer.Reassign(pkt, next, now); ok {

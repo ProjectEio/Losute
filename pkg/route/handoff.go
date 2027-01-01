@@ -5,7 +5,7 @@ import "time"
 // Reassign moves an admitted frame to a live writer. Its shared uplink
 // reservation was already charged. Only the new writer's debt changes.
 func (s *Pacer) Reassign(pkt Packet, next Sample, now time.Time) (Packet, bool) {
-	if !next.Up || next.Stalled || now.After(pkt.Deadline) {
+	if !next.Up || next.Stalled || now.After(pkt.Deadline) || len(pkt.Frame) > header+next.ShardLimit() {
 		return Packet{}, false
 	}
 	i := s.slot(next.Name, now)

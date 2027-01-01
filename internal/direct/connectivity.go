@@ -77,6 +77,7 @@ func (s *Session) installNetwork(snapshot inventory.Snapshot) *network.Plan {
 		s.mappingChanged = time.Time{}
 		for _, p := range s.peers {
 			for _, l := range p.paths {
+				l.mtuEpoch.Add(1)
 				l.tcpObserved = time.Time{}
 				l.tcpMapping = ""
 				if l.out == nil || l.sample.Stalled {
