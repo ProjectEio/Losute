@@ -135,6 +135,9 @@ func (l *livePath) pong(data []byte) {
 	if !l.beats.Pong(seq, now) {
 		return
 	}
+	if udp, ok := l.conn.(*directUDPConn); ok {
+		udp.retryBudget.Store(int64(l.beats.Timeout()))
+	}
 	recovered := !wasUp && l.beats.Sample.Up
 	onTime := late && !l.beats.Sample.Late
 	checked := seq == l.checkSeq

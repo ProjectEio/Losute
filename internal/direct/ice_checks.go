@@ -97,7 +97,7 @@ func (c *pairChecks) exhausted(pairs []ice.CandidatePairStats) bool {
 	}
 	// Base the decision on time actually spent checking each pair. A
 	// burst of requests is not evidence of sustained silence.
-	window := max(firstInspection/2, 2*c.responseBudget)
+	window := max(firstInspection/2, 2*min(c.responseBudget, gatherBudget/2))
 	for _, pair := range pairs {
 		if pair.State == ice.CandidatePairStateFailed {
 			continue
@@ -130,9 +130,6 @@ func (s *Session) checkPairs(p *peer, l *path, n ice.NetworkType, gen int, start
 	for {
 		s.mu.Lock()
 		local, remote := l.local, l.remote
-		if len(p.Plan.Paths) > 0 {
-			checks.responseBudget = p.Plan.Paths[0].ResponseBudget()
-		}
 		obsolete := s.obsolete(l, gen)
 		s.mu.Unlock()
 		if obsolete {
@@ -161,7 +158,7 @@ func (s *Session) checkPairs(p *peer, l *path, n ice.NetworkType, gen int, start
 			return checks.finish("timeout")
 		case <-tick:
 			// A peer can still trickle candidates until both offers complete.
-			if local.Complete && remote.Complete && checks.exhausted(agent.GetCandidatePairsStats()) {
+			if local.Complete && remote.Complete && checks.inspect(s, p) {
 				return checks.finish("exhausted")
 			}
 			inspect.Reset(500 * time.Millisecond)
@@ -174,4 +171,16 @@ func (s *Session) checkPairs(p *peer, l *path, n ice.NetworkType, gen int, start
 			return s.activatePath(p, l, n, gen, start, checks.conn, stats.CurrentRoundTripTime*1000, pair[0], pair[1]), false
 		}
 	}
+}
+
+// Snapshot the current primary at inspection time. A vanished primary
+// must not leave the next generation waiting on a stale delay estimate.
+func (c *pairChecks) inspect(s *Session, p *peer) bool {
+	s.mu.Lock()
+	c.responseBudget = 0
+	if len(p.Plan.Paths) > 0 {
+		c.responseBudget = p.Plan.Paths[0].ResponseBudget()
+	}
+	s.mu.Unlock()
+	return c.exhausted(c.agent.GetCandidatePairsStats())
 }

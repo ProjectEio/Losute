@@ -20,11 +20,14 @@ type Decision struct {
 	CongestionBraked  bool // true if congestion detected (RTT inflation) and FEC growth was capped
 }
 
+// RepairLossFloor is the loss rate below which a non-bursty link needs no repairs.
+const RepairLossFloor = .005
+
 // Decide derives a redundancy layout from the latest measurements.
 // The path controller already smooths loss and queue observations.
 func Decide(st LinkStats) Decision {
 	d := Decision{DataShards: 4}
-	if st.LossRate < .005 && st.MaxBurstLoss == 0 {
+	if st.LossRate < RepairLossFloor && st.MaxBurstLoss == 0 {
 		return d
 	}
 	excess := st.CurrentRTTMs - st.MinRTTMs

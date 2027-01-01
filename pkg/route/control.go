@@ -4,6 +4,8 @@ import (
 	"math"
 	"math/bits"
 	"time"
+
+	"losute/pkg/fec"
 )
 
 const (
@@ -180,7 +182,11 @@ func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
 		base.Rate = min(base.Rate, capBps)
 	}
 	if prev.Up && base.Up {
-		base.Loss = max(base.Loss, prev.Loss*.84)
+		// Expire only the carried loss. Even one real loss below the
+		// repair threshold must still block the noisy-path ramp.
+		if carried := prev.Loss * .84; carried >= fec.RepairLossFloor {
+			base.Loss = max(base.Loss, carried)
+		}
 		base.Queue = max(base.Queue, prev.Queue*.82)
 		base.Jitter = max(base.Jitter, prev.Jitter*.72)
 	}

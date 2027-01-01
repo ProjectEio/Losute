@@ -18,6 +18,7 @@ type directUDPConn struct {
 	conn          net.PacketConn
 	remote        netip.AddrPort
 	remoteUA      atomic.Pointer[net.UDPAddr]
+	retryBudget   atomic.Int64
 	rebind        portValidation
 	pair          cipher.AEAD
 	rxAAD         []byte
@@ -33,8 +34,8 @@ func newDirectUDPConn(conn net.PacketConn, remote netip.AddrPort) *directUDPConn
 	return c
 }
 
-// Owned by the single socket reader. Only the verified destination needs
-// to be shared with the concurrent data writer.
+// Owned by the socket reader. Snapshot the writer's most recent heartbeat
+// timeout once per challenge so later jitter cannot extend a pending proof.
 type portValidation struct {
 	tx, rx      []byte
 	candidate   netip.AddrPort
@@ -72,13 +73,13 @@ func (c *directUDPConn) validatePort(from netip.AddrPort, packet []byte, now tim
 	if plain[0] != wire.Ping || len(plain) < 9+wire.ReportSize || now.Before(v.next) {
 		return
 	}
-	retry := max(2*interval, v.retry)
 	if !pending {
-		v.candidate, v.until = from, now.Add(max(retryBase, 2*retry))
+		v.retry = max(2*interval, time.Duration(c.retryBudget.Load()))
+		v.candidate, v.until = from, now.Add(max(retryBase, 2*v.retry))
 		v.proof[0] = wire.PathChallenge
 		rand.Read(v.proof[1:])
 	}
-	v.next = now.Add(retry)
+	v.next = now.Add(v.retry)
 	_, _ = c.conn.WriteTo(c.pair.Seal(nil, nil, v.proof[:], v.tx), net.UDPAddrFromAddrPort(from))
 }
 
