@@ -146,6 +146,7 @@ test('All four STUN transports distinguish pending, incomplete and missing evide
   ])
   assert.equal(observationLabel({ Pattern: 'pending' }), '观测中')
   assert.equal(observationLabel({ Pattern: 'incomplete' }), '样本不完整')
+  assert.equal(observationLabel({ Pattern: 'irregular' }), '其他端口变化')
   assert.equal(observationLabel({ Pattern: 'sequential', Delta: 2 }), '连续等差 · 步长 +2')
   assert.equal(observationLabel({ Pattern: 'unobserved' }), '无响应')
 })

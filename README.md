@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/public/losute.png" alt="Losute 猫娘头像" width="128" height="128">
+  <img src="web/public/losute.png" alt="Losute" width="128" height="128">
 </p>
 
 <h1 align="center">Losute</h1>
@@ -28,3 +28,6 @@
 
 
 ## Thanks
+
+## 目标
+最大化利用带宽和网络节点实现整个网络高效交换

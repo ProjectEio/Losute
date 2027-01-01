@@ -29,7 +29,7 @@ const patterns: Record<string, string> = {
   sequential: '连续等差',
   alternating: '交替变化',
   incomplete: '样本不完整',
-  irregular: '端口差值不一致',
+  irregular: '其他端口变化',
   'multi-exit': '多出口',
 }
 

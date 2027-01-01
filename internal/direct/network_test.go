@@ -389,20 +389,14 @@ func testLivePayloadBlackhole(t *testing.T, persistent bool) {
 		return p.Plan.Primary == "udp4" && p.Plan.Secondary == "tcp4"
 	})
 	link.outage.Store(true)
+	// Send the first datagram exactly once. A later retry cannot satisfy
+	// this assertion if the standby missed the start of the outage.
+	first := a.datagram(b, false, bytes.Repeat([]byte{4}, 850))
 	start := time.Now()
+	a.device.tx <- first
+	b.expect(t, first)
+	delivered := time.Since(start)
 	packet := a.datagram(b, false, bytes.Repeat([]byte{5}, 850))
-	// Time actual delivery separately from the final primary-path change.
-	received := make(chan time.Time, 1)
-	go func() {
-		select {
-		case got := <-b.device.rx:
-			if bytes.Equal(got, packet) {
-				received <- time.Now()
-			}
-		case <-time.After(5 * time.Second):
-		}
-		close(received)
-	}()
 	// Send real IPv4 datagrams. On the first confirmed stall the selector
 	// must stop using UDP even though the path's pongs are still arriving.
 	for {
@@ -421,11 +415,7 @@ func testLivePayloadBlackhole(t *testing.T, persistent bool) {
 	}
 	elapsed := time.Since(start)
 	a.device.tx <- packet
-	first, ok := <-received
-	if !ok {
-		t.Fatal("backup failed to deliver a IPv4 datagram")
-	}
-	t.Logf("first IPv4 delivery %v, confirmed failover %v", first.Sub(start), elapsed)
+	t.Logf("first IPv4 delivery %v, confirmed failover %v", delivered, elapsed)
 	if err := a.SendMessage("", "via TCP"); err != nil {
 		t.Fatal(err)
 	}
