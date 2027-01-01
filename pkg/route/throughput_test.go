@@ -47,6 +47,9 @@ func TestSinglePacketMatchesDraft(t *testing.T) {
 		name := [...]string{"udp4", "tcp4", "udp6", "tcp6"}[(i/17)%4]
 		p := Plan{Primary: name, K: 1, Paths: []Sample{{Name: name, Rate: float64(7000 + i*173%140000)}}}
 		data := make([]byte, 1+(i*43)%maxWirePayload)
+		if i%3 == 0 {
+			p.Paths[0].Rate *= 100
+		}
 		p.K = (len(data) + maxShardBytes - 1) / maxShardBytes
 		admit := now.Add(time.Duration(i%33) * time.Millisecond)
 		if i%11 == 0 {
@@ -55,8 +58,34 @@ func TestSinglePacketMatchesDraft(t *testing.T) {
 		}
 		got, err := single.singleWriter(&a, &p, now, admit, uint64(i), data)
 		want, expected := regular.schedule(&b, &p, now, admit, uint64(i), data, [maxPaths]int{p.K})
+		if len(want) == 2 && want[1].At.Sub(want[0].At) < time.Millisecond {
+			want[1].At = want[0].At
+		}
 		if (err == nil) != (expected == nil) || single != regular || !reflect.DeepEqual(got, want) {
 			t.Fatalf("different packet or reservation at %d (%v / %v)", i, err, expected)
+		}
+	}
+}
+
+func TestSplitDatagramPacing(t *testing.T) {
+	now := time.Unix(5, 0)
+	data := make([]byte, MaxPayload)
+	for _, tc := range []struct {
+		rate, ceiling float64
+		burst         bool
+	}{
+		{2e6, 0, true}, {2e6, 2e6, false}, {2e5, 0, false},
+	} {
+		var pace Pacer
+		plan := Plan{Primary: "udp4", K: 1, Paths: []Sample{{Name: "udp4", Rate: tc.rate}}, Ceiling: tc.ceiling}
+		first, err := pace.Schedule(plan, now, 1, data)
+		if err != nil || len(first) != 2 || first[0].At.Equal(first[1].At) != tc.burst {
+			t.Fatal("split pacing", tc, err)
+		}
+		next, err := pace.Schedule(plan, now, 2, data)
+		tx := time.Duration(float64(MaxPayload/2+FrameOverhead) * float64(time.Second) / tc.rate)
+		if err != nil || !next[0].At.Equal(now.Add(2*tx)) {
+			t.Fatal("serialization debt lost", tc, err)
 		}
 	}
 }

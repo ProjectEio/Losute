@@ -54,7 +54,7 @@ func TestSaturatedLoopback(t *testing.T) {
 			var times []time.Duration
 			var totals [seconds]int
 			sent := 0
-			for {
+			for count != nil {
 				select {
 				case sent = <-count:
 					count = nil
@@ -69,9 +69,6 @@ func TestSaturatedLoopback(t *testing.T) {
 				case <-t.Context().Done():
 					return
 				}
-				if count == nil {
-					break
-				}
 			}
 			if len(times) == 0 || sent < len(times) {
 				t.Fatal(sent, len(times))
@@ -79,7 +76,6 @@ func TestSaturatedLoopback(t *testing.T) {
 			slices.Sort(times)
 			m := src.remote(dst)
 			t.Logf("payload=%d offered=%d delivered=%d p50=%v p95=%v p99=%v Mbps=%.2f packets_per_second=%v drops=%d", size, sent, len(times), times[len(times)/2], times[(len(times)*95-1)/100], times[(len(times)*99-1)/100], float64(len(times)*size*8)/(seconds*1e6), totals, m.Dropped)
-			t.Logf("feedback %+v", m.Paths)
 		})
 	}
 }

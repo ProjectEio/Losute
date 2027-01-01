@@ -7,12 +7,20 @@ import (
 	"losute/pkg/route"
 )
 
-const writerSlots = 128
+// Reserve a margin for handoffs and resume a batch before the writer
+// empties. Both thresholds are numbers of frames, independent of bitrate.
+const (
+	writerSlots  = 128
+	writerMargin = writerSlots / 8
+	writerBatch  = writerSlots / 4
+	writerPause  = writerSlots - writerMargin
+	writerResume = writerPause - writerBatch
+)
 
 // A slow destination may borrow one refill batch. All queue state belongs
 // to Session.mu. Idle destinations own neither a buffer nor a worker.
 type deviceQueue struct {
-	ring       [writerSlots / 4]deviceFrame
+	ring       [writerBatch]deviceFrame
 	head, size int
 }
 
@@ -98,8 +106,8 @@ func (s *Session) waitForAdmission(d *roomDevice, p *peer, slot byte, ip [4]byte
 	return false
 }
 
-// Leave one batch for transport control and in-flight handoffs. The writer
-// signals when half the queue is free. Pacing is still enforced at send time.
+// Only pause for writer space if all usable transports are busy.
+// The downstream pacer still decides which path can send.
 func (s *Session) admission(dst *peer, now time.Time) (time.Duration, notice) {
 	p := dst
 	if dst.selected.Via != "" {
@@ -110,7 +118,7 @@ func (s *Session) admission(dst *peer, now time.Time) (time.Duration, notice) {
 	if len(p.Plan.Paths) > 0 && p.writable != nil {
 		for i := range p.Plan.Paths {
 			out := p.paths[p.Plan.Paths[i].Name].out
-			if len(out) < cap(out)*3/4 {
+			if len(out) < writerPause {
 				return p.pacer.AdmissionDelay(p.Plan, now), nil
 			}
 		}

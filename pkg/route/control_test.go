@@ -196,3 +196,28 @@ func TestIndependentRepairs(t *testing.T) {
 		t.Fatalf("shared repair destination: %v %v", pkts, err)
 	}
 }
+
+func TestLearnedServiceRate(t *testing.T) {
+	var c Controller
+	base := Sample{Name: "udp4", Up: true, RTT: 40, MinRTT: 40}
+	step := func(rate, queue float64) float64 { return c.Update(base, Report{Delivery: rate, Queue: queue}, 0).Rate }
+	const limit = 50000
+	rate := step(limit, 35)
+	for range 16 {
+		rate = step(min(limit, rate), 0)
+		if rate > 1.25*limit {
+			t.Fatal("rate doubled after draining the queue", rate)
+		}
+	}
+	// One compressed window cannot remove the learned constraint.
+	if rate = step(2*limit, 0); rate > 1.3*limit {
+		t.Fatal("single burst authorized a ramp", rate)
+	}
+	step(limit, 0)
+	for range 16 {
+		rate = step(rate, 0)
+	}
+	if rate < 4*limit {
+		t.Fatal("stale bottleneck after a capacity increase", rate)
+	}
+}

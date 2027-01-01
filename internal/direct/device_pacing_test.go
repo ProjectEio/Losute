@@ -15,7 +15,7 @@ func pacingRoom(ctx context.Context, members int) (*Session, []*peer) {
 	s.ctx = ctx
 	s.lan.device = &roomDevice{ep: vnet.Endpoint{IP: s.lan.prefix}}
 	for _, p := range links {
-		p.paths["udp4"].out = make(chan route.Packet, 128)
+		p.paths["udp4"].out = make(chan route.Packet, writerSlots)
 	}
 	return s, links
 }
@@ -56,6 +56,77 @@ func TestDeviceFairness(t *testing.T) {
 			if len(data) != 970 || data[10] != byte(i) || packet.At.Before(begin.Add(time.Duration(i-1)*16*time.Millisecond)) {
 				t.Fatal("wrong order, payload or serialization time", i, len(data), packet.At.Sub(begin))
 			}
+		}
+	})
+}
+
+func TestDeviceQueueBoundAndLease(t *testing.T) {
+	for _, reason := range []string{"timeout", "removed", "renumbered", "cancelled"} {
+		t.Run(reason, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				s, links := pacingRoom(ctx, 3)
+				p := links[0]
+				p.writable = make(notice, 1)
+				out := p.paths["udp4"].out
+				for range cap(out) {
+					out <- route.Packet{}
+				}
+				wanted := len(deviceQueue{}.ring) + 3
+				for i := range wanted {
+					s.offerPacket(p, byte(i))
+				}
+				synctest.Wait()
+				s.mu.Lock()
+				if p.pending == nil || p.pending.size != len(p.pending.ring) || s.lan.view.AdapterDrops != 3 {
+					s.mu.Unlock()
+					t.Fatal("unbounded queue or unexpected drop count")
+				}
+				switch reason {
+				case "removed":
+					s.lan.bySlot[p.slot] = links[1]
+				case "renumbered":
+					s.lan.prefix[3]--
+				case "cancelled":
+					cancel()
+				}
+				if reason != "timeout" {
+					for len(out) > 0 {
+						<-out
+					}
+					p.writable.send()
+				}
+				s.mu.Unlock()
+				s.workers.Wait()
+				if p.pending != nil || s.lan.view.AdapterDrops != uint64(wanted) || p.Sent > 0 {
+					t.Fatal("deferred data escaped its original queue", p.Sent, s.lan.view.AdapterDrops)
+				}
+			})
+		})
+	}
+}
+
+func TestDeviceWriterBackpressure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, links := pacingRoom(t.Context(), 2)
+		p := links[0]
+		p.writable = make(notice, 1)
+		out := p.paths["udp4"].out
+		for range cap(out) {
+			out <- route.Packet{}
+		}
+		begin := time.Now()
+		go func() {
+			time.Sleep(2 * time.Millisecond)
+			for len(out) > writerResume {
+				<-out
+			}
+			p.writable.send()
+		}()
+		s.offerPacket(p, 1)
+		if time.Since(begin) != 2*time.Millisecond || p.Sent != 1 || p.Dropped != 0 || s.lan.view.AdapterDrops != 0 {
+			t.Fatal("one-to-one device failed to resume on space", time.Since(begin), p.Sent, p.Dropped)
 		}
 	})
 }

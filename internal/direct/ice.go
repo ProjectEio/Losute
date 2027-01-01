@@ -148,7 +148,7 @@ func (l *livePath) sendReady(pkt route.Packet, out <-chan route.Packet, incoming
 	const maxBatch = 8
 	for sent := 1; ; sent++ {
 		backlog := len(out)
-		if backlog == cap(out)/2 {
+		if backlog == writerResume {
 			l.peer.writable.send()
 		}
 		if time.Until(pkt.At) > 0 {

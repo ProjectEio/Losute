@@ -14,7 +14,7 @@ func TestChecksumLengths(t *testing.T) {
 		buf[i] = byte(rng.Uint32())
 	}
 	for offset := range 8 {
-		for n := 0; n <= 1500; n++ {
+		for n := range 1501 {
 			b := buf[offset : offset+n]
 			initial := uint32(17 + n)
 			sum := initial

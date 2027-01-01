@@ -293,3 +293,37 @@ func TestTCPSeqDiagonalIntersectionExhaustive(t *testing.T) {
 		}
 	}
 }
+
+type tcpBatchReader struct {
+	net.Conn
+	data  *bytes.Reader
+	reads int
+}
+
+func (r *tcpBatchReader) Read(dst []byte) (int, error) {
+	r.reads++
+	return r.data.Read(dst)
+}
+
+func TestTCPStreamCoalescedReads(t *testing.T) {
+	var wire []byte
+	for i := range 64 {
+		wire = append(wire, 0, 1, byte(i))
+	}
+	wire = append(wire, 0)
+	reader := &tcpBatchReader{data: bytes.NewReader(wire)}
+	c := tcpStream{Conn: reader}
+	var packet [maxTCPPacket]byte
+	for i := range 64 {
+		n, err := c.Read(packet[:])
+		if n != 1 || err != nil || packet[0] != byte(i) {
+			t.Fatal("unexpected frame", i, n, err)
+		}
+	}
+	if reader.reads != 1 {
+		t.Fatalf("64 coalesced frames required %d reads", reader.reads)
+	}
+	if _, err := c.Read(packet[:]); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal("truncated header", err)
+	}
+}

@@ -31,8 +31,10 @@ func (s *Pacer) singleWriter(batch *Batch, p *Plan, now, admission time.Time, se
 	next := start
 	for j := range packets {
 		send := next
-		if send.After(admission) {
-			// Match the two-shard burst rule, charging both serializations.
+		// For two halves of one unmetered datagram, avoid a second timer
+		// below a millisecond. The next datagram pays the full time for
+		// both shards, even when their send timestamps coincide.
+		if tx < time.Millisecond || send.After(admission) {
 			send = start
 		}
 		packets[j] = Packet{Path: p.Primary, At: send, Deadline: deadline}
