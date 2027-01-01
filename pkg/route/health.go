@@ -98,6 +98,7 @@ func (c *Controller) Feedback(now time.Time, base Sample, f Report, capBps float
 // A missing window may have contained all acknowledgements for a burst.
 // Require new writes before another failure decision. Keep existing cooldowns.
 func (c *Controller) MissingFeedback() {
+	c.delayed = false
 	c.health.first = time.Time{}
 	c.health.writes, c.health.empty = 0, 0
 }

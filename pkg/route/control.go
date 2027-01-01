@@ -130,6 +130,7 @@ type Controller struct {
 	service float64 // observed delivery at a bottleneck, not a negotiated limit
 	limited int
 	loaded  bool
+	delayed bool // last loaded report exceeded the path's jitter allowance
 	recent  [3]float64
 }
 
@@ -145,7 +146,7 @@ func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
 	recovered := base.Up && c.probe.Up && base.RTT+15 < c.probe.RTT*.75 && base.Jitter*2 < c.probe.Jitter
 	if c.rate == 0 || !base.Up || !prev.Up || recovered {
 		c.rate, c.previousQueue, c.limited, c.service = InitialRate, 0, 0, 0
-		c.loaded = false
+		c.loaded, c.delayed = false, false
 		c.recent = [3]float64{}
 		if recovered {
 			f = Report{}
@@ -172,6 +173,7 @@ func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
 		c.adjustRate(&base, prev, f, wasLoaded)
 		c.previousQueue = base.Queue
 	} else {
+		c.delayed = false
 		base.Queue = f.Queue * .45
 	}
 	c.rate = max(2000, c.rate)
@@ -195,13 +197,16 @@ func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
 }
 
 func (c *Controller) adjustRate(base *Sample, prev Sample, f Report, wasLoaded bool) {
-	// On a noisy path, jitter subtraction can hide an entire bottleneck.
-	// Require independent evidence from the round trip and falling delivery
-	// before treating the receiver's raw delay as a queue.
+	// A partial feedback window is normal under load. Hold growth only
+	// when both delay measurements exceed the path's recent variation.
 	confirmed := min(f.Queue, base.RTT-base.MinRTT)
-	noisy := max(base.Jitter, prev.Jitter) >= cleanJitterMS
-	shortfall := noisy && base.MinRTT > 0 && confirmed > 0 && f.Delivery < c.rate && wasLoaded
-	backlogged := shortfall && confirmed > base.Jitter
+	jitter := max(base.Jitter, prev.Jitter)
+	delayed := jitter >= cleanJitterMS && base.MinRTT > 0 && confirmed > jitter &&
+		f.Delivery < c.rate && (wasLoaded || c.delayed)
+	// Within the receiver's jitter allowance require a second report.
+	// An isolated spike must not arm a cooldown or penalize the route.
+	backlogged := delayed && (c.delayed || base.Queue > 0)
+	c.delayed = delayed
 	if backlogged {
 		base.Queue = max(base.Queue, confirmed)
 	}
@@ -211,13 +216,13 @@ func (c *Controller) adjustRate(base *Sample, prev Sample, f Report, wasLoaded b
 	reliable := f.Delivery > 1500 && (base.Jitter < 10 || base.Queue > 35 || backlogged)
 	switch {
 	case pressure && reliable:
-		c.backoff(*base)
+		c.backoff(*base, backlogged)
 		if base.Jitter < 10 && base.Loss == 0 {
 			c.service = max(f.Delivery, c.recent[1], c.recent[2])
 		}
 		c.limited = 10
-	case shortfall:
-		// Don't raise the rate while a fresh queue could still be jitter.
+	case delayed:
+		// Wait for confirmation without reducing the rate.
 	case f.Delivery > .80*c.rate && base.Queue < 6:
 		c.rate += max(100, c.rate*c.growth(*base, prev, f, wasLoaded))
 	case base.Queue < 4 && c.limited == 0 && c.rate < InitialRate:
@@ -263,9 +268,9 @@ func (c *Controller) growth(v, prev Sample, f Report, wasLoaded bool) float64 {
 
 // Use the last three reports to avoid treating the packet count in a
 // single feedback window as an exact measurement of a bottleneck.
-func (c *Controller) backoff(v Sample) {
+func (c *Controller) backoff(v Sample, backlogged bool) {
 	growing := v.Queue > c.previousQueue+5
-	stuck := v.Queue > 20 && v.Queue >= c.previousQueue && v.Jitter < 8
+	stuck := v.Queue > 20 && v.Queue >= c.previousQueue && (v.Jitter < 8 || backlogged)
 	if c.limited > 0 && !growing && !stuck {
 		return // A draining path sees less traffic after offloading.
 	}

@@ -1,6 +1,7 @@
 package route
 
 import (
+	"math/rand/v2"
 	"testing"
 	"time"
 )
@@ -57,6 +58,57 @@ func TestNoisyPathBottleneck(t *testing.T) {
 				t.Fatal("slow startup or sustained overshoot")
 			}
 		}
+	}
+}
+
+// Simulate realistic cellular wireless variation where RTT and one-way transit
+// fluctuate slightly above their floor even with zero bottleneck backlog, and
+// per-window delivery can sit slightly below the pacing ceiling.
+func TestNoisyPathWirelessJitter(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		jitter   float64
+		noiseMS  float64
+		eff      float64
+		capMbps  float64
+		wantMbps float64
+	}{
+		{"mild-5ms-exact", 15, 5, 1.00, 50, 35},
+		{"mild-5ms-95pct", 15, 5, .95, 50, 35},
+		{"mild-3ms-90pct", 10, 3, .90, 25, 20},
+		{"cellular-12ms-95pct", 15, 12, .95, 50, 30},
+		{"cellular-20ms-92pct", 20, 20, .92, 50, 25},
+		{"cellular-bottleneck-4Mbps", 15, 12, .95, 4, 3.0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var c Controller
+			rng := rand.New(rand.NewPCG(42, 99))
+			capBps := tc.capMbps * 1e6 / 8
+			rate, backlog, peakQ := InitialRate, 0.0, 0.0
+			var delivered float64
+			var measured time.Duration
+			for at := ReportInterval; at <= 10*time.Second; at += ReportInterval {
+				backlog += rate * tc.eff * ReportInterval.Seconds()
+				sent := min(backlog, capBps*ReportInterval.Seconds())
+				backlog -= sent
+				if at > 8*time.Second {
+					delivered += sent
+					measured += ReportInterval
+				}
+				realQ := 1000 * backlog / capBps
+				peakQ = max(peakQ, realQ)
+				rttNoise := rng.Float64() * tc.noiseMS
+				qNoise := rng.Float64() * tc.noiseMS * .6
+				v := Sample{Up: true, Name: "udp4", MinRTT: 18, RTT: 18 + realQ + rttNoise, Jitter: tc.jitter}
+				f := Report{Delivery: sent / ReportInterval.Seconds(), Queue: realQ + qNoise, Jitter: tc.jitter}
+				rate = c.Update(v, f, 0).Rate
+			}
+			gotMbps := delivered * 8 / measured.Seconds() / 1e6
+			t.Logf("delivered=%.2f Mbps pacing=%.2f Mbps peakRealQ=%.1fms", gotMbps, rate*8/1e6, peakQ)
+			if gotMbps < tc.wantMbps || rate*8/1e6 < tc.wantMbps || peakQ > 2*float64(MaxQueue.Milliseconds()) {
+				t.Fatalf("delivered=%.2f Mbps, want >= %.1f, peakRealQ=%.1fms", gotMbps, tc.wantMbps, peakQ)
+			}
+		})
 	}
 }
 

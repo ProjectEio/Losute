@@ -257,3 +257,31 @@ func TestMemberRoutingBehindNAT(t *testing.T) {
 		t.Fatal("endpoint used as own relay")
 	}
 }
+
+func TestJitteredHighBandwidthRamp(t *testing.T) {
+	c := DefaultConfig()
+	c.Scenario = "clean"
+	c.NAT = [4]NATType{NATFullCone, NATFullCone, NATFullCone, NATFullCone}
+	c.IPv6 = [4]bool{false, false, false, false}
+	c.Multi = false
+	c.FEC = false
+	c.Relay = false
+	c.Jitter = 15
+	c.Bandwidth = 20000 // 20 Mbps single UDP4 path
+	c.Load = 2000       // ~6.5 Mbps offered per edge (~808 KB/s > InitialRate 64 KB/s)
+	lab, err := NewLab(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 12 {
+		lab.Step()
+	}
+	e := lab.Edges[0]
+	last := e.History[len(e.History)-1]
+	rateMbps := e.Samples[1].Rate * 8 / 1e6
+	t.Logf("jitter=%dms bw=%dkbps load=%d/s: last received=%d/%d dropped=%d rate=%.2f Mbps P95=%.1fms",
+		c.Jitter, c.Bandwidth, c.Load, last.Received, last.Sent, last.Dropped, rateMbps, last.P95)
+	if last.Received*100 < last.Sent*85 || rateMbps < 5.0 {
+		t.Fatalf("wireless jitter stalled high-bandwidth ramp: received=%d/%d rate=%.2f Mbps", last.Received, last.Sent, rateMbps)
+	}
+}
