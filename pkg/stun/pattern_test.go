@@ -10,6 +10,20 @@ import (
 	"time"
 )
 
+func TestRepeatedServerAliasPreservesQueryOrder(t *testing.T) {
+	first := netip.MustParseAddrPort("192.0.2.1:3478")
+	second := netip.MustParseAddrPort("192.0.2.2:3478")
+	alias := netip.MustParseAddrPort("[::ffff:192.0.2.1]:3478")
+	bindings := Bindings{
+		first:  netip.MustParseAddrPort("198.51.100.1:4000"),
+		second: netip.MustParseAddrPort("198.51.100.1:4001"),
+	}
+	view, latest := bindings.Analyze([]netip.AddrPort{alias, second, first}, nil)
+	if view.Samples != 2 || view.Replies != 2 || latest != bindings[second] {
+		t.Fatal(view, latest)
+	}
+}
+
 func TestOrderedPatterns(t *testing.T) {
 	for _, tc := range []struct {
 		label string

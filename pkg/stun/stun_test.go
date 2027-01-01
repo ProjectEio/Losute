@@ -97,6 +97,10 @@ func TestObservationMatchesSenderAndTransaction(t *testing.T) {
 	if err != nil || len(results) != 1 || results[dst].Port() != 6003 {
 		t.Fatal(results, err)
 	}
+	view, latest := results.Analyze([]netip.AddrPort{alias}, nil)
+	if view.Pattern != "single" || latest != results[dst] {
+		t.Fatal("mapped server disappeared during analysis", view, latest)
+	}
 }
 
 func TestMappedAddressAfterPadding(t *testing.T) {

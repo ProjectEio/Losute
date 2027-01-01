@@ -39,7 +39,7 @@ func Observe(ctx context.Context, conn net.PacketConn, servers []netip.AddrPort,
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		dst := netip.AddrPortFrom(server.Addr().Unmap(), server.Port())
+		dst := serverEndpoint(server)
 		if _, sent := pending[dst]; sent || !dst.IsValid() || dst.Addr().Is6() != ipv6 || dst.Port() == 0 {
 			continue
 		}
@@ -67,12 +67,17 @@ func Observe(ctx context.Context, conn net.PacketConn, servers []netip.AddrPort,
 	return out, nil
 }
 
+// Use one endpoint key for requests, incoming replies and ordered analysis.
+func serverEndpoint(server netip.AddrPort) netip.AddrPort {
+	return netip.AddrPortFrom(server.Addr().Unmap(), server.Port())
+}
+
 type transactions map[netip.AddrPort][12]byte
 
 // A well-formed reply is only evidence for the endpoint and transaction
 // that received the request. Ignore late, duplicate and unrelated packets.
 func (pending transactions) accept(out Bindings, from netip.AddrPort, packet []byte, ipv6 bool) {
-	src := netip.AddrPortFrom(from.Addr().Unmap(), from.Port())
+	src := serverEndpoint(from)
 	expected, ok := pending[src]
 	if !ok {
 		return

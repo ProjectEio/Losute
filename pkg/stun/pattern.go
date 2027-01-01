@@ -18,11 +18,13 @@ type MappingView struct {
 func (b Bindings) Analyze(servers []netip.AddrPort, previous Bindings) (MappingView, netip.AddrPort) {
 	var v MappingView
 	var latest netip.AddrPort
+	counted := make(map[netip.AddrPort]bool, len(b))
 	seen := make(map[netip.Addr]bool, len(b))
 	exits := make(map[netip.Addr]bool, len(b))
 	ports := make([]int, 0, len(b))
 	missing, variable := false, false
-	for _, dst := range servers {
+	for _, server := range servers {
+		dst := serverEndpoint(server)
 		mapped, ok := b[dst]
 		if !ok {
 			if len(ports) != 0 && !seen[dst.Addr()] {
@@ -30,6 +32,12 @@ func (b Bindings) Analyze(servers []netip.AddrPort, previous Bindings) (MappingV
 			}
 			continue
 		}
+		// Observe sends one request per endpoint. An alias later in the
+		// list must not displace a newer reply from a different server.
+		if counted[dst] {
+			continue
+		}
+		counted[dst] = true
 		if old, ok := previous[dst]; ok && old != mapped {
 			v.Changes = 1
 		}
