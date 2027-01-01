@@ -23,32 +23,15 @@ export function NetworkHome({
 }) {
   const { busy, actions } = useControls()
   const [dialog, show] = useState<'invite' | 'settings' | 'leave' | null>(null)
-  const [reconnecting, setReconnecting] = useState(false)
   const [query, search] = useState('')
   const peers = room.Peers
   const members = matching(peers, query)
   const { total, active } = memberCounts(room)
   useAndroidBack(visible && !!query, () => search(''), 3)
-  async function refreshLinks() {
-    if (busy || reconnecting) return
-    setReconnecting(true)
-    try {
-      await actions.reconnect()
-    } finally {
-      setReconnecting(false)
-    }
-  }
   return (
     <>
       <Title title="我的网络">
-        <button
-          aria-label="刷新连接"
-          className="icon"
-          disabled={busy || reconnecting}
-          onClick={() => void refreshLinks()}
-        >
-          <RefreshCw className={reconnecting ? 'mBusy' : ''} />
-        </button>
+        <RefreshButton />
         <button aria-label="网络设置" className="icon" onClick={() => show('settings')}>
           <SlidersHorizontal />
         </button>
@@ -96,5 +79,25 @@ export function NetworkHome({
         <Confirm title="离开网络？" label="离开网络" close={() => show(null)} accept={actions.leave} />
       )}
     </>
+  )
+}
+
+function RefreshButton() {
+  const { busy, actions } = useControls()
+  const [reconnecting, setReconnecting] = useState(false)
+  const disabled = busy || reconnecting
+  async function refreshLinks() {
+    if (disabled) return
+    setReconnecting(true)
+    try {
+      await actions.reconnect()
+    } finally {
+      setReconnecting(false)
+    }
+  }
+  return (
+    <button aria-label="刷新连接" className="icon" disabled={disabled} onClick={() => void refreshLinks()}>
+      <RefreshCw className={reconnecting ? 'mBusy' : ''} />
+    </button>
   )
 }

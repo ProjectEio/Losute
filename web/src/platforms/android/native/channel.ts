@@ -29,7 +29,10 @@ function receive({ data }: MessageEvent<unknown>) {
   if (data === 'back') return stack.back()
   if (data === 'ime-open' || data === 'ime-closed') return onKeyboard(data === 'ime-open')
   if (data.startsWith('insets:')) return onInsets(data.slice(7))
-  if (!data.startsWith('{')) return
+  if (data.startsWith('{')) receiveReply(data)
+}
+
+function receiveReply(data: string) {
   try {
     const { id, value } = JSON.parse(data)
     if (Number.isInteger(id)) waiting.get(id)?.(typeof value === 'string' ? value : undefined)

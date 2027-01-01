@@ -21,6 +21,7 @@ export default function AndroidApp({ children }: { children: ReactNode }) {
     dismissWarning,
   } = useControls()
   const { stage, page, jump, inspect, peer, target, select, unread, read } = useNavigation(room, clearError)
+  const homeVisible = page === 'home' && !peer
   // Keep lobby and chat mounted across tabs so their forms and scroll
   // positions survive. App remounts the whole shell on room changes.
   return (
@@ -28,12 +29,8 @@ export default function AndroidApp({ children }: { children: ReactNode }) {
       <div className="androidApp">
         <StatusLine message={warning} clear={dismissWarning} />
         <div ref={stage} className="mStage">
-          <section className="mScroll mHome" hidden={page !== 'home' || !!peer} aria-label="组网">
-            {room ? (
-              <NetworkHome room={room} inspect={inspect} visible={page === 'home' && !peer} />
-            ) : (
-              <Lobby />
-            )}
+          <section className="mScroll mHome" hidden={!homeVisible} aria-label="组网">
+            {room ? <NetworkHome room={room} inspect={inspect} visible={homeVisible} /> : <Lobby />}
           </section>
           {peer && room && (
             <PeerDetails
