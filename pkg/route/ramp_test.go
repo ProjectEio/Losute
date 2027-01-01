@@ -174,3 +174,40 @@ func TestHistoricalLossStopsRedundantShards(t *testing.T) {
 		t.Fatalf("historical loss %g still adds redundancy", current.Loss)
 	}
 }
+
+func TestFlowletAffinityAndOverflow(t *testing.T) {
+	now := time.Unix(100, 0)
+	primary := Sample{Name: "udp4", Up: true, RTT: 25, MinRTT: 20, Jitter: 10, Rate: 4e6, ShardBytes: 1414}
+	secondary := Sample{Name: "udp6", Up: true, RTT: 28, MinRTT: 22, Jitter: 10, Rate: 4e6, ShardBytes: 1414}
+	tcpSec := Sample{Name: "tcp4", Up: true, RTT: 30, MinRTT: 25, Jitter: 10, Rate: 2e6, ShardBytes: MaxPayload}
+	payload := make([]byte, 1200)
+
+	// 1. A single flow under primary capacity stays strictly on primary (0 OOO).
+	var pacer Pacer
+	p := Plan{Primary: "udp4", Secondary: "udp6", K: 1, Paths: []Sample{primary, secondary}, Flow: 0x1234}
+	for seq := uint64(1); seq <= 40; seq++ {
+		pkts, err := pacer.Schedule(p, now, seq, payload)
+		if err != nil || len(pkts) != 1 || pkts[0].Path != "udp4" {
+			t.Fatalf("seq %d flipped path unexpectedly: %+v err=%v", seq, pkts, err)
+		}
+		now = now.Add(time.Millisecond)
+	}
+
+	// 2. When primary is heavily queued (> sticky margin), overflow cleanly uses fast UDP secondary.
+	pacer.paths[0] = reservation{name: "udp4", next: now.Add(22 * time.Millisecond)}
+	pkts, err := pacer.Schedule(p, now, 41, payload)
+	if err != nil || len(pkts) != 1 || pkts[0].Path != "udp6" {
+		t.Fatalf("saturated primary did not overflow to fast secondary: %+v err=%v", pkts, err)
+	}
+
+	// 3. A new flow with a TCP secondary starts on idle primary and stays there.
+	var pacer2 Pacer
+	pTCP := Plan{Primary: "udp4", Secondary: "tcp4", K: 1, Paths: []Sample{primary, tcpSec}, Flow: 0x5678}
+	for seq := uint64(1); seq <= 20; seq++ {
+		pkts, err := pacer2.Schedule(pTCP, now, seq, payload)
+		if err != nil || len(pkts) != 1 || pkts[0].Path != "udp4" {
+			t.Fatalf("seq %d spilled onto TCP secondary: %+v err=%v", seq, pkts, err)
+		}
+		now = now.Add(time.Millisecond)
+	}
+}

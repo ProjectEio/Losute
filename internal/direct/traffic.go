@@ -1,11 +1,29 @@
 package direct
 
 import (
+	"encoding/binary"
 	"errors"
 	"time"
 
 	"losute/pkg/route"
 )
+
+// flowKey derives a non-zero 32-bit flow identifier from an appSegment
+// (protocol + src/dst ports) so Pacer can preserve per-flow packet order
+// across multipath transports without heap allocations.
+func flowKey(data []byte) uint32 {
+	if len(data) < 6 || data[0] != appSegment {
+		return 0
+	}
+	h := uint32(data[1])*2654435761 ^ binary.BigEndian.Uint32(data[2:6])
+	h ^= h >> 16
+	h *= 0x7feb352d
+	h ^= h >> 15
+	if h == 0 {
+		h = 1
+	}
+	return h
+}
 
 const idleAfter = 6 * interval
 
@@ -67,6 +85,9 @@ func (s *Session) sendDirect(p *peer, data []byte, forwarding bool) error {
 	// Only this producer can enqueue while Session.mu is held. Consumers
 	// can free more slots. Saturated writers are skipped before admission.
 	plan := s.guard.Apply(now, p.Plan)
+	if !forwarding {
+		plan.Flow = flowKey(data)
+	}
 	// After an idle interval, heartbeats alone cannot establish that a
 	// payload will pass. Protect the first packet without changing the plan.
 	if !forwarding && now.Sub(p.lastSend) >= idleAfter {

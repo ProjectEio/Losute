@@ -24,8 +24,18 @@ type reservation struct {
 	name string
 	next time.Time
 }
+
+type flowlet struct {
+	flow uint32
+	path string
+	last time.Time
+}
+
+const flowletSlots = 64
+
 type Pacer struct {
 	paths        [maxPaths]reservation
+	flows        [flowletSlots]flowlet
 	global       time.Time
 	lastCap      float64
 	demand       float64

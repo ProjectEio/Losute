@@ -5,9 +5,15 @@ import (
 	"math/bits"
 )
 
+const seenBits = 2048
+
 // Decoder holds a fixed reorder/replay window. Caller serializes Push per sender.
+// Single-shard packets use the wide 2048-packet seen bitset so multipath delay
+// skew does not evict valid slow-path frames, while multi-shard FEC groups use
+// the 256-slot reassembly window.
 type Decoder struct {
 	latest uint64
+	seen   [seenBits / 64]uint64
 	window [256]block
 }
 
@@ -17,6 +23,39 @@ type block struct {
 	buf  []byte
 	have uint16
 	done bool
+}
+
+func (d *Decoder) isSeen(seq uint64) bool {
+	if seq > d.latest {
+		return false
+	}
+	if d.latest-seq >= seenBits {
+		return true
+	}
+	idx := seq % seenBits
+	return d.seen[idx>>6]&(1<<(idx&63)) != 0
+}
+
+func (d *Decoder) advance(seq uint64) {
+	if seq <= d.latest {
+		return
+	}
+	gap := seq - d.latest
+	if gap >= seenBits {
+		clear(d.seen[:])
+	} else {
+		for s := d.latest + 1; s <= seq; s++ {
+			idx := s % seenBits
+			d.seen[idx>>6] &^= 1 << (idx & 63)
+		}
+	}
+	d.latest = seq
+}
+
+func (d *Decoder) markSeen(seq uint64) {
+	d.advance(seq)
+	idx := seq % seenBits
+	d.seen[idx>>6] |= 1 << (idx & 63)
 }
 
 // Push consumes a frame and returns a complete datagram at most once.
@@ -38,23 +77,38 @@ func (d *Decoder) Push(frame []byte) ([]byte, int) {
 	if seq == 0 || !layout.valid() || index >= layout.k+layout.m || len(shard) != layout.width() {
 		return nil, 0
 	}
+	if seq < d.latest && d.latest-seq >= seenBits {
+		return nil, 0
+	}
+	if d.isSeen(seq) {
+		return nil, 0
+	}
+	b := &d.window[seq%uint64(len(d.window))]
+	if layout.k == 1 && layout.m <= 1 {
+		// Reject a conflicting single-shard frame if a multi-shard block for
+		// the same sequence is still being reassembled.
+		if b.seq == seq && !b.done {
+			return nil, 0
+		}
+		d.markSeen(seq)
+		return shard, index
+	}
 	if seq < d.latest && d.latest-seq >= uint64(len(d.window)) {
 		return nil, 0
 	}
-	d.latest = max(seq, d.latest)
-	b := &d.window[seq%uint64(len(d.window))]
+	d.advance(seq)
 	if b.seq == seq {
 		if b.done || b.shardLayout != layout || b.have&(1<<index) != 0 {
 			return nil, 0
 		}
-	} else if layout.k == 1 && layout.m <= 1 {
-		// A single data shard and its optional copy are already complete.
-		*b = block{seq: seq, done: true}
-		return shard, index
 	} else {
 		b.start(seq, layout, len(shard))
 	}
-	return b.add(index, shard)
+	out, missing := b.add(index, shard)
+	if out != nil {
+		d.markSeen(seq)
+	}
+	return out, missing
 }
 
 func (b *block) start(seq uint64, layout shardLayout, width int) {

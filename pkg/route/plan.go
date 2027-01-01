@@ -48,6 +48,7 @@ type Plan struct {
 	Cautious           bool     // reduce repair frequency during RTT inflation
 	Paths              []Sample `json:"-"`
 	Ceiling            float64  `json:"-"` // aggregate peer budget, bytes/s
+	Flow               uint32   `json:"-"` // optional 5-tuple flow hash for in-order affinity
 }
 
 type Selector struct {
