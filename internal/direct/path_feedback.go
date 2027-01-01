@@ -2,6 +2,7 @@ package direct
 
 import (
 	"encoding/binary"
+	"losute/internal/direct/wire"
 	"time"
 
 	"losute/pkg/route"
@@ -25,11 +26,11 @@ func (l *livePath) heartbeat() error {
 		}
 	}
 
-	b := binary.BigEndian.AppendUint64(append(l.packet[:0], kindPing), seq)
+	b := binary.BigEndian.AppendUint64(append(l.packet[:0], wire.Ping), seq)
 	report := l.receiver.Snapshot(now)
 	s.mu.Lock()
 	s.refreshPressure(now)
-	b = appendReport(b, report)
+	b = wire.AppendReport(b, report)
 	b = s.appendLinks(b, p, now)
 	book := s.book
 	active := p.Plan.Primary == l.network
@@ -38,7 +39,7 @@ func (l *livePath) heartbeat() error {
 	s.mu.Unlock()
 
 	// Keep feedback ahead of bulk profile updates on the writer.
-	l.packet = padPing(b, frameBytes)
+	l.packet = wire.PadPing(b, frameBytes)
 	if err := l.write(l.packet); err != nil {
 		return err
 	}
@@ -90,7 +91,7 @@ func (l *livePath) update(at time.Time, sample route.Sample) {
 }
 
 func (l *livePath) feedback(data []byte) error {
-	links := pingAnnouncement(data)
+	links := wire.PingAnnouncement(data)
 	if len(links) == 0 {
 		return nil
 	}
@@ -102,14 +103,14 @@ func (l *livePath) feedback(data []byte) error {
 		l.controller.MissingFeedback()
 	}
 	l.lastReport = seq
-	feedback := decodeReport(data[9:])
+	feedback := wire.DecodeReport(data[9:])
 	now := time.Now()
 	sample := l.controller.Feedback(now, l.beats.Sample, feedback, 0)
 	l.room.mu.Lock()
 	l.room.readLinks(l.peer, links, now)
 	l.update(now, sample)
 	l.room.mu.Unlock()
-	data[0] = kindPong
+	data[0] = wire.Pong
 	return l.write(data[:9])
 }
 

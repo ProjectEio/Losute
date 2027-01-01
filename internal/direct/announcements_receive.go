@@ -1,6 +1,7 @@
 package direct
 
 import (
+	"losute/internal/direct/wire"
 	"time"
 
 	"losute/pkg/route"
@@ -27,16 +28,16 @@ func (a *announcement) current(now time.Time) bool {
 // An announcement can overtake the table it references on another path.
 // Only the newest announcement updates liveness and requests a full reply.
 func (s *Session) readLinks(p *peer, frame []byte, now time.Time) {
-	update, ok := decodeLinks(frame)
+	update, ok := wire.DecodeLinks(frame)
 	if !ok {
 		return
 	}
 	a := &p.advert
-	if update.seq > a.seq {
+	if update.Seq > a.seq {
 		if !a.current(now) {
 			s.routes.pending = true
 		}
-		if update.refresh {
+		if update.Refresh {
 			p.fullAt = time.Time{}
 		}
 		a.observe(update, now)
@@ -47,14 +48,14 @@ func (s *Session) readLinks(p *peer, frame []byte, now time.Time) {
 	}
 }
 
-func (a *announcement) observe(update linkUpdate, now time.Time) {
-	a.seq, a.at = update.seq, now
-	if update.kind != retainFlag {
-		a.expected = update.seq
+func (a *announcement) observe(update wire.LinkUpdate, now time.Time) {
+	a.seq, a.at = update.Seq, now
+	if update.Kind != wire.RetainTable {
+		a.expected = update.Seq
 		return
 	}
-	a.expected = update.base
-	if a.matches(update.base, now) {
+	a.expected = update.Base
+	if a.matches(update.Base, now) {
 		a.tableAt = now
 	} else {
 		a.refresh = true
@@ -63,21 +64,21 @@ func (a *announcement) observe(update linkUpdate, now time.Time) {
 
 // applyTable reports whether the expanded paths must be rebuilt. A valid
 // duplicate snapshot advances the revision without invalidating the cache.
-func (a *announcement) applyTable(update linkUpdate, now time.Time) bool {
-	if update.seq != a.expected || update.seq <= a.tableSeq {
+func (a *announcement) applyTable(update wire.LinkUpdate, now time.Time) bool {
+	if update.Seq != a.expected || update.Seq <= a.tableSeq {
 		return false
 	}
 	var changed bool
-	switch update.kind {
-	case compactFlag:
+	switch update.Kind {
+	case wire.FullTable:
 		var tree route.Tree
-		if !tree.Decode(update.payload) {
+		if !tree.Decode(update.Payload) {
 			a.refresh = true
 			return false
 		}
 		changed = a.replaceTable(&tree, now)
-	case deltaFlag:
-		if !a.matches(update.base, now) || !a.tree.ApplyDelta(update.payload) {
+	case wire.TableDelta:
+		if !a.matches(update.Base, now) || !a.tree.ApplyDelta(update.Payload) {
 			a.refresh = true
 			return false
 		}
@@ -85,7 +86,7 @@ func (a *announcement) applyTable(update linkUpdate, now time.Time) bool {
 	default:
 		return false // References carry no table data.
 	}
-	a.tableAt, a.tableSeq, a.refresh = now, update.seq, false
+	a.tableAt, a.tableSeq, a.refresh = now, update.Seq, false
 	return changed
 }
 

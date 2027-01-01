@@ -2,6 +2,7 @@ package direct
 
 import (
 	"encoding/binary"
+	"losute/internal/direct/wire"
 	"testing"
 	"time"
 
@@ -70,8 +71,8 @@ func TestRelayBounds(t *testing.T) {
 	s := Session{}
 	p := &peer{}
 	a := &p.advert
-	s.readLinks(p, binary.BigEndian.AppendUint64([]byte{0, 0, 0, 0, 0, 0, 0, 2, retainFlag}, 1), now)
-	s.readLinks(p, binary.BigEndian.AppendUint64([]byte{0, 0, 0, 0, 0, 0, 0, 1, retainFlag}, 2), now.Add(time.Second))
+	s.readLinks(p, binary.BigEndian.AppendUint64([]byte{0, 0, 0, 0, 0, 0, 0, 2, wire.RetainTable}, 1), now)
+	s.readLinks(p, binary.BigEndian.AppendUint64([]byte{0, 0, 0, 0, 0, 0, 0, 1, wire.RetainTable}, 2), now.Add(time.Second))
 	if a.seq != 2 || a.at != now || a.expected != 1 {
 		t.Fatal("stale advertisement")
 	}

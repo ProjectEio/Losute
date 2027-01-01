@@ -1,4 +1,4 @@
-package direct
+package wire
 
 import (
 	"encoding/binary"
@@ -7,18 +7,18 @@ import (
 	"losute/pkg/route"
 )
 
-// Receive feedback, piggybacked on authenticated direct probes.
+// Receive feedback, piggybacked on authenticated heartbeats.
 // Rates are bytes/s. Queue/jitter are tenths of a millisecond.
-const reportSize = 12
+const ReportSize = 12
 
-func appendReport(b []byte, f route.Report) []byte {
+func AppendReport(b []byte, f route.Report) []byte {
 	b = binary.BigEndian.AppendUint32(b, uint32(min(math.MaxUint32, max(0, f.Delivery))))
 	b = binary.BigEndian.AppendUint16(b, uint16(min(65535, f.Queue*10)))
 	b = binary.BigEndian.AppendUint16(b, uint16(min(65535, f.Jitter*10)))
 	b = binary.BigEndian.AppendUint16(b, uint16(f.Loss*65535))
 	return append(b, byte(f.Burst), byte(min(255, f.Reordered)))
 }
-func decodeReport(b []byte) route.Report {
+func DecodeReport(b []byte) route.Report {
 	return route.Report{
 		Delivery: float64(binary.BigEndian.Uint32(b)),
 		Queue:    float64(binary.BigEndian.Uint16(b[4:])) / 10,

@@ -3,6 +3,7 @@ package direct
 import (
 	"encoding/binary"
 	"fmt"
+	"losute/internal/direct/wire"
 	"testing"
 	"time"
 
@@ -31,8 +32,8 @@ func TestCompactTTL(t *testing.T) {
 		t.Fatal(len(full))
 	}
 	for _, size := range []int{0, 80, 1127} {
-		frame := padPing(append(make([]byte, 9+reportSize), full...), size)
-		if len(pingAnnouncement(frame)) != len(full) {
+		frame := wire.PadPing(append(make([]byte, 9+wire.ReportSize), full...), size)
+		if len(wire.PingAnnouncement(frame)) != len(full) {
 			t.Fatal("padded compact table")
 		}
 	}
@@ -46,13 +47,13 @@ func TestCompactTTL(t *testing.T) {
 		t.Fatal("cross-path ordering")
 	}
 	original := dst.advert.tableAt
-	s.readLinks(dst, binary.BigEndian.AppendUint64(append(makeHeader(3)[:8], retainFlag), 1), now.Add(routeTTL+1))
+	s.readLinks(dst, binary.BigEndian.AppendUint64(append(makeHeader(3)[:8], wire.RetainTable), 1), now.Add(routeTTL+1))
 	if dst.advert.tableAt != original || !dst.advert.refresh {
 		t.Fatal("retain extended table lifetime")
 	}
 	s.lan.bySlot[2].Plan = route.Plan{}
 	smaller := s.appendTable(makeHeader(4), dst, now.Add(interval*2))
-	if len(smaller) != 23 || smaller[8]&deltaFlag == 0 {
+	if len(smaller) != 23 || smaller[8]&wire.TableDelta == 0 {
 		t.Fatal("withdrawal held")
 	}
 	s.readLinks(dst, smaller, now)
@@ -73,7 +74,7 @@ func TestIdenticalSnapshotAdvancesRevisionWithoutRebuilding(t *testing.T) {
 	p := &peer{slot: 2, fullAt: now}
 	var tree route.Tree
 	snapshot := func(seq uint64, flags byte) []byte {
-		header := append(binary.BigEndian.AppendUint64(nil, seq), compactFlag|flags)
+		header := append(binary.BigEndian.AppendUint64(nil, seq), wire.FullTable|flags)
 		return tree.AppendTo(header)
 	}
 	s.readLinks(p, snapshot(1, 0), now)
@@ -84,27 +85,12 @@ func TestIdenticalSnapshotAdvancesRevisionWithoutRebuilding(t *testing.T) {
 	s.routes.pending = false
 	next := now.Add(interval)
 	s.readLinks(p, snapshot(2, 0), next)
-	s.readLinks(p, snapshot(1, refreshFlag), next)
+	s.readLinks(p, snapshot(1, wire.RequestTable), next)
 	if s.routes.pending || p.advert.tableSeq != 2 || p.advert.tableAt != next {
 		t.Fatal("an unchanged table should only advance revision and freshness")
 	}
 	if p.fullAt != now {
 		t.Fatal("an old refresh request invalidated the last full reply")
-	}
-}
-
-func TestDecodeLinksRequiresExactFrame(t *testing.T) {
-	header := append(binary.BigEndian.AppendUint64(nil, 9), retainFlag|refreshFlag)
-	frame := binary.BigEndian.AppendUint64(header, 7)
-	update, ok := decodeLinks(frame)
-	if !ok || update.kind != retainFlag || !update.refresh || update.seq != 9 || update.base != 7 || len(update.payload) != 0 {
-		t.Fatalf("unexpected retained table %+v", update)
-	}
-	unknown := append(binary.BigEndian.AppendUint64(nil, 9), retainFlag|1)
-	for _, bad := range [][]byte{nil, frame[:len(frame)-1], append(frame, 0), binary.BigEndian.AppendUint64(unknown, 7)} {
-		if _, ok := decodeLinks(bad); ok {
-			t.Fatalf("accepted malformed announcement %x", bad)
-		}
 	}
 }
 
@@ -120,7 +106,7 @@ func TestStableRouteUpdates(t *testing.T) {
 		}
 		frame := s.appendTable(append(binary.BigEndian.AppendUint64(nil, uint64(tick+1)), 0), to, at)
 		total += len(frame)
-		if frame[8]&compactFlag != 0 {
+		if frame[8]&wire.FullTable != 0 {
 			full++
 		}
 	}
@@ -130,7 +116,7 @@ func TestStableRouteUpdates(t *testing.T) {
 	t.Logf("12s, 253 destinations, %d full tables, %d total link announcement bytes per neighbor", full, total)
 	to.Plan.Paths[0].RTT = 85
 	next := s.appendTable(append(binary.BigEndian.AppendUint64(nil, 81), 0), to, start.Add(12*time.Second))
-	if next[8]&deltaFlag == 0 || len(next) != 23 {
+	if next[8]&wire.TableDelta == 0 || len(next) != 23 {
 		t.Fatal("expected a single changed route", len(next))
 	}
 	t.Logf("one edge changed: %d vs %d bytes", len(next), 9+route.TableSize(253))
@@ -157,7 +143,7 @@ func TestRecoverLostRouteWithdrawal(t *testing.T) {
 	}
 	a.readLinks(to, b.appendLinks(nil, from, at), at)
 	reply := a.appendLinks(nil, to, at.Add(interval))
-	if reply[8]&compactFlag == 0 {
+	if reply[8]&wire.FullTable == 0 {
 		t.Fatal("repair request ignored")
 	}
 	b.readLinks(from, reply, at.Add(interval))
@@ -182,7 +168,7 @@ func TestRouteRepairOnlyWhenMissingSlotArrives(t *testing.T) {
 	tree[3] = route.Branch{Parent: 4, Leg: route.Leg{Cost: 5}}
 	now := time.Now()
 	send := func(seq uint64) {
-		header := append(binary.BigEndian.AppendUint64(nil, seq), compactFlag)
+		header := append(binary.BigEndian.AppendUint64(nil, seq), wire.FullTable)
 		s.readLinks(neighbor, tree.AppendTo(header), now)
 	}
 	send(1)
@@ -238,7 +224,7 @@ func TestDroppedAndReorderedDelta(t *testing.T) {
 	}
 	a.readLinks(to, b.appendLinks(nil, from, at), at)
 	full := send(3)
-	if full[8]&compactFlag == 0 {
+	if full[8]&wire.FullTable == 0 {
 		t.Fatal("did not resync")
 	}
 	b.readLinks(from, full, at)

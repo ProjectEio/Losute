@@ -2,6 +2,7 @@ package direct
 
 import (
 	"fmt"
+	"losute/internal/direct/wire"
 	"math/rand/v2"
 	"testing"
 	"time"
@@ -62,7 +63,7 @@ type reportQueue struct {
 }
 
 func (q *reportQueue) enqueue(u testUpdate, step int, noisy bool) {
-	if u.frame[8]&deltaFlag != 0 {
+	if u.frame[8]&wire.TableDelta != 0 {
 		q.changes++
 	}
 	if noisy && q.rng.IntN(5) == 0 {

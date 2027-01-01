@@ -3,11 +3,14 @@ package direct
 import (
 	"encoding/binary"
 	"io"
+	"losute/internal/direct/wire"
 	"time"
 
 	"losute/internal/direct/heartbeat"
 	"losute/pkg/route"
 )
+
+const interval = heartbeat.Interval
 
 // A live path has one writer. It owns the pacing timer, probe history,
 // transport counters and all reusable output buffers for this generation.
@@ -95,7 +98,7 @@ func (l *livePath) run(out <-chan route.Packet) {
 		select {
 		case <-l.peer.ctx.Done():
 			if l.room.ctx.Err() != nil {
-				_ = l.write([]byte{kindBye, 1})
+				_ = l.write([]byte{wire.Bye, 1})
 			}
 			return
 		case <-l.path.changed:
@@ -144,7 +147,7 @@ func (l *livePath) transmit(pkt route.Packet) error {
 		return nil
 	}
 	l.serial++
-	l.packet = binary.BigEndian.AppendUint64(append(l.packet[:0], kindData), l.serial)
+	l.packet = binary.BigEndian.AppendUint64(append(l.packet[:0], wire.Data), l.serial)
 	l.packet = binary.BigEndian.AppendUint64(l.packet, uint64(now.UnixMicro()))
 	l.packet = append(l.packet, pkt.Frame...)
 	if err := l.write(l.packet); err != nil {
@@ -157,23 +160,23 @@ func (l *livePath) transmit(pkt route.Packet) error {
 func (l *livePath) handle(data []byte) error {
 	s, p := l.room, l.peer
 	switch data[0] {
-	case kindPing:
+	case wire.Ping:
 		return l.feedback(data)
-	case kindPong:
+	case wire.Pong:
 		l.pong(data)
-	case kindSync:
+	case wire.Sync:
 		s.mu.Lock()
 		book := s.book
 		s.mu.Unlock()
 		if book != nil && p.mesh.receive(book, p.ID, data) {
-			data[0] = kindAck
+			data[0] = wire.Ack
 			return l.write(data[:11])
 		}
-	case kindAck:
+	case wire.Ack:
 		if next := p.mesh.confirm(data, time.Now()); next != nil {
 			return l.write(next)
 		}
-	case kindBye:
+	case wire.Bye:
 		// Retire every route through this authenticated peer before another
 		// writer can select it, including paths learned from other neighbors.
 		var events []peerEvent
@@ -184,11 +187,11 @@ func (l *livePath) handle(data []byte) error {
 		}
 		s.mu.Unlock()
 		s.notifyPeers(events)
-	case kindData:
-		if len(data) <= dataHeader {
+	case wire.Data:
+		if len(data) <= wire.DataHeader {
 			return nil
 		}
-		frame := data[dataHeader:]
+		frame := data[wire.DataHeader:]
 		seq := binary.BigEndian.Uint64(data[1:])
 		sent := int64(binary.BigEndian.Uint64(data[9:]))
 		l.receiver.Observe(seq, sent, len(frame)+route.Overhead, time.Now())

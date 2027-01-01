@@ -3,6 +3,7 @@ package direct
 import (
 	"bytes"
 	"encoding/binary"
+	"losute/internal/direct/wire"
 	"sync"
 	"time"
 )
@@ -67,7 +68,7 @@ func (m *meshLink) prepare(h *hub, to string) bool {
 	for i := range n {
 		size := 13 + min(meshChunk, len(data))
 		f := storage[:size:size]
-		f[0] = kindSync
+		f[0] = wire.Sync
 		putFrame(f, m.tx, i, n)
 		copy(f[13:], data)
 		m.frames[i] = f

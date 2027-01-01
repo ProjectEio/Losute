@@ -2,13 +2,14 @@ package direct
 
 import (
 	"encoding/hex"
+	"losute/internal/direct/wire"
 	"time"
 
 	"losute/internal/profile"
 )
 
 const (
-	maxMembers        = 254
+	maxMembers        = wire.MaxMembers
 	maxLetter         = 64 << 10
 	maxProfile        = 2048
 	maxAvatarEnvelope = profile.MaxBytes + 32

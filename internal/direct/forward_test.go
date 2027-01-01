@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"losute/internal/direct/wire"
 	"slices"
 	"testing"
 	"time"
@@ -378,7 +379,7 @@ func TestDepartureInvalidatesStaleNeighborRoutes(t *testing.T) {
 	}
 	link := livePath{room: a, peer: p}
 	for range 2 { // Multiple live transports can deliver the same goodbye.
-		if err := link.handle([]byte{kindBye, 1}); err != nil {
+		if err := link.handle([]byte{wire.Bye, 1}); err != nil {
 			t.Fatal(err)
 		}
 	}

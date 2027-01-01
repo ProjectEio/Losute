@@ -1,0 +1,31 @@
+// Package wire defines the authenticated data link frame layout.
+package wire
+
+const (
+	Ping       byte = 1
+	Pong       byte = 2
+	Data       byte = 3
+	Sync       byte = 4
+	Ack        byte = 5
+	Bye        byte = 6
+	DataHeader      = 1 + 8 + 8 // kind, packet sequence and send time
+)
+
+func PadPing(ping []byte, frameBytes int) []byte {
+	if n := DataHeader + frameBytes - len(ping); n > 0 {
+		ping = append(ping, make([]byte, n)...)
+	}
+	return ping
+}
+
+func PingAnnouncement(data []byte) []byte {
+	if len(data) < 9+ReportSize {
+		return nil
+	}
+	raw := data[9+ReportSize:]
+	n := linkSize(raw)
+	if n > len(raw) {
+		return nil
+	}
+	return raw[:n]
+}
