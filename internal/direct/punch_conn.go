@@ -16,8 +16,10 @@ import (
 // endpoint to the io.ReadWriteCloser interface used by livePath.
 type directUDPConn struct {
 	conn          net.PacketConn
+	udp           *net.UDPConn
 	remote        netip.AddrPort
 	remoteUA      atomic.Pointer[net.UDPAddr]
+	remoteAP      atomic.Pointer[netip.AddrPort]
 	retryBudget   atomic.Int64
 	rebind        portValidation
 	pair          cipher.AEAD
@@ -30,8 +32,10 @@ type directUDPConn struct {
 
 func newDirectUDPConn(conn net.PacketConn, remote netip.AddrPort) *directUDPConn {
 	tuneSocketBuffers(conn)
-	c := &directUDPConn{conn: conn, remote: remote}
-	c.remoteUA.Store(net.UDPAddrFromAddrPort(remote))
+	udp, _ := conn.(*net.UDPConn)
+	remote = netip.AddrPortFrom(remote.Addr().Unmap(), remote.Port())
+	c := &directUDPConn{conn: conn, udp: udp, remote: remote}
+	c.setRemote(remote)
 	return c
 }
 
@@ -65,7 +69,7 @@ func (c *directUDPConn) validatePort(from netip.AddrPort, packet []byte, now tim
 	if pending && len(plain) == wire.PathProofSize && plain[0] == wire.PathResponse {
 		plain[0] = wire.PathChallenge
 		if [wire.PathProofSize]byte(plain) == v.proof {
-			c.remoteUA.Store(net.UDPAddrFromAddrPort(from))
+			c.setRemote(from)
 			v.until = time.Time{}
 			v.migrated()
 		}
@@ -81,32 +85,67 @@ func (c *directUDPConn) validatePort(from netip.AddrPort, packet []byte, now tim
 		rand.Read(v.proof[1:])
 	}
 	v.next = now.Add(v.retry)
-	_, _ = c.conn.WriteTo(c.pair.Seal(nil, nil, v.proof[:], v.tx), net.UDPAddrFromAddrPort(from))
+	_, _ = c.writeTo(c.pair.Seal(nil, nil, v.proof[:], v.tx), from)
+}
+
+func (c *directUDPConn) setRemote(remote netip.AddrPort) {
+	c.remoteUA.Store(net.UDPAddrFromAddrPort(remote))
+	c.remoteAP.Store(&remote)
+}
+
+// readDatagram uses the zero-allocation netip fast path on real UDP sockets and
+// falls back to net.PacketConn for wrapped sockets.
+func (c *directUDPConn) readDatagram(b []byte) (int, netip.AddrPort, bool, error) {
+	if c.udp != nil {
+		n, ap, err := c.udp.ReadFromUDPAddrPort(b)
+		if err != nil {
+			return 0, netip.AddrPort{}, false, err
+		}
+		return n, netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port()), true, nil
+	}
+	n, addr, err := c.conn.ReadFrom(b)
+	if err != nil {
+		return 0, netip.AddrPort{}, false, err
+	}
+	udp, ok := addr.(*net.UDPAddr)
+	if !ok {
+		return 0, netip.AddrPort{}, false, nil
+	}
+	return n, netip.AddrPortFrom(udp.AddrPort().Addr().Unmap(), uint16(udp.Port)), true, nil
+}
+
+func (c *directUDPConn) writeTo(b []byte, dst netip.AddrPort) (int, error) {
+	if c.udp != nil {
+		return c.udp.WriteToUDPAddrPort(b, dst)
+	}
+	return c.conn.WriteTo(b, net.UDPAddrFromAddrPort(dst))
 }
 
 func (c *directUDPConn) Read(b []byte) (int, error) {
-	var plain [64]byte
 	for {
-		n, addr, err := c.conn.ReadFrom(b)
+		n, ap, ok, err := c.readDatagram(b)
 		if err != nil {
 			return 0, err
 		}
-		udp, ok := addr.(*net.UDPAddr)
 		if !ok {
 			continue
 		}
-		ap := netip.AddrPortFrom(udp.AddrPort().Addr().Unmap(), uint16(udp.Port))
-		current := c.remoteUA.Load()
-		if ap != current.AddrPort() {
+		if ap != *c.remoteAP.Load() {
 			c.validatePort(ap, b[:n], time.Now())
 			continue
 		}
-		if len(c.confirmPacket) > 0 && time.Now().Before(c.confirmUntil) &&
-			n == 9+c.pair.NonceSize()+c.pair.Overhead() {
-			if dec, err := c.pair.Open(plain[:0], nil, b[:n], c.rxAAD); err == nil &&
-				len(dec) == 9 && dec[0] == punchNominate && binary.BigEndian.Uint64(dec[1:9]) == c.confirmCookie {
-				_, _ = c.conn.WriteTo(c.confirmPacket, current)
-				continue
+		if len(c.confirmPacket) > 0 && n == 9+c.pair.NonceSize()+c.pair.Overhead() {
+			if time.Now().Before(c.confirmUntil) {
+				// Kept out of the data path: the AEAD interface call makes the
+				// scratch buffer escape, so only pay for it while confirming.
+				var plain [64]byte
+				if dec, err := c.pair.Open(plain[:0], nil, b[:n], c.rxAAD); err == nil &&
+					len(dec) == 9 && dec[0] == punchNominate && binary.BigEndian.Uint64(dec[1:9]) == c.confirmCookie {
+					_, _ = c.writeTo(c.confirmPacket, ap)
+					continue
+				}
+			} else {
+				c.confirmPacket = nil
 			}
 		}
 		return n, nil
@@ -114,6 +153,9 @@ func (c *directUDPConn) Read(b []byte) (int, error) {
 }
 
 func (c *directUDPConn) Write(b []byte) (int, error) {
+	if c.udp != nil {
+		return c.udp.WriteToUDPAddrPort(b, *c.remoteAP.Load())
+	}
 	return c.conn.WriteTo(b, c.remoteUA.Load())
 }
 
