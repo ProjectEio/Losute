@@ -227,3 +227,87 @@ func TestStreamWriterExpiry(t *testing.T) {
 		t.Fatal("unexpected writer expiry", a.serial, a.peer.Dropped)
 	}
 }
+
+func TestStreamLateOtherFlowReleasesGap(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		port uint16
+	}{
+		{"other-flow", 443},
+		{"pure-ack", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, b := recoveryPair(t)
+			sendStreamFrame(t, a, 0, 80, 0)
+			if tc.port == 0 {
+				ack := make([]byte, 1+1+20)
+				ack[0], ack[1], ack[14], ack[15] = appSegment, 6, 5<<4, 0x10
+				binary.BigEndian.PutUint16(ack[2:], 80)
+				binary.BigEndian.PutUint16(ack[4:], 443)
+				var pace route.Pacer
+				now := time.Now()
+				plan := route.Plan{Primary: a.network, Flow: 1, K: 1, Paths: []route.Sample{{Name: a.network, Up: true}}}
+				pkts, err := pace.Schedule(pace.StreamPlan(plan, now), now, a.serial+1, ack)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := a.transmit(pkts[0], now); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				sendStreamFrame(t, a, 100, tc.port, 0)
+			}
+			sendStreamFrame(t, a, 200, 80, 0)
+
+			transferStream(t, a, b, 0)
+			transferStream(t, a, b, 2)
+			expectStream(t, b, 0)
+			if b.order.next != 2 || b.order.timeout == nil {
+				t.Fatalf("expected held gap at seq 2, got next=%d", b.order.next)
+			}
+			// Late seq 2 from another flow or a pure ACK closes the gap immediately.
+			transferStream(t, a, b, 1)
+			q := b.room.lan.device.inject
+			if len(q) != 2 {
+				t.Fatalf("late non-stream packet left gap stalled: delivered=%d next=%d", len(q), b.order.next)
+			}
+			first, second := <-q, <-q
+			first.packet.Release()
+			releaseRxFrame(first.raw)
+			start, size := vnet.Segment(second.packet.Data).TCPPayload()
+			second.packet.Release()
+			releaseRxFrame(second.raw)
+			if start != 200 || size != 100 || b.order.next != 0 || b.order.timeout != nil {
+				t.Fatalf("unexpected release state: start=%d size=%d next=%d timeout=%v", start, size, b.order.next, b.order.timeout)
+			}
+		})
+	}
+}
+
+func TestStreamPureACKPreservesRepairContext(t *testing.T) {
+	a, b := recoveryPair(t)
+	sendStreamFrame(t, a, 0, 80, 0)
+	ack := make([]byte, 1+1+20)
+	ack[0], ack[1], ack[14], ack[15] = appSegment, 6, 5<<4, 0x10
+	binary.BigEndian.PutUint16(ack[2:], 80)
+	binary.BigEndian.PutUint16(ack[4:], 443)
+	var pace route.Pacer
+	now := time.Now()
+	plan := route.Plan{Primary: a.network, Flow: 1, K: 1, Paths: []route.Sample{{Name: a.network, Up: true}}}
+	pkts, err := pace.Schedule(pace.StreamPlan(plan, now), now, a.serial+1, ack)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.transmit(pkts[0], now); err != nil {
+		t.Fatal(err)
+	}
+	sendStreamFrame(t, a, 100, 80, 0)
+	sendStreamFrame(t, a, 200, 80, 0)
+
+	transferStream(t, a, b, 0)
+	transferStream(t, a, b, 1)
+	transferStream(t, a, b, 3)
+	if len(b.conn.(*streamWire).frames) != 1 {
+		t.Fatalf("expected StreamGap after pure ACK, got %d requests", len(b.conn.(*streamWire).frames))
+	}
+}
