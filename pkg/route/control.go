@@ -159,11 +159,16 @@ func (c *Controller) adjustRate(base *Sample, prev Sample, f Report, wasLoaded b
 		c.service, c.rate, c.policed = f.Delivery, f.Delivery, true
 		c.drainTime = 0
 	case c.sharedQueue(*base, f):
-		// Compete for a standing external queue at one frame per RTT per RTT.
-		// A new loss or a delivery deficit immediately ends this probe.
+		// Keep service proven by two deliveries and actual writes. A loss
+		// must drain from this service, not from the pre-competition rate.
 		rtt := max(base.RTT, base.MinRTT) / 1000
 		if c.loaded {
 			increase := float64(MaxPayload+FrameOverhead) * c.meter.period.Seconds() / (rtt * rtt)
+			supported := min(c.meter.rate, prev.Delivery, f.Delivery)
+			c.service = max(c.service, supported)
+			// Above one frame per RTT per RTT, limit extra in-flight bytes
+			// to a queue budget over the measurement and response horizon.
+			increase = max(increase, supported*float64(MaxQueue)/float64(c.meter.period+base.ResponseBudget()))
 			c.rate = min(c.rate+min(c.rate, increase), max(f.Delivery, prev.Delivery)+increase)
 		}
 	case overBudget || pressure && reliable:
@@ -226,6 +231,20 @@ func (c *Controller) sharedQueue(v Sample, f Report) bool {
 	return c.drainTime > ReportInterval+time.Duration(f.Standing*float64(time.Millisecond))
 }
 
+// Count only loss common to both reports as erased wire load. A dropping
+// policer has no queue and must prove higher net delivery.
+func (c *Controller) confirmedService(prev Sample, f Report) float64 {
+	supported := min(f.Delivery, prev.Delivery)
+	if c.policed {
+		return supported
+	}
+	supported /= max(.5, 1-min(f.Loss, prev.Loss))
+	if c.meter.rate > 0 {
+		return min(supported, c.meter.rate)
+	}
+	return supported
+}
+
 // An isolated compressed report cannot erase a learned bottleneck.
 func (c *Controller) growth(v, prev Sample, f Report, wasLoaded bool) float64 {
 	clearQueue := v.Queue < 3 && c.previousQueue < 3
@@ -240,16 +259,7 @@ func (c *Controller) growth(v, prev Sample, f Report, wasLoaded bool) float64 {
 		// surplus bytes must fit in the existing queue budget.
 		horizon := 2*ReportInterval + v.ResponseBudget()
 		margin := c.service * float64(MaxQueue) / float64(horizon)
-		// Count only loss common to both reports as erased wire load.
-		// A dropping policer has no queue and must prove higher net delivery.
-		supported := min(f.Delivery, prev.Delivery)
-		if !c.policed {
-			supported /= max(.5, 1-min(f.Loss, prev.Loss))
-			if c.meter.rate > 0 {
-				supported = min(supported, c.meter.rate)
-			}
-		}
-		if supported <= c.service+margin/2 {
+		if c.confirmedService(prev, f) <= c.service+margin/2 {
 			return max(0, (c.service+margin)/c.rate-1)
 		}
 		c.service, c.policed = 0, false
@@ -280,12 +290,17 @@ func (c *Controller) growth(v, prev Sample, f Report, wasLoaded bool) float64 {
 	// inside the pacer's existing latency budget.
 	headroom := probeHeadroom
 	v.Jitter, v.RTT = jitter, max(v.RTT, v.MinRTT)
-	fraction := v.MinRTT * float64(time.Millisecond) / float64(v.ResponseBudget())
 	// Consecutive full writes without a standing queue can probe once
 	// per response horizon, even with random erasures on the path.
 	if c.recent[2] > 0 && f.Queue < cleanJitterMS && denseSample(c.meter.rate) {
+		if f.Loss == 0 && f.Reordered == 0 && f.Jitter < cleanJitterMS && !isTCP(v.Name) {
+			// A drained forward path can still have a high RTT deviation
+			// from the old queue. Use fresh transit variation for this probe.
+			v.Jitter = f.Jitter
+		}
 		headroom = float64(MaxQueue) / float64(max(MinReportInterval, v.ResponseBudget()))
 	}
+	fraction := v.MinRTT * float64(time.Millisecond) / float64(v.ResponseBudget())
 	return max(normalGrowth, min(headroom, fraction))
 }
 

@@ -118,3 +118,36 @@ func TestFailedOffersDoNotCreateBurstCredit(t *testing.T) {
 		t.Fatal("rejections created burst credit", until)
 	}
 }
+
+func TestSharedQueueRetainsProvenService(t *testing.T) {
+	const delivered = 1e6
+	v := Sample{Up: true, Name: "udp4", MinRTT: 30, RTT: 110, Jitter: 3}
+	c := Controller{rate: delivered, service: InitialRate, loaded: true, smoothed: v,
+		meter:    sendMeter{period: ReportInterval, rate: delivered},
+		standing: 80, drainTime: ReportInterval, previousQueue: 80}
+	c.smoothed.Delivery = delivered
+	f := Report{Delivery: delivered, Queue: 80, Standing: 80}
+	probe := c.Update(v, f, 0)
+	if c.service != delivered || probe.Rate <= delivered {
+		t.Fatalf("did not track measured service: %g, %g", c.service, probe.Rate)
+	}
+	if extra := (probe.Rate - delivered) * (ReportInterval + v.ResponseBudget()).Seconds(); extra > delivered*MaxQueue.Seconds()+1 {
+		t.Fatal("probe exceeded queue allowance", extra)
+	}
+	f.Loss = .01
+	drain := c.Update(v, f, 0)
+	if drain.Rate >= delivered || drain.Rate <= InitialRate || c.drainTime != 0 {
+		t.Fatalf("unexpected drain after loss: %+v", drain)
+	}
+}
+
+func TestForwardRecoveryUsesFreshJitter(t *testing.T) {
+	v := Sample{Up: true, Name: "udp4", MinRTT: 30, RTT: 45, Jitter: 32}
+	c := Controller{rate: 1e6, recent: [3]float64{1e6, 1e6, 1e6}, meter: sendMeter{rate: 1e6, period: ReportInterval}}
+	f := Report{Delivery: 1e6, Jitter: 1, Queue: 1}
+	clean := c.growth(v, v, f, true)
+	f.Reordered = 1
+	if clean <= c.growth(v, v, f, true) {
+		t.Fatal("standing RTT variation prevented forward recovery")
+	}
+}
