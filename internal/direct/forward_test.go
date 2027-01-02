@@ -70,6 +70,12 @@ func syncVectors(rooms []*Session, links [][3]int) {
 	}
 }
 
+func (p *peer) decode(frame []byte) route.Datagram {
+	var batch [1]route.Datagram
+	p.decodeBatch(frame, batch[:])
+	return batch[0]
+}
+
 func drainLink(t *testing.T, from, to *Session) []byte {
 	t.Helper()
 	out := from.peers[to.id].paths["udp4"].out

@@ -17,44 +17,64 @@ func application(b []byte) bool {
 
 // Paths to one peer share a reorder window. FEC reconstruction must not
 // stall forwarding, probes or other peers.
-func (p *peer) decode(frame []byte) route.Datagram {
+func (p *peer) decodeBatch(frame []byte, batch []route.Datagram) int {
 	p.decodeMu.Lock()
 	defer p.decodeMu.Unlock()
 	if p.decoder == nil {
 		p.decoder = new(route.Decoder)
 	}
-	return p.decoder.Take(frame)
-}
-
-func (p *peer) drainRecovered() (route.Datagram, bool) {
-	p.decodeMu.Lock()
-	defer p.decodeMu.Unlock()
-	if p.decoder == nil {
-		return route.Datagram{}, false
+	n := 0
+	if frame != nil {
+		packet := p.decoder.Take(frame)
+		if len(packet.Data) == 0 {
+			packet.Release()
+		} else {
+			batch[0] = packet
+			n++
+		}
 	}
-	return p.decoder.DrainRecovered()
+	for n < len(batch) {
+		packet, ok := p.decoder.DrainRecovered()
+		if !ok {
+			break
+		}
+		batch[n] = packet
+		n++
+	}
+	return n
 }
 
+// Only the first packet can borrow the input frame. Keep the lock hold
+// bounded even if a single repair completes an entire FEC window.
 func (s *Session) receiveOwned(from *peer, frame []byte, owned **rxFrame) {
-	packet := from.decode(frame)
-	s.deliverDatagram(from, &packet, owned)
+	var batch [8]route.Datagram
 	for {
-		extra, ok := from.drainRecovered()
-		if !ok {
+		n := from.decodeBatch(frame, batch[:])
+		if n == 0 {
 			return
 		}
-		s.deliverDatagram(from, &extra, nil)
+		s.mu.Lock()
+		// Parallel readers can finish decoding in a different order. Sample
+		// time after serialization so ingress and relay clocks never rewind.
+		now := time.Now()
+		for i := range n {
+			s.deliverDatagramLocked(from, &batch[i], owned, now)
+			owned = nil
+		}
+		s.mu.Unlock()
+		if n < len(batch) {
+			return
+		}
+		frame = nil
 	}
 }
 
-func (s *Session) deliverDatagram(from *peer, packet *route.Datagram, owned **rxFrame) {
+func (s *Session) deliverDatagramLocked(from *peer, packet *route.Datagram, owned **rxFrame, now time.Time) {
 	defer packet.Release()
 	data := packet.Data
 	if len(data) < 2 {
 		return
 	}
-	s.mu.Lock()
-	now := time.Now()
 	from.Recovered += packet.Recovered
 
 	group := data[0] >= groupDirect && data[0] <= groupDelivery
@@ -65,7 +85,6 @@ func (s *Session) deliverDatagram(from *peer, packet *route.Datagram, owned **rx
 		src, data = s.unwrap(from, data, now)
 	}
 	if src == nil {
-		s.mu.Unlock()
 		return
 	}
 	src.Received++
@@ -79,5 +98,4 @@ func (s *Session) deliverDatagram(from *peer, packet *route.Datagram, owned **rx
 		packet.Data = data[1:]
 		s.injectPacket(src, group, packet, owned)
 	}
-	s.mu.Unlock()
 }
