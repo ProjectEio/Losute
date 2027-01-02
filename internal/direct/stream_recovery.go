@@ -12,7 +12,11 @@ import (
 
 // One writer owns this history for one authenticated UDP path generation.
 // Keep only the immutable route frame, never the reusable ciphertext.
-const historySlots = 2 * writerSlots
+const (
+	historySlots = 2 * writerSlots
+	// Allow one report each way. A gap cannot outlive the sender's history.
+	recoveryHorizon = 2 * interval
+)
 
 type sentStreamFrame struct {
 	serial uint64
@@ -35,7 +39,7 @@ func (l *livePath) rememberStream(frame []byte, now time.Time) {
 	}
 	h := l.history
 	h.credit = min(repairCredit, h.credit+(len(frame)+route.Overhead)*writerMargin/writerSlots)
-	h.expires = now.Add(interval)
+	h.expires = now.Add(recoveryHorizon)
 	h.ring[l.serial%historySlots] = sentStreamFrame{l.serial, h.expires, frame}
 }
 
@@ -104,14 +108,33 @@ func readSpan(frame []byte) streamSpan {
 }
 
 // Only a gap allocates a holding window. Its first deadline never slides.
-// Empty slots in [next, high] are missing frames, all others own their rxFrame.
+// A nil slot without a request was already delivered on another flow.
 type streamOrder struct {
-	high    uint64
-	last    streamSpan
-	next    uint64
-	pending *[writerSlots]*rxFrame
-	timer   *time.Timer
-	timeout <-chan time.Time
+	high         uint64
+	last, recent streamSpan
+	next         uint64
+	pending      *[historySlots]streamSlot
+	timer        *time.Timer
+	timeout      <-chan time.Time
+}
+
+type streamSlot struct {
+	frame   *rxFrame
+	missing bool
+}
+
+func (o *streamOrder) start(first uint64, budget time.Duration) {
+	o.next = first
+	if o.pending == nil {
+		o.pending = new([historySlots]streamSlot)
+	}
+	wait := min(recoveryHorizon, route.MaxQueue+budget)
+	if o.timer == nil {
+		o.timer = time.NewTimer(wait)
+	} else {
+		o.timer.Reset(wait)
+	}
+	o.timeout = o.timer.C
 }
 
 func (l *livePath) orderStream(seq uint64, owned **rxFrame) (bool, error) {
@@ -121,7 +144,7 @@ func (l *livePath) orderStream(seq uint64, owned **rxFrame) (bool, error) {
 	o := &l.order
 	f := *owned
 	var span streamSpan
-	if f.buf[0] == wire.StreamData {
+	if f.buf[0] == wire.StreamData || o.next != 0 {
 		span = readSpan(f.buf[wire.DataHeader:f.n])
 	}
 	if seq <= o.high {
@@ -131,27 +154,28 @@ func (l *livePath) orderStream(seq uint64, owned **rxFrame) (bool, error) {
 		}
 		return false, nil
 	}
+	o.recent = span
 	prev := o.high
 	gap := seq - prev - 1
 	same := span.ports != 0 && span.ports == o.last.ports
-	request := same && gap > 0 && gap <= pathBatch && int32(span.start-o.last.end) > 0
-	if o.next != 0 && (!same || seq-o.next >= writerSlots || (gap != 0 && !request)) {
-		l.drainGap(true)
+	request := f.buf[0] == wire.StreamData && same && gap > 0 && gap <= pathBatch && int32(span.start-o.last.end) > 0
+	if o.next != 0 {
+		if seq-o.next >= historySlots || (gap != 0 && !request) {
+			l.drainGap(true)
+		} else if !same {
+			// A pure ACK or another connection can pass without releasing
+			// this stream's out-of-order data to the TCP stack.
+			o.high = seq
+			return false, nil
+		}
 	}
 	o.high, o.last = seq, span
 	if request {
 		if o.next == 0 {
-			o.next = prev + 1
-			if o.pending == nil {
-				o.pending = new([writerSlots]*rxFrame)
-			}
-			wait := min(interval, route.MaxQueue+l.beats.Sample.ResponseBudget())
-			if o.timer == nil {
-				o.timer = time.NewTimer(wait)
-			} else {
-				o.timer.Reset(wait)
-			}
-			o.timeout = o.timer.C
+			o.start(prev+1, l.beats.Sample.ResponseBudget())
+		}
+		for i := range gap {
+			o.pending[(prev+1+i)%historySlots].missing = true
 		}
 		var msg [wire.GapSize]byte
 		msg[0] = wire.StreamGap
@@ -174,7 +198,7 @@ func (l *livePath) receiveRepair(data []byte, owned **rxFrame) {
 		return
 	}
 	seq := binary.BigEndian.Uint64(data[1:])
-	if seq < o.next || seq > o.high || readSpan(data[wire.RepairHeader:]).ports != o.last.ports {
+	if seq < o.next || seq > o.high || !o.pending[seq%historySlots].missing || readSpan(data[wire.RepairHeader:]).ports != o.last.ports {
 		return
 	}
 	l.fillGap(seq, owned)
@@ -182,7 +206,7 @@ func (l *livePath) receiveRepair(data []byte, owned **rxFrame) {
 
 func (l *livePath) fillGap(seq uint64, owned **rxFrame) {
 	o := &l.order
-	ptr := &o.pending[seq%writerSlots]
+	ptr := &o.pending[seq%historySlots].frame
 	if *ptr != nil {
 		return
 	}
@@ -198,13 +222,13 @@ func (l *livePath) drainGap(force bool) {
 		return
 	}
 	for {
-		i := o.next % writerSlots
-		pkt := o.pending[i]
-		if pkt == nil && !force {
+		slot := &o.pending[o.next%historySlots]
+		pkt := slot.frame
+		if pkt == nil && slot.missing && !force {
 			return
 		}
+		*slot = streamSlot{}
 		if pkt != nil {
-			o.pending[i] = nil
 			off := wire.DataHeader
 			if pkt.buf[0] == wire.StreamRepair {
 				off = wire.RepairHeader
@@ -220,13 +244,14 @@ func (l *livePath) drainGap(force bool) {
 	o.timer.Stop()
 	o.timeout = nil
 	o.next = 0
+	o.last = o.recent
 }
 
 func (o *streamOrder) close() {
 	if o.next != 0 {
 		o.timer.Stop()
-		for _, pkt := range o.pending {
-			releaseRxFrame(pkt)
+		for _, slot := range o.pending {
+			releaseRxFrame(slot.frame)
 		}
 	}
 }

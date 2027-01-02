@@ -32,7 +32,7 @@ func recoveryPair(t *testing.T) (*livePath, *livePath) {
 		p := &peer{pair: invite.aead, slot: 1, PeerView: PeerView{ID: "peer"}}
 		s := &Session{peers: map[string]*peer{p.ID: p}}
 		s.lan.bySlot[p.slot] = p
-		s.lan.device = &roomDevice{inject: make(chan injection, writerSlots)}
+		s.lan.device = &roomDevice{inject: make(chan injection, historySlots)}
 		l := &livePath{peer: p, room: s, network: "udp4", conn: new(streamWire)}
 		t.Cleanup(l.order.close)
 		return l
@@ -126,7 +126,9 @@ func TestStreamGapBounds(t *testing.T) {
 	for _, i := range []int{0, 2, 3} {
 		transferStream(t, a, b, i)
 	}
-	expectStream(t, b, 0, 200, 300)
+	expectStream(t, b, 0, 300)
+	transferStream(t, a, b, 1)
+	expectStream(t, b, 100, 200)
 	transferStream(t, a, b, 5)
 	expectStream(t, b)
 	select {
@@ -153,7 +155,7 @@ func TestStreamRepairBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := a.answerGap(append(req, 1), now.Add(interval)); err != nil {
+	if err := a.answerGap(append(req, 1), now.Add(recoveryHorizon)); err != nil {
 		t.Fatal(err)
 	}
 	a.history.credit = 0
