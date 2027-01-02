@@ -70,14 +70,14 @@ func TestStreamProgressAcrossWriters(t *testing.T) {
 	progress.observe(reverseACK(0xfffffff0), at)
 	progress.observe(reverseACK(42), at)
 	progress.observe(reverseACK(20), at.Add(interval))
-	if _, ok := progress.claim(ports+pathBatch, at.Add(interval), interval); ok {
+	if _, ok := progress.peek(ports+pathBatch, at.Add(interval), interval); ok {
 		t.Fatal("another port claimed an ACK through a hash collision")
 	}
 	var claims atomic.Int32
 	var writers sync.WaitGroup
 	for range pathBatch {
 		writers.Go(func() {
-			if next, ok := progress.claim(ports, at.Add(interval), interval); ok {
+			if next, ok := progress.peek(ports, at.Add(interval), interval); ok && progress.claimIf(ports, next, at.Add(interval), interval) {
 				claims.Add(1)
 				if next != 42 {
 					t.Errorf("ACK regressed to %d", next)
@@ -90,7 +90,7 @@ func TestStreamProgressAcrossWriters(t *testing.T) {
 		t.Fatalf("one cumulative ACK triggered %d writers", claims.Load())
 	}
 	progress.observe(reverseACK(42), at.Add(interval))
-	if _, ok := progress.claim(ports, at.Add(2*interval), interval); ok {
+	if _, ok := progress.peek(ports, at.Add(2*interval), interval); ok {
 		t.Fatal("duplicate ACK rearmed an already consumed probe")
 	}
 }
@@ -105,7 +105,7 @@ func TestStreamProgressRejectsNonACK(t *testing.T) {
 	}
 	progress.observe(append(reverseACK(120), 0), at)
 	progress.observe([]byte{appSegment, 6}, at)
-	if _, ok := progress.claim(80<<16|443, at.Add(interval), interval); ok {
+	if _, ok := progress.peek(80<<16|443, at.Add(interval), interval); ok {
 		t.Fatal("a non-ACK armed an early repair")
 	}
 }

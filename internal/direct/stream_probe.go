@@ -44,17 +44,6 @@ func (p *streamProgress) observe(data []byte, now time.Time) {
 	}
 }
 
-func (p *streamProgress) claim(ports uint32, now time.Time, wait time.Duration) (uint32, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	a := p.slot(ports)
-	if a.ports != ports || a.at.IsZero() || now.Sub(a.at) < wait {
-		return 0, false
-	}
-	a.at = time.Time{}
-	return a.next, true
-}
-
 // Peek reads an armed ACK without consuming it, so a caller that finds no
 // eligible packet can retry on a later write or heartbeat.
 func (p *streamProgress) peek(ports uint32, now time.Time, wait time.Duration) (uint32, bool) {
@@ -135,7 +124,7 @@ func (l *livePath) maybeProbeStream(now time.Time) error {
 }
 
 func (h *streamHistory) unacked(serial uint64, ports, next uint32, now time.Time, wait time.Duration) sentStreamFrame {
-	for i := uint64(0); i < min(serial, historySlots); i++ {
+	for i := range min(serial, historySlots) {
 		e := h.ring[(serial-i)%historySlots]
 		if e.serial != serial-i || !now.Before(e.until) {
 			continue
