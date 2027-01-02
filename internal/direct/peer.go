@@ -14,6 +14,7 @@ import (
 
 type peer struct {
 	mesh                   directory.Link
+	entry                  entryRole
 	card                   directory.Record
 	avatar                 []byte
 	fullAt                 time.Time

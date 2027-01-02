@@ -81,10 +81,6 @@ export function useLobby() {
     code,
     fill: change<string>(fill),
     inviteField,
-    reopen: () => {
-      if (!busy && name.trim() && code.trim())
-        void connect({ action: 'host', nickname: name.trim(), code: code.trim() })
-    },
     summary: recent && recentSummary(recent, state.Android),
     recovering,
     quickReconnect,

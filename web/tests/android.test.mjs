@@ -126,8 +126,8 @@ test('Android Back dismisses only the top sheet', async (t) => {
   room.Code = invite
   const { page, tap, back } = await open(t, room)
   await tap('网络设置')
-  await tap('关闭邀请通道')
-  const confirm = page.getByRole('dialog', { name: '关闭邀请通道？' })
+  await tap('暂停本机值守')
+  const confirm = page.getByRole('dialog', { name: '暂停本机值守？' })
   await confirm.waitFor()
   await back()
   await confirm.waitFor({ state: 'hidden' })
@@ -326,11 +326,11 @@ test('Copy and share mark invitations as sensitive, with explicit confirmation t
     { action: 'copy', text: invite, sensitive: true },
     { action: 'share', text: invite, sensitive: true },
   ])
-  await tap('关闭邀请通道')
+  await tap('暂停本机值守')
   await tap('取消')
   assert.deepEqual(posts, [])
-  await tap('关闭邀请通道')
-  await tap('关闭通道')
+  await tap('暂停本机值守')
+  await tap('暂停值守')
   await page.locator('dialog').first().waitFor({ state: 'hidden' })
   assert.deepEqual(posts, [{ path: '/api/room', body: { Action: 'close_invite' } }])
 })
@@ -429,20 +429,21 @@ test('Android auto-resumes an active session once on launch without looping on f
     respond: ({ path, body, state }) => {
       if (path === '/api/room' && body.Action === 'reconnect') {
         state.Recent.Active = false
-        return { status: 400, body: '邀请已过期' }
+        return { status: 400, body: '暂时无法连接信令服务器' }
       }
     },
   })
-  await page.getByRole('alert').getByText('邀请已过期').waitFor()
+  await page.getByRole('alert').getByText('暂时无法连接信令服务器').waitFor()
   assert.deepEqual(posts, [{ path: '/api/room', body: { Action: 'reconnect', Name: 'Android' } }])
 })
 
-test('Android reopens an expired channel with the original token', async (t) => {
+test('Android joins and restores through the same token action', async (t) => {
   const { page, tap, posts } = await open(t)
   await tap('加入网络')
   await page.getByLabel('邀请码', { exact: true }).fill(invite)
-  await tap('用此令牌重建房间')
+  await page.getByText('若房间无人在线，将用原令牌恢复房间。').waitFor()
+  await page.locator('button.mConnect').tap()
   await page.waitForFunction(() => !document.querySelector('.mLobby fieldset:disabled'))
-  assert.equal(posts.at(-1).body.Action, 'host')
+  assert.equal(posts.at(-1).body.Action, 'join')
   assert.equal(posts.at(-1).body.Code, invite)
 })

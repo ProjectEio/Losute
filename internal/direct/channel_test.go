@@ -35,9 +35,6 @@ func TestLiveChannel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Status().InviteExpiresAt < time.Now().Add(9*time.Minute).UnixMilli() {
-		t.Fatal("short lease")
-	}
 	o.Name = "guest"
 	b, err := invite.Join(t.Context(), o)
 	if err != nil {
@@ -51,6 +48,7 @@ func TestLiveChannel(t *testing.T) {
 	if err = a.Switch(tunnel.ProviderServer); err != nil {
 		t.Fatal(err)
 	}
+	wait(func() bool { return a.Status().Code != "" })
 	if a.Status().Code != token {
 		t.Fatal("lost previous token")
 	}

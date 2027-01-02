@@ -279,3 +279,35 @@ test('Hosts can choose a signed server without an account', async (t) => {
   await page.waitForFunction(() => !document.querySelector('.lobby fieldset:disabled'))
   assert.equal(posts.at(-1).body.Server, 'hq2')
 })
+
+test('Windows autostart uses its own preference and rolls back a task error', async (t) => {
+  const { page, posts } = await desktop(t, null, {
+    hash: '#settings',
+    respond: ({ body }) =>
+      body?.AutoStart === false ? { status: 400, body: '无法更改开机自启' } : undefined,
+  })
+  const startup = page.getByRole('switch', { name: '开机自启' })
+  await startup.click()
+  await page.getByText('已保存', { exact: true }).waitFor()
+  await startup.click()
+  await page.getByText('无法更改开机自启').waitFor()
+  await page.locator('[role=switch][aria-checked=true]').waitFor()
+  assert.equal(await startup.getAttribute('aria-checked'), 'true')
+  assert.deepEqual(
+    posts.map((p) => p.body),
+    [{ AutoStart: true }, { AutoStart: false }],
+  )
+})
+
+test('Windows browser leaves startup recovery to the tray and can cancel it', async (t) => {
+  const { page, posts, button, refresh } = await desktop(t, null, {
+    initial: {
+      Recent: { Action: 'join', Subnet: '10.0.42.0/24', Access: 'mapping', Active: true, UpdatedAt: 2 },
+      Recovering: true,
+    },
+  })
+  await page.getByText('正在返回 10.0.42.0/24').waitFor()
+  await refresh()
+  await Promise.all([page.waitForResponse('**/api/room'), button('取消恢复').click()])
+  assert.deepEqual(posts, [{ path: '/api/room', body: { Action: 'leave' } }])
+})

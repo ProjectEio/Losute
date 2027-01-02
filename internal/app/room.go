@@ -14,6 +14,17 @@ import (
 func (a *app) leave() {
 	room := a.room
 	a.deactivateRecent()
+	a.releaseRoom(room)
+}
+
+// Shutting down Losute keeps the active record for the next launch.
+func (a *app) closeRoom() {
+	room := a.room
+	a.publishRoom(nil, a.recent)
+	a.releaseRoom(room)
+}
+
+func (a *app) releaseRoom(room *direct.Session) {
 	if room != nil {
 		room.Close()
 		if a.mobile != nil {
@@ -23,6 +34,10 @@ func (a *app) leave() {
 }
 
 func (a *app) enter(req roomRequest) error {
+	return a.enterContext(a.ctx, req)
+}
+
+func (a *app) enterContext(parent context.Context, req roomRequest) error {
 	if req.Action != "host" && req.Action != "join" {
 		return errors.New("请先创建或加入网络")
 	}
@@ -46,7 +61,7 @@ func (a *app) enter(req roomRequest) error {
 			return err
 		}
 	}
-	ctx, cancel := context.WithCancel(a.ctx)
+	ctx, cancel := context.WithCancel(parent)
 	a.mu.Lock()
 	a.cancelRoom = cancel
 	a.mu.Unlock()
@@ -72,6 +87,10 @@ func (a *app) enter(req roomRequest) error {
 		room, err = invitation.Join(ctx, opts)
 	}
 	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		room.Close()
 		return err
 	}
 	a.publishRoom(room, req.savedSession(room))

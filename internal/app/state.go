@@ -17,6 +17,7 @@ type localProfile struct {
 func (a *app) state(w http.ResponseWriter, _ *http.Request) {
 	a.mu.Lock()
 	prefs, warning, session := a.prefs, a.settingsWarning, a.room
+	recovering, recoveryError := a.resume != nil, a.recoveryError
 	var recent *RecentSession
 	if a.recent != nil {
 		recent = &a.recent.RecentSession
@@ -24,15 +25,17 @@ func (a *app) state(w http.ResponseWriter, _ *http.Request) {
 	profile := localProfile{Name: prefs.Name(a.windowsName), WindowsName: a.windowsName, Custom: len(prefs.Photo) > 0, Hidden: prefs.HideAvatar, Version: a.profileVersion}
 	a.mu.Unlock()
 	v := struct {
-		Update           update.Status
-		Servers          []string
-		Profile          localProfile
-		Room             *direct.Status
-		Recent           *RecentSession `json:",omitempty"`
-		AutoOpen, Wintun bool
-		Android          bool
-		SettingsWarning  string
-	}{Profile: profile, Recent: recent, AutoOpen: prefs.AutoOpen, Wintun: prefs.Wintun, Android: a.mobile != nil, SettingsWarning: warning}
+		Update                      update.Status
+		Servers                     []string
+		Profile                     localProfile
+		Room                        *direct.Status
+		Recent                      *RecentSession `json:",omitempty"`
+		AutoOpen, AutoStart, Wintun bool
+		Recovering                  bool
+		RecoveryError               string
+		Android                     bool
+		SettingsWarning             string
+	}{Profile: profile, Recent: recent, AutoOpen: prefs.AutoOpen, AutoStart: prefs.AutoStart, Recovering: recovering, RecoveryError: recoveryError, Wintun: prefs.Wintun, Android: a.mobile != nil, SettingsWarning: warning}
 	if a.updates != nil {
 		v.Update = a.updates.Status()
 		for _, node := range a.updates.Servers() {

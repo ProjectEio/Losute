@@ -4,6 +4,7 @@ import type { Room } from '@/core/model/room'
 // the current code and public entry state on both platforms.
 export function invitationAction({ PublicSignal, Code }: Pick<Room, 'PublicSignal' | 'Code'>) {
   if (PublicSignal === 'opening') return 'opening'
+  if (PublicSignal === 'retrying') return 'retry'
   if (!Code) return 'create'
   if (PublicSignal && PublicSignal !== 'ready' && PublicSignal !== 'checking') return 'replace'
   return 'done'
@@ -11,19 +12,21 @@ export function invitationAction({ PublicSignal, Code }: Pick<Room, 'PublicSigna
 
 export const invitationLabels = {
   opening: '正在申请入口…',
-  create: '生成邀请码',
+  create: '参与值守',
+  retry: '立即重试',
   replace: '重新生成邀请码',
   done: '完成',
 } satisfies Record<ReturnType<typeof invitationAction>, string>
 
 export function showInviteStatus(room: Room) {
   const state = room.PublicSignal
-  return state !== '' && state !== 'ready' && state !== 'opening'
+  return state !== '' && state !== 'ready' && state !== 'opening' && state !== 'retrying'
 }
 
 const entryStatus = {
   '': '',
   opening: '正在申请邀请入口…',
+  retrying: '正在恢复邀请入口…',
   checking: '正在验证邀请入口…',
   dns: '邀请入口域名解析失败',
   timeout: '邀请入口响应超时',

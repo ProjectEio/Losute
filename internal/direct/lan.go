@@ -52,7 +52,7 @@ func (s *Session) start() error {
 		Broadcast: s.lan.addr(255),
 	}
 	s.startDiscovery()
-	if err := s.refresh(allowBootstrap); err != nil {
+	if err := s.bootstrap(); err != nil {
 		return err
 	}
 	if s.opts.Access == "" {

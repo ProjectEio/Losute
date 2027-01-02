@@ -52,6 +52,7 @@ type Preferences struct {
 	Nickname             string       `json:",omitempty"`
 	Photo                profilePhoto `json:",omitempty"`
 	AutoOpen, HideAvatar bool
+	AutoStart            bool `json:",omitempty"`
 	Port                 int
 	Wintun               bool
 	LoopbackOnly         bool       `json:"-"` // Internal test fixture, never read from settings.

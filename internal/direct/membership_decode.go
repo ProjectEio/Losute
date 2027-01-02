@@ -59,7 +59,7 @@ func (s *Session) decodeMember(i Invitation, r directory.Record) (member, bool) 
 	if p := s.peers[r.ID]; p != nil && s.invite.secret == i.secret {
 		m.pair = p.pair
 		if bytes.Equal(p.card.Body, r.Body) {
-			m.hello = hello{Name: p.Name, MAC: p.MAC, Networks: p.networks}
+			m.hello = hello{Name: p.Name, MAC: p.MAC, Networks: p.networks, Entry: p.entry}
 		}
 	}
 	s.mu.Unlock()

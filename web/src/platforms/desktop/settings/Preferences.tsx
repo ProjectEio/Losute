@@ -10,9 +10,9 @@ export function Preferences() {
   const { state, busy, actions, editProfile } = useControls()
   const { Profile: profile } = state
   const [saved, mark] = useState(false)
-  async function flip() {
+  async function save(result: Promise<boolean>) {
     mark(false)
-    mark(await actions.setAutoOpen(!state.AutoOpen))
+    mark(await result)
   }
   return (
     <section className="editor narrow">
@@ -29,7 +29,18 @@ export function Preferences() {
           <b>{profile.Name || '我'}</b>
           <span>编辑资料</span>
         </button>
-        <Toggle label="启动时打开浏览器" on={state.AutoOpen} toggle={() => void flip()} />
+        <Toggle
+          label="开机自启"
+          on={state.AutoStart}
+          toggle={() => void save(actions.setAutoStart(!state.AutoStart))}
+        />
+        <small>登录 Windows 后在托盘运行，自动回到上次未离开的房间。</small>
+        <Toggle
+          label="启动时打开浏览器"
+          on={state.AutoOpen}
+          toggle={() => void save(actions.setAutoOpen(!state.AutoOpen))}
+        />
+        <small>仅手动启动时打开，开机自启保持静默。</small>
         <AccessPicker />
       </fieldset>
       {state.Room && <small>接入设置在下次连接时生效</small>}

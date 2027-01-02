@@ -175,6 +175,9 @@ func (s *Session) applyPublication(pub publication, self directory.Record, peers
 	events := s.reconcile(self, peers, full)
 	s.repairConnectivity(s.lastSignal)
 	s.seat = self
+	if full || len(peers) > 0 {
+		s.entryChange.send()
+	}
 	s.signal.cursor = self.Cursor
 	if len(pub.Body) > 0 {
 		s.signal.profile = pub.profile

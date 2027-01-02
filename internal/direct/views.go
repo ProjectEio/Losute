@@ -43,7 +43,7 @@ type Status struct {
 	Forwarded, ForwardDrops           int
 	ForwardBytes                      int64
 	ID, Name, Code, Provider, Warning string
-	InviteExpiresAt                   int64 `json:",omitempty"`
+	ServingInvite                     bool
 	PublicSignal, InviteError         string
 	SignalHTTP                        int `json:",omitempty"`
 	Access                            Access

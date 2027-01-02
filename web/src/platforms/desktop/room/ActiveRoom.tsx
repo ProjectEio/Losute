@@ -57,7 +57,7 @@ export function ActiveRoom({ room }: { room: Room }) {
       </div>
       {room.InviteError && (
         <div className="warning" role="alert">
-          邀请入口创建失败：{room.InviteError}
+          {room.InviteError}
         </div>
       )}
       {room.Warning && <div className="warning">{room.Warning}</div>}

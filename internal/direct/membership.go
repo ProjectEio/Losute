@@ -25,6 +25,7 @@ func (s *Session) notifyPeers(events []peerEvent) {
 func (s *Session) removePeer(id string, p *peer, events *[]peerEvent) {
 	p.cancel()
 	delete(s.peers, id)
+	s.entryChange.send()
 	if events != nil {
 		*events = append(*events, peerEvent{name: p.Name, ip: p.IP})
 	}
@@ -96,7 +97,7 @@ func (p *peer) updateMember(m member) bool {
 		p.avatar = m.avatar
 		p.HasAvatar = len(p.avatar) > 0
 	}
-	p.card = m.card
+	p.card, p.entry = m.card, m.Entry
 	p.absent = false
 	p.slot, p.order = m.slot, m.order
 	p.MAC = m.MAC

@@ -12,6 +12,9 @@ export type Dashboard = {
   Update?: { Current: string; Latest: string; Checking: boolean; Offline: boolean }
   Profile: Profile
   AutoOpen: boolean
+  AutoStart: boolean
+  Recovering: boolean
+  RecoveryError: string
   Wintun: boolean
   Android: boolean
   SettingsWarning: string

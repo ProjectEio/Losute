@@ -50,6 +50,11 @@ func loadRecent(configFile string, loopback bool) *savedSession {
 	}
 	switch rec.Action {
 	case "host":
+		if rec.Provider.Public() {
+			if _, err := direct.ParseInvitation(rec.Code, false); err != nil {
+				return nil
+			}
+		}
 		if !validProvider(rec.Provider, loopback) {
 			return nil
 		}
@@ -69,6 +74,9 @@ func (a *app) publishRoom(room *direct.Session, next *savedSession) {
 	a.mu.Lock()
 	previous := a.recent
 	a.room, a.recent = room, next
+	if room != nil || next == nil || !next.Active {
+		a.resume, a.recoveryError = nil, ""
+	}
 	if room == nil && a.cancelRoom != nil {
 		a.cancelRoom()
 		a.cancelRoom = nil
@@ -121,9 +129,5 @@ func (a *app) reconnect(name string) error {
 	if strings.TrimSpace(name) == "" {
 		name = a.prefs.Name(a.windowsName)
 	}
-	err := a.enter(roomRequest{Action: rec.Action, Name: name, Provider: rec.Provider, Code: rec.Code})
-	if err != nil {
-		a.deactivateRecent()
-	}
-	return err
+	return a.enter(roomRequest{Action: rec.Action, Name: name, Provider: rec.Provider, Code: rec.Code})
 }

@@ -39,14 +39,10 @@ func (s *Session) Status() Status {
 			v.Peers = append(v.Peers, s.peerView(p, now, &space))
 		}
 	}
-	if s.inviteCtx != nil {
-		if s.inviteCtx.Err() == nil {
+	if s.inviteCtx != nil && s.inviteCtx.Err() == nil {
+		v.ServingInvite = s.entry.State == serving
+		if !s.invite.provider.Public() || v.PublicSignal == "ready" {
 			v.Code = s.invite.code()
-			if !s.inviteExpires.IsZero() {
-				v.InviteExpiresAt = s.inviteExpires.UnixMilli()
-			}
-		} else {
-			v.PublicSignal, v.SignalHTTP = "", 0
 		}
 	}
 	s.mu.Unlock()

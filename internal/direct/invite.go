@@ -40,7 +40,6 @@ func (s *Session) openDirectory(provider tunnel.Provider) error {
 	s.inviteCtx, s.stopInvite = ctx, cancel
 	s.invite.base, s.invite.provider = url, provider
 	s.publicSignal = ""
-	s.inviteExpires = time.Time{}
 	listener := &http.Server{Handler: signaling.Endpoint{Book: s.book, Token: s.invite.token}, ReadTimeout: 6 * time.Second, WriteTimeout: 6 * time.Second, MaxHeaderBytes: 8192}
 	s.workers.Go(func() { defer cancel(); _ = listener.Serve(ln) })
 	s.workers.Go(func() { <-ctx.Done(); _ = listener.Close() })
@@ -69,6 +68,7 @@ func (s *Session) CloseInvite() {
 	if s.stopInvite != nil {
 		s.stopInvite()
 		s.stopInvite, s.inviteCtx = nil, nil
-		s.publicSignal = ""
+		s.publicSignal, s.inviteError = "", ""
+		s.setEntry(entryRole{})
 	}
 }

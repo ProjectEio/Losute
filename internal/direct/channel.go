@@ -9,69 +9,70 @@ import (
 
 	"losute/internal/direct/directory"
 	"losute/internal/direct/signaling"
-	"losute/pkg/tunnel"
 )
 
-// The invitation lease affects only discovery. Established peers keep their local book.
-func (s *Session) openChannel() error {
-	s.mu.Lock()
-	inv, book := s.invite, s.book
-	s.mu.Unlock()
-	if !inv.server.Valid() || book == nil {
-		return errors.New("缺少受信任的信令服务器")
-	}
-	ctx, cancel := context.WithCancel(s.ctx)
-	connect, done := context.WithTimeout(ctx, 20*time.Second)
-	h, err := channel.Open(connect, inv.server, inv.seed[:])
-	done()
-	if err != nil {
-		cancel()
-		if errors.Is(err, channel.ErrUnavailable) {
-			return errors.New("该房间已有邀请通道，请直接加入或等待过期")
-		}
-		return errors.New("无法连接信令服务器，请稍后再试")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.stopInvite != nil {
-		s.stopInvite()
-	}
-	s.inviteCtx, s.stopInvite = ctx, cancel
-	s.invite.provider = tunnel.ProviderServer
-	s.inviteExpires = time.Now().Add(h.Lifetime)
-	s.publicSignal, s.inviteError = "ready", ""
-	expires := s.inviteExpires
-	s.workers.Go(func() {
-		stop := context.AfterFunc(ctx, h.Close)
-		timer := time.AfterFunc(h.Lifetime, h.Close)
-		_ = h.Serve(signaling.ChannelHandler(book))
-		timer.Stop()
-		stop()
-		s.mu.Lock()
-		if s.inviteCtx == ctx && ctx.Err() == nil {
-			s.publicSignal = ""
-			if time.Now().Add(2 * time.Second).Before(expires) {
-				s.inviteError = "邀请通道已断开，可重新开启"
-			} else {
-				s.inviteError = "邀请已过期，可用原令牌重新开启"
-			}
-		}
-		s.mu.Unlock()
-		cancel()
-	})
-	return nil
-}
+var (
+	errNoListener = errors.New("正在等待成员接管邀请入口")
+	errSignaling  = errors.New("暂时无法连接信令服务器")
+)
 
+// Local membership and its ICE paths survive listener failures. During
+// bootstrap only the authenticated broker may decide that a room is vacant.
 func (i Invitation) exchange(ctx context.Context, rec directory.Record) (map[string]directory.Record, error) {
 	if !i.provider.Public() {
 		return signaling.ExchangeLocal(ctx, i.base, i.provider, i.token, rec)
 	}
 	data, err := channel.Exchange(ctx, i.server, i.seed[:], directory.EncodeRequest(rec))
 	if errors.Is(err, channel.ErrUnavailable) {
-		return nil, errors.New("邀请已关闭或过期，可用原令牌重建房间")
+		return nil, errNoListener
 	}
 	if err != nil {
-		return nil, errors.New("无法连接信令服务器")
+		return nil, errSignaling
 	}
 	return signaling.ChannelReply(data)
+}
+
+func (i Invitation) register(ctx context.Context) (*channel.Host, error) {
+	connect, done := context.WithTimeout(ctx, 20*time.Second)
+	defer done()
+	return channel.Open(connect, i.server, i.seed[:])
+}
+
+// A restarting creator must join the surviving mesh. When everyone was
+// offline, the first returning member takes the vacant seat atomically.
+// Give the existing mesh a head start on a concurrent failover.
+func (s *Session) bootstrap() error {
+	err := s.refresh(allowBootstrap)
+	if !s.invite.provider.Public() || s.book != nil {
+		return err
+	}
+	if errors.Is(err, errSignaling) {
+		err = s.refresh(allowBootstrap)
+	}
+	if !errors.Is(err, errNoListener) {
+		return err
+	}
+	select {
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	case <-time.After(1200 * time.Millisecond):
+	}
+	h, err := s.invite.register(s.ctx)
+	if errors.Is(err, channel.ErrUnavailable) {
+		return s.refresh(allowBootstrap)
+	}
+	if err != nil {
+		return errSignaling
+	}
+	s.mu.Lock()
+	s.book = directory.New(s.id, s.wake)
+	s.pendingHost = h
+	s.mu.Unlock()
+	return s.refresh(allowBootstrap)
+}
+
+// RetryInvitation distinguishes a transient broker failure from an invalid
+// token, a full room, an access error or a denied device permission.
+func RetryInvitation(err error) bool {
+	return errors.Is(err, errSignaling) || errors.Is(err, errNoListener)
 }
