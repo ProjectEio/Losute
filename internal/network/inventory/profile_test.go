@@ -149,3 +149,38 @@ func TestSystemSnapshot(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowHostIPExcludesNonDefaultPublicAddresses(t *testing.T) {
+	if !(Snapshot{}).AllowHostIP(netip.MustParseAddr("2.0.0.1")) {
+		t.Fatal("unknown routing table should stay permissive")
+	}
+	s := summarize(Inventory{
+		RoutesKnown: true,
+		Links: []Link{
+			{Name: "wlan", Addresses: ips("192.168.1.15", "2409:8a02::1"), Gateways: ips("192.168.1.1"), Default4: true, Default6: true},
+			{Name: "vpn", Addresses: ips("2.0.0.1", "fd0a::1", "2001:db8::2")},
+			{Name: "lan2", Addresses: ips("10.10.0.5")},
+		},
+	})
+	for addr, want := range map[string]bool{
+		"192.168.1.15":   true,
+		"10.10.0.5":      true,
+		"2.0.0.1":        false,
+		"::ffff:2.0.0.1": false,
+		"2409:8a02::1":   true,
+		"2001:db8::2":    false,
+		"fd0a::1":        true,
+		"fe80::1":        false,
+	} {
+		if got := s.AllowHostIP(netip.MustParseAddr(addr)); got != want {
+			t.Errorf("AllowHostIP(%s) = %v, want %v", addr, got, want)
+		}
+	}
+	onlyNonDefault := summarize(Inventory{
+		RoutesKnown: true,
+		Links:       []Link{{Name: "vpn", Addresses: ips("2.0.0.1")}},
+	})
+	if !onlyNonDefault.AllowHostIP(netip.MustParseAddr("2.0.0.1")) {
+		t.Fatal("family without any default route should keep its candidate")
+	}
+}

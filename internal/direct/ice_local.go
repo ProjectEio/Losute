@@ -36,6 +36,11 @@ func (s *Session) candidateHandler(ctx context.Context, p *peer, l *path, n ice.
 		if !s.allowed(c, n) {
 			return
 		}
+		if !s.opts.LoopbackOnly && plan != nil && c.Type() == ice.CandidateTypeHost {
+			if addr, err := netip.ParseAddr(c.Address()); err != nil || !plan.Snapshot.AllowHostIP(addr) {
+				return
+			}
+		}
 		s.gather(p, l, user, c.Marshal())
 		if plan != nil && n.IsIPv4() && c.Type() == ice.CandidateTypeHost {
 			g.addHost(ctx, c)
