@@ -139,6 +139,29 @@ func TestStreamNewConnectionAfterQuiet(t *testing.T) {
 	}
 }
 
+func TestStreamLateProbeHasFixedDeadline(t *testing.T) {
+	now := time.Unix(100, 0)
+	var pacer Pacer
+	var selector Selector
+	a := Sample{Name: "udp4", Up: true, RTT: 40, Delivery: InitialRate}
+	b := Sample{Name: "udp6", Up: true, RTT: 85}
+	send := func(seq uint64, age time.Duration, want string) {
+		t.Helper()
+		at := now.Add(age)
+		plan := selector.ChooseAt([]Sample{a, b}, true, true, at)
+		plan.Flow = 1
+		packets, err := pacer.Schedule(pacer.StreamPlan(plan, at), at, seq, []byte("stream"))
+		if err != nil || packets[0].Path != want {
+			t.Fatal("unexpected path at", age, packets, err)
+		}
+	}
+	send(1, 0, a.Name)
+	a.Late, b.RTT = true, 25
+	send(2, a.ResponseBudget()/2, a.Name)
+	send(3, a.ResponseBudget()-1, a.Name)
+	send(4, a.ResponseBudget(), b.Name)
+}
+
 func TestStreamEscapesCongestedOrJitteryTCP(t *testing.T) {
 	now := time.Unix(100, 0)
 	data := make([]byte, 1200)
