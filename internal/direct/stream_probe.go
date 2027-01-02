@@ -55,24 +55,55 @@ func (p *streamProgress) claim(ports uint32, now time.Time, wait time.Duration) 
 	return a.next, true
 }
 
+// Peek reads an armed ACK without consuming it, so a caller that finds no
+// eligible packet can retry on a later write or heartbeat.
+func (p *streamProgress) peek(ports uint32, now time.Time, wait time.Duration) (uint32, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	a := p.slot(ports)
+	if a.ports != ports || a.at.IsZero() || now.Sub(a.at) < wait {
+		return 0, false
+	}
+	return a.next, true
+}
+
+// Claim only the exact ACK generation that was peeked. A newer ACK or a
+// sibling writer that already consumed it makes the claim fail.
+func (p *streamProgress) claimIf(ports, next uint32, now time.Time, wait time.Duration) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	a := p.slot(ports)
+	if a.ports != ports || a.next != next || a.at.IsZero() || now.Sub(a.at) < wait {
+		return false
+	}
+	a.at = time.Time{}
+	return true
+}
+
 // A radio outage can hide the first out-of-order segment for several RTTs.
 // While the sender is still producing data, cover just the unacknowledged
 // head of the original write burst, once per ACK advance. No new timer,
 // path switch or reservation. Keep half the repair budget for actual gaps.
 func (l *livePath) probeStream(frame []byte, now time.Time) error {
+	return l.probeStreamPorts(readSpan(frame).ports, now)
+}
+
+func (l *livePath) probeStreamPorts(ports uint32, now time.Time) error {
 	h := l.history
-	if h.credit <= repairCredit/2 {
+	if h == nil || ports == 0 || h.credit <= repairCredit/2 {
 		return nil
 	}
 	v := l.beats.Sample
 	wait := max(v.ResponseBudget(), 2*time.Duration(v.RTT*float64(time.Millisecond)), route.MinReportInterval)
-	ports := readSpan(frame).ports
-	next, ok := l.peer.acks.claim(ports, now, wait)
+	next, ok := l.peer.acks.peek(ports, now, wait)
 	if !ok {
 		return nil
 	}
 	first := h.unacked(l.serial, ports, next, now, wait)
 	if first.serial == 0 {
+		return nil
+	}
+	if !l.peer.acks.claimIf(ports, next, now, wait) {
 		return nil
 	}
 	for i := range uint64(pathBatch) {
@@ -93,8 +124,18 @@ func (l *livePath) probeStream(frame []byte, now time.Time) error {
 	return nil
 }
 
+// The heartbeat runs while the writer is idle or after the last frame of a
+// burst. Probe there as well so a dropped tail packet is still repaired.
+func (l *livePath) maybeProbeStream(now time.Time) error {
+	h := l.history
+	if h == nil || h.ports == 0 || h.credit <= repairCredit/2 || !now.Before(h.expires) {
+		return nil
+	}
+	return l.probeStreamPorts(h.ports, now)
+}
+
 func (h *streamHistory) unacked(serial uint64, ports, next uint32, now time.Time, wait time.Duration) sentStreamFrame {
-	for i := uint64(1); i < min(serial, historySlots); i++ {
+	for i := uint64(0); i < min(serial, historySlots); i++ {
 		e := h.ring[(serial-i)%historySlots]
 		if e.serial != serial-i || !now.Before(e.until) {
 			continue

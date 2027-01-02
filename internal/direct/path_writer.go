@@ -55,8 +55,12 @@ func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
 		return nil
 	}
 	kind := wire.Data
-	if pkt.Repairable && l.datagram() && readSpan(pkt.Frame).ports != 0 {
-		kind = wire.StreamData
+	var streamPorts uint32
+	if pkt.Repairable && l.datagram() {
+		streamPorts = readSpan(pkt.Frame).ports
+		if streamPorts != 0 {
+			kind = wire.StreamData
+		}
 	}
 	l.packet = binary.BigEndian.AppendUint64(append(l.packet[:0], kind), l.serial+1)
 	l.packet = binary.BigEndian.AppendUint64(l.packet, uint64(now.UnixMicro()))
@@ -73,11 +77,12 @@ func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
 	written := time.Now()
 	if kind == wire.StreamData {
 		l.rememberStream(pkt.Frame, written)
+		l.history.ports = streamPorts
 	}
 	l.controller.Sent(written, len(pkt.Frame))
 	l.beats.Written(written)
 	if kind == wire.StreamData {
-		return l.probeStream(pkt.Frame, written)
+		return l.probeStreamPorts(streamPorts, written)
 	}
 	return nil
 }
