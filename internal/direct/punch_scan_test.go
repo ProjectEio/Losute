@@ -3,10 +3,12 @@ package direct
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -158,9 +160,14 @@ type sprayTestNet struct {
 	transport.Net
 	router *multiRouter
 	onSend func(time.Time)
+	limit  int32
+	opened atomic.Int32
 }
 
 func (n *sprayTestNet) ListenUDP(string, *net.UDPAddr) (transport.UDPConn, error) {
+	if n.limit > 0 && n.opened.Add(1) > n.limit {
+		return nil, errors.New("socket limit reached")
+	}
 	return &scanTestSocket{
 		multiSock: n.router.listen(0),
 		onWrite:   func([]byte, *net.UDPAddr) { n.onSend(time.Now()) },
@@ -195,6 +202,11 @@ func TestPunchedSprayWaveScaling(t *testing.T) {
 				if len(times) != want {
 					t.Fatalf("got %d probes, want %d", len(times), want)
 				}
+				wave1End := times[punchSpraySockets-1].Sub(start)
+				wave2Start := times[punchSpraySockets].Sub(start)
+				if gap := wave2Start - wave1End; gap < 100*time.Millisecond {
+					t.Fatalf("wave1 to wave2 gap too tight: wave1End=%v wave2Start=%v gap=%v", wave1End, wave2Start, gap)
+				}
 				lastWave := times[len(times)-1].Sub(start)
 				if lastWave < budget/2 || lastWave >= budget {
 					t.Fatalf("final spray wave did not cover second half: last=%v budget=%v", lastWave, budget)
@@ -202,4 +214,36 @@ func TestPunchedSprayWaveScaling(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestPunchedSprayContinuesWavesOnSocketLimit(t *testing.T) {
+	a := testSession(t, Options{Name: "a", LoopbackOnly: true})
+	b := testSession(t, Options{Name: "b", LoopbackOnly: true})
+	synctest.Test(t, func(t *testing.T) {
+		p, l := pairedPeer(t, a, b)
+		p.ctx = t.Context()
+		router := newMultiWorld().addRouter("192.0.2.1", "10.0.0.1", multiOpen, 1)
+		var mu sync.Mutex
+		var times []time.Time
+		start := time.Now()
+		record := func(at time.Time) {
+			mu.Lock()
+			times = append(times, at)
+			mu.Unlock()
+		}
+		const maxExtra = 19
+		a.opts.iceNet = &sprayTestNet{router: router, onSend: record, limit: maxExtra}
+		base := &scanTestSocket{multiSock: router.listen(0), onWrite: func([]byte, *net.UDPAddr) { record(time.Now()) }}
+		remote := traversal.Offer{Addr: netip.MustParseAddr("192.0.2.2"), Port: 40000, Mode: traversal.Stable}
+		if _, hit := a.runPunchSpray(p, l, 1, base, remote, []byte("ab"), []byte("ba"), punchHalfWindow, false); hit || time.Since(start) != punchHalfWindow {
+			t.Fatalf("unexpected spray exit: hit=%v elapsed=%v", hit, time.Since(start))
+		}
+		want := 3 * (1 + maxExtra)
+		if len(times) != want {
+			t.Fatalf("got %d probes after socket limit, want %d", len(times), want)
+		}
+		if lastWave := times[len(times)-1].Sub(start); lastWave < punchHalfWindow/2 {
+			t.Fatalf("waves 2/3 did not fire after socket limit: last=%v", lastWave)
+		}
+	})
 }
