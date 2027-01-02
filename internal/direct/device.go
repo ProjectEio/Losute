@@ -10,12 +10,8 @@ import (
 
 // Fit full virtual TCP/UDP datagrams inside one standard 1500-byte IPv6/IPv4
 // UDP tunnel packet (IPv6 Limit = 1394B, leaving headroom for PPPoE/cellular
-// MTU and WindowFEC framing) so bulk streams avoid 100% K=2 sharding.
-// Buffers still allocate maxRoomMTU to remain wire-compatible with 1500B peers.
-const (
-	roomMTU    = 1380
-	maxRoomMTU = route.MaxPayload - 1 + vnet.SavedBytes
-)
+// MTU and WindowFEC framing) so bulk streams avoid K=2 sharding.
+const roomMTU = 1380
 
 type roomDevice struct {
 	vnet.Device
@@ -86,7 +82,7 @@ func (s *Session) runDevice(d *roomDevice) {
 }
 
 func (s *Session) writeDevice(d *roomDevice) {
-	buf := make([]byte, maxRoomMTU)
+	buf := make([]byte, roomMTU)
 	for {
 		var x injection
 		select {
@@ -135,7 +131,7 @@ func (s *Session) reassign(d *roomDevice) {
 }
 
 func (s *Session) readDevice(d *roomDevice) error {
-	buf := make([]byte, maxRoomMTU)
+	buf := make([]byte, roomMTU)
 	for s.ctx.Err() == nil {
 		n, err := d.Read(buf)
 		if err != nil {
