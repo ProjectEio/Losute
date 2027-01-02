@@ -11,7 +11,7 @@ import (
 func TestPlan(t *testing.T) {
 	ep := netip.MustParseAddr("198.51.100.1")
 	modes := []Offer{
-		{Addr: ep, Port: 40000, Mode: Unknown},
+		{Addr: ep, Port: 40000, Mode: Single},
 		{Addr: ep, Port: 40001, Mode: Stable},
 		{Addr: ep, Port: 40002, Mode: Variable},
 		{Addr: ep, Port: 40003, Mode: Variable, Delta: -2},
@@ -30,7 +30,7 @@ func TestPlan(t *testing.T) {
 		for j, b := range modes {
 			left, right := Plan(a, b, true), Plan(b, a, false)
 			expected := []Strategy{want[i][j]}
-			if a.Mode == Unknown && b.Mode == Unknown {
+			if a.Mode == Single && b.Mode == Single {
 				expected = []Strategy{Endpoint, Scan, Spray}
 			}
 			if !slices.Equal(left, expected) || len(right) != len(left) {
@@ -43,8 +43,13 @@ func TestPlan(t *testing.T) {
 			}
 		}
 	}
-	if Plan(Offer{}, modes[0], true) != nil || Plan(modes[1], Offer{}, false) != nil {
-		t.Fatal("invalid observation selected a strategy")
+	for _, invalid := range []Offer{
+		{}, {Addr: ep, Port: 40000}, {Addr: ep, Port: 40000, Mode: Single, Delta: 1},
+		{Addr: ep, Port: 40000, Mode: Variable, Delta: -33},
+	} {
+		if Plan(invalid, modes[0], true) != nil || Plan(modes[1], invalid, false) != nil {
+			t.Fatal("invalid observation selected a strategy")
+		}
 	}
 }
 
@@ -61,7 +66,7 @@ func TestPunchClassification(t *testing.T) {
 		{"192.0.2.1:40002", Variable, 2, "variable-port"},
 		{"192.0.2.1:52000", Variable, 0, "variable-port"},
 		{"192.0.2.2:40000", MultiExit, 0, "rainbow"},
-		{"", Unknown, 0, "single"},
+		{"", Single, 0, "single"},
 	} {
 		b := stun.Bindings{servers[0]: primary}
 		if tc.second != "" {
@@ -76,7 +81,6 @@ func TestPunchClassification(t *testing.T) {
 			t.Fatal("a lone difference must not be advertised as a port sequence")
 		}
 	}
-
 }
 
 func TestNetworkOfferEvidence(t *testing.T) {

@@ -161,14 +161,7 @@ func (l *livePath) orderStream(seq uint64, owned **rxFrame) (bool, error) {
 		span = readSpan(f.buf[wire.DataHeader:f.n])
 	}
 	if seq <= o.high {
-		if o.next != 0 && seq >= o.next {
-			if span.ports == o.last.ports {
-				l.fillGap(seq, owned)
-				return true, nil
-			}
-			return l.releaseGapSlot(seq, f, owned), nil
-		}
-		return false, nil
+		return l.receiveLate(seq, span, owned), nil
 	}
 	prev := o.high
 	gap := seq - prev - 1
@@ -242,16 +235,23 @@ func (l *livePath) fillGap(seq uint64, owned **rxFrame) {
 	}
 }
 
-// A late packet from another flow or a pure ACK resolves that gap slot too.
-// Deliver it immediately and drain subsequent frames instead of timing out.
-func (l *livePath) releaseGapSlot(seq uint64, f *rxFrame, owned **rxFrame) bool {
+func (l *livePath) receiveLate(seq uint64, span streamSpan, owned **rxFrame) bool {
 	o := &l.order
+	if o.next == 0 || seq < o.next {
+		return false
+	}
+	if span.ports == o.last.ports {
+		l.fillGap(seq, owned)
+		return true
+	}
+	// Another flow or a pure ACK can resolve a missing serial without
+	// advancing this stream's byte frontier.
 	slot := &o.pending[seq%historySlots]
 	if slot.frame != nil || slot.until.IsZero() {
 		return false
 	}
 	slot.until = time.Time{}
-	l.room.receiveOwned(l.peer, f.buf[wire.DataHeader:f.n], owned)
+	l.room.receiveOwned(l.peer, streamPayload(*owned), owned)
 	if seq == o.next {
 		l.drainGap(false)
 	}

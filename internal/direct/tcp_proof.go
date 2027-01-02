@@ -15,12 +15,13 @@ const challengeSize = 16
 
 var errTCPProof = errors.New("TCP peer authentication failed")
 
-// Bind the proof to a single direction and ICE generation. Length-prefixed
+// Bind the proof to one direction, generation and phase. Length-prefixed
 // strings keep independent credentials and identities unambiguous.
-func tcpProofAAD(network string, gen int, from, to, localUser, remoteUser string) string {
-	w := wire.Encoder("losute/tcp-open/v1")
+func tcpProofAAD(network string, gen, phase int, from, to, localUser, remoteUser string) string {
+	w := wire.Encoder("losute/tcp-open/v2")
 	w.Text(network)
 	w.Number(uint64(gen))
+	w.Number(uint64(phase))
 	w.Text(from)
 	w.Text(to)
 	w.Text(localUser)

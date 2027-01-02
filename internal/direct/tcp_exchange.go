@@ -18,6 +18,12 @@ func (s *Session) exchangeTCP4(p *peer, l *path, gen int, local traversal.Offer)
 		s.mu.Unlock()
 		return none, "restart"
 	}
+	if !local.Valid() {
+		l.ice.PunchError = "local-invalid"
+		s.mu.Unlock()
+		return none, "tcp-no-map"
+	}
+	l.ice.LocalMode, l.ice.LocalDelta = local.Mode.String(), local.Delta
 	l.local.Punch = local
 	l.ice.State = "tcp-waiting"
 	p.dirty++

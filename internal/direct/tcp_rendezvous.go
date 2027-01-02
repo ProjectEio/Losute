@@ -50,29 +50,27 @@ func (s *Session) openTCP4(p *peer, l *path, gen int, localUser, remoteUser stri
 		return none, "restart"
 	}
 	s.mu.Lock()
-	if s.plan.Load() != plan || l.remote.Generation != gen || s.obsolete(l, gen) {
+	if l.remote.Generation != gen || s.obsolete(l, gen) {
 		s.mu.Unlock()
 		return none, "restart"
 	}
 	localPunch := traversal.FromObservation(measurement.Latest, measurement.View, s.networkView.TCP4)
-	l.ice.observeLocal(localPunch, measurement.View.Pattern)
 	s.mu.Unlock()
 	remotePunch, state := s.exchangeTCP4(p, l, gen, localPunch)
 	if state != "" {
 		return none, state
 	}
 
-	verify, take := s.tcpVerifier(p, l.ice.Network, gen, localUser, remoteUser)
 	attempt := tcp4Attempt{
 		binding: b, localPunch: localPunch, remotePunch: remotePunch,
 		peerEP: netip.AddrPortFrom(remotePunch.Addr, remotePunch.Port),
-		verify: verify, take: take,
 	}
 	steps := traversal.Plan(localPunch, remotePunch, s.id < p.ID)
 	for i, step := range steps {
 		if ctx.Err() != nil || !s.startPunchPhase(l, gen, remotePunch, step) {
 			return none, "restart"
 		}
+		attempt.verify, attempt.take = s.tcpVerifier(p, l.ice.Network, gen, i, localUser, remoteUser)
 		res, err := attempt.run(ctx, gen, step, len(steps) > 1)
 		if res.stream != nil {
 			return res, ""
@@ -85,7 +83,7 @@ func (s *Session) openTCP4(p *peer, l *path, gen int, localUser, remoteUser stri
 }
 
 // An attempt owns one immutable pair of offers. Its verifier and result
-// lookup share the same generation and are discarded together.
+// lookup are scoped to a single phase and discarded together.
 type tcp4Attempt struct {
 	binding                 *tcpopen.Binding
 	localPunch, remotePunch traversal.Offer

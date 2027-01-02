@@ -43,7 +43,7 @@ type IceStatus = {
   Strategy?: 'endpoint' | 'scan' | 'spray' | 'seq-asc' | 'seq-desc'
   PunchError?: 'sock-error' | 'stun-error' | 'local-invalid' | 'wait-peer-timeout'
 }
-export type NatMode = 'unknown' | 'stable' | 'variable' | 'multi-exit' | 'single'
+export type NatMode = 'stable' | 'variable' | 'multi-exit' | 'single'
 export type Peer = {
   Plan: Plan
   Sent: number

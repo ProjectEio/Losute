@@ -53,7 +53,6 @@ export const types: Record<string, string> = {
 
 type IceStatus = Peer['ICE'][number]
 const natModes: Record<NatMode, string> = {
-  unknown: '未知',
   stable: '映射一致',
   variable: '端口随目标变化',
   'multi-exit': '多出口',

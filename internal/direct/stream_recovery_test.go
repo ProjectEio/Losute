@@ -42,9 +42,14 @@ func recoveryPair(t *testing.T) (*livePath, *livePath) {
 
 func sendStreamFrame(t *testing.T, l *livePath, start uint32, port uint16, age time.Duration) {
 	t.Helper()
+	sendTCPSegment(t, l, start, port, 100, age)
+}
+
+func sendTCPSegment(t *testing.T, l *livePath, start uint32, port uint16, size int, age time.Duration) {
+	t.Helper()
 	var pace route.Pacer
 	now := time.Now()
-	b := make([]byte, 1+1+20+100)
+	b := make([]byte, 1+1+20+size)
 	b[0], b[1], b[14], b[15] = appSegment, 6, 5<<4, 0x10
 	binary.BigEndian.PutUint16(b[2:], port)
 	binary.BigEndian.PutUint16(b[4:], 443)
@@ -324,20 +329,7 @@ func TestStreamLateOtherFlowReleasesGap(t *testing.T) {
 			a, b := recoveryPair(t)
 			sendStreamFrame(t, a, 0, 80, 0)
 			if tc.port == 0 {
-				ack := make([]byte, 1+1+20)
-				ack[0], ack[1], ack[14], ack[15] = appSegment, 6, 5<<4, 0x10
-				binary.BigEndian.PutUint16(ack[2:], 80)
-				binary.BigEndian.PutUint16(ack[4:], 443)
-				var pace route.Pacer
-				now := time.Now()
-				plan := route.Plan{Primary: a.network, Flow: 1, K: 1, Paths: []route.Sample{{Name: a.network, Up: true}}}
-				pkts, err := pace.Schedule(pace.StreamPlan(plan, now), now, a.serial+1, ack)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := a.transmit(pkts[0], now); err != nil {
-					t.Fatal(err)
-				}
+				sendTCPSegment(t, a, 100, 80, 0, 0)
 			} else {
 				sendStreamFrame(t, a, 100, tc.port, 0)
 			}
@@ -371,20 +363,7 @@ func TestStreamLateOtherFlowReleasesGap(t *testing.T) {
 func TestStreamPureACKPreservesRepairContext(t *testing.T) {
 	a, b := recoveryPair(t)
 	sendStreamFrame(t, a, 0, 80, 0)
-	ack := make([]byte, 1+1+20)
-	ack[0], ack[1], ack[14], ack[15] = appSegment, 6, 5<<4, 0x10
-	binary.BigEndian.PutUint16(ack[2:], 80)
-	binary.BigEndian.PutUint16(ack[4:], 443)
-	var pace route.Pacer
-	now := time.Now()
-	plan := route.Plan{Primary: a.network, Flow: 1, K: 1, Paths: []route.Sample{{Name: a.network, Up: true}}}
-	pkts, err := pace.Schedule(pace.StreamPlan(plan, now), now, a.serial+1, ack)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.transmit(pkts[0], now); err != nil {
-		t.Fatal(err)
-	}
+	sendTCPSegment(t, a, 100, 80, 0, 0)
 	sendStreamFrame(t, a, 100, 80, 0)
 	sendStreamFrame(t, a, 200, 80, 0)
 
@@ -393,5 +372,30 @@ func TestStreamPureACKPreservesRepairContext(t *testing.T) {
 	transferStream(t, a, b, 3)
 	if len(b.conn.(*streamWire).frames) != 1 {
 		t.Fatalf("expected StreamGap after pure ACK, got %d requests", len(b.conn.(*streamWire).frames))
+	}
+	transferStream(t, a, b, 2)
+	if b.order.next != 0 || b.order.last.end != 300 {
+		t.Fatal("failed to drain a gap following an ACK")
+	}
+}
+
+func TestStreamACKWhileWaitingForRetransmission(t *testing.T) {
+	a, b := recoveryPair(t)
+	for _, start := range []uint32{0, 100, 200} {
+		sendStreamFrame(t, a, start, 80, 0)
+	}
+	sendTCPSegment(t, a, 300, 80, 0, 0)
+	for _, start := range []uint32{100, 300, 400} {
+		sendStreamFrame(t, a, start, 80, 0)
+	}
+	for _, i := range []int{0, 2, 3, 4} {
+		transferStream(t, a, b, i)
+	}
+	if b.order.next != 0 || b.order.last.end != 300 {
+		t.Fatal("ACK or retransmission erased the latest data span")
+	}
+	transferStream(t, a, b, 6)
+	if b.order.next != 6 || len(b.conn.(*streamWire).frames) != 2 {
+		t.Fatal("lost the next gap after a native retransmission")
 	}
 }

@@ -18,9 +18,9 @@ type tcpOpenResult struct {
 	remoteType string
 }
 
-func (s *Session) tcpVerifier(p *peer, network string, gen int, localUser, remoteUser string) (tcpopen.Verify, func(*net.TCPConn, string, string) tcpOpenResult) {
-	tx := tcpProofAAD(network, gen, s.id, p.ID, localUser, remoteUser)
-	rx := tcpProofAAD(network, gen, p.ID, s.id, remoteUser, localUser)
+func (s *Session) tcpVerifier(p *peer, network string, gen, phase int, localUser, remoteUser string) (tcpopen.Verify, func(*net.TCPConn, string, string) tcpOpenResult) {
+	tx := tcpProofAAD(network, gen, phase, s.id, p.ID, localUser, remoteUser)
+	rx := tcpProofAAD(network, gen, phase, p.ID, s.id, remoteUser, localUser)
 	var mu sync.Mutex
 	authed := make(map[*net.TCPConn]tcpOpenResult)
 	verify := func(ctx context.Context, tc *net.TCPConn) error {
@@ -79,7 +79,7 @@ func (s *Session) openTCP6(p *peer, l *path, gen int, local, remote offer) (tcpO
 	if !from.IsValid() || !to.IsValid() || from == to {
 		return tcpOpenResult{}, "tcp-no-peer"
 	}
-	verify, take := s.tcpVerifier(p, l.ice.Network, gen, local.User, remote.User)
+	verify, take := s.tcpVerifier(p, l.ice.Network, gen, 0, local.User, remote.User)
 	_, setup, stop := s.startSetup(p, l, gen)
 	ctx, cancel := context.WithTimeout(setup, 6*time.Second)
 	c, err := tcpopen.Dial6(ctx, from, to, verify)

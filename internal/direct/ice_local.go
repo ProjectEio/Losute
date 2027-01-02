@@ -29,11 +29,14 @@ type localCandidates struct {
 func (s *Session) candidateHandler(ctx context.Context, p *peer, l *path, n ice.NetworkType, user string) func(ice.Candidate) {
 	g := localCandidates{session: s, peer: p, path: l, network: n, user: user, plan: l.plan}
 	return func(c ice.Candidate) {
+		if ctx.Err() != nil || g.plan.Context.Err() != nil {
+			return
+		}
 		if c == nil {
 			g.finish(ctx)
 			return
 		}
-		if g.plan.Context.Err() != nil || !s.allowed(c, n) {
+		if !s.allowed(c, n) {
 			return
 		}
 		var host netip.Addr

@@ -1,8 +1,6 @@
 package direct
 
-import (
-	"math/rand/v2"
-)
+import "math/rand/v2"
 
 func wrapDynamicPort(p int) uint16 {
 	const lo, span = 1024, 65536 - 1024
@@ -90,17 +88,13 @@ func predictPorts(basePort uint16, delta, total, stride, gen int) (ports []uint1
 // seqDiagonalTargets returns the ascending or descending sequential port
 // window for two-pass opposite-slope Symmetric-Seq <-> Symmetric-Seq punching.
 func seqDiagonalTargets(basePort uint16, delta int, ascending bool, count int) []uint16 {
-	step := delta
-	if step == 0 || step < -32 || step > 32 {
-		step = 1
-	}
 	out := make([]uint16, count)
 	for i := range count {
 		k := i + 1
 		if !ascending {
 			k = count - i
 		}
-		out[i] = wrapDynamicPort(int(basePort) + k*step)
+		out[i] = wrapDynamicPort(int(basePort) + k*delta)
 	}
 	return out
 }

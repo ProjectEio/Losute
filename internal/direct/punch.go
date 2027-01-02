@@ -114,12 +114,11 @@ func (s *Session) runPunchPlan(p *peer, l *path, gen int, base net.PacketConn, r
 		}
 		// The socket survives a phase change. Bind each handshake to its
 		// phase so a late probe cannot nominate the previous role's socket.
-		epoch := binary.BigEndian.AppendUint64(nil, uint64(gen))
-		if len(steps) > 1 {
-			epoch = append(epoch, byte(i))
-		}
-		tx := append([]byte("punch:"+s.id+p.ID+l.ice.Network), epoch...)
-		rx := append([]byte("punch:"+p.ID+s.id+l.ice.Network), epoch...)
+		var epoch [9]byte
+		binary.BigEndian.PutUint64(epoch[:], uint64(gen))
+		epoch[8] = byte(i)
+		tx := append([]byte("punch:"+s.id+p.ID+l.ice.Network), epoch[:]...)
+		rx := append([]byte("punch:"+p.ID+s.id+l.ice.Network), epoch[:]...)
 		keep := i+1 < len(steps)
 		var res punchResult
 		var hit bool
@@ -154,15 +153,6 @@ func (s *Session) setPunchError(l *path, gen int, reason string) {
 	}
 }
 
-// Record only the evidence from this binding. Remote unknown offers do
-// not distinguish a single observation from other missing evidence.
-func (v *ICEView) observeLocal(o traversal.Offer, pattern string) {
-	v.LocalMode, v.LocalDelta = o.Mode.String(), o.Delta
-	if o.Mode == traversal.Unknown && pattern == "single" {
-		v.LocalMode = "single"
-	}
-}
-
 func (s *Session) startPunchPhase(l *path, gen int, remote traversal.Offer, step traversal.Strategy) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -185,7 +175,7 @@ func (s *Session) publishUDPObservation(p *peer, l *path, gen int, measurement s
 		l.ice.PunchError = "local-invalid"
 		return traversal.Offer{}, "exhausted"
 	}
-	l.ice.observeLocal(localPunch, measurement.View.Pattern)
+	l.ice.LocalMode, l.ice.LocalDelta = localPunch.Mode.String(), localPunch.Delta
 	l.local.Complete = true
 	l.local.Punch = localPunch
 	l.ice.State = "punching"

@@ -110,7 +110,12 @@ func TestBirthdayPunchSymmetricVsPortRestrictedVNet(t *testing.T) {
 
 	t.Run("dual-stun", func(t *testing.T) {
 		a, b, _ := connectUDP(t, virtualDualSTUNRoom(t, port, sym))
-		t.Logf("A ICE=%+v B ICE=%+v", a.remote(b).ICE[0], b.remote(a).ICE[0])
+		left, right := a.remote(b).ICE[0], b.remote(a).ICE[0]
+		if left.LocalMode != "stable" || right.RemoteMode != "stable" || left.RemoteMode != "variable" ||
+			right.LocalMode != "variable" || left.RemoteDelta != right.LocalDelta ||
+			left.Strategy != traversal.Scan || right.Strategy != traversal.Spray {
+			t.Fatalf("inconsistent ICE observations: %+v and %+v", left, right)
+		}
 		if a.Status().Network.UDP4.Mode != "consistent" || b.Status().Network.UDP4.Mode != "variable-port" || b.Status().Network.UDP4.Delta != 1 {
 			t.Fatalf("unexpected mapping views: A=%+v B=%+v", a.Status().Network.UDP4, b.Status().Network.UDP4)
 		}
@@ -120,7 +125,7 @@ func TestBirthdayPunchSymmetricVsPortRestrictedVNet(t *testing.T) {
 		a, b, _ := connectUDP(t, virtualRoom(t, nil, sym, port))
 		left, right := a.remote(b).ICE[0], b.remote(a).ICE[0]
 		t.Logf("A ICE=%+v B ICE=%+v", left, right)
-		if left.LocalMode != "single" || right.LocalMode != "single" ||
+		if left.LocalMode != "single" || right.LocalMode != "single" || left.RemoteMode != "single" || right.RemoteMode != "single" ||
 			left.Strategy != traversal.Spray || right.Strategy != traversal.Scan {
 			t.Fatalf("wrong phase after single observations: %v and %v", left.Strategy, right.Strategy)
 		}

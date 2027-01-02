@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -55,14 +56,15 @@ func TestTCPProofRejectsMismatches(t *testing.T) {
 	rooms := routedRoom(t, nil)
 	alice, bob := rooms[0], rooms[1]
 	key := alice.peers[bob.id].pair
-	tx := tcpProofAAD("tcp4", 7, alice.id, bob.id, "alice", "bob")
-	rx := tcpProofAAD("tcp4", 7, bob.id, alice.id, "bob", "alice")
+	tx := tcpProofAAD("tcp4", 7, 0, alice.id, bob.id, "alice", "bob")
+	rx := tcpProofAAD("tcp4", 7, 0, bob.id, alice.id, "bob", "alice")
 	for name, wrong := range map[string]string{
-		"generation":  tcpProofAAD("tcp4", 8, alice.id, bob.id, "alice", "bob"),
-		"family":      tcpProofAAD("tcp6", 7, alice.id, bob.id, "alice", "bob"),
-		"credentials": tcpProofAAD("tcp4", 7, alice.id, bob.id, "alic", "ebob"),
+		"phase":       tcpProofAAD("tcp4", 7, 1, alice.id, bob.id, "alice", "bob"),
+		"generation":  tcpProofAAD("tcp4", 8, 0, alice.id, bob.id, "alice", "bob"),
+		"family":      tcpProofAAD("tcp6", 7, 0, alice.id, bob.id, "alice", "bob"),
+		"credentials": tcpProofAAD("tcp4", 7, 0, alice.id, bob.id, "alic", "ebob"),
 		"direction":   rx,
-		"identity":    tcpProofAAD("tcp4", 7, rooms[2].id, bob.id, "alice", "bob"),
+		"identity":    tcpProofAAD("tcp4", 7, 0, rooms[2].id, bob.id, "alice", "bob"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, b := net.Pipe()
@@ -133,7 +135,7 @@ func TestTCPOnlyAuthenticatedTransport(t *testing.T) {
 		p.paths = map[string]*path{"tcp4": l}
 		s.workers.Go(func() {
 			defer c.Close()
-			verify, take := s.tcpVerifier(p, "tcp4", 2, s.id, dst.id)
+			verify, take := s.tcpVerifier(p, "tcp4", 2, 0, s.id, dst.id)
 			if err := verify(p.ctx, c); err != nil {
 				t.Errorf("verify TCP peer: %v", err)
 				return
@@ -230,10 +232,47 @@ func TestTCPOfferCapability(t *testing.T) {
 		t.Fatal("lost TCP6 public endpoint")
 	}
 	prev = o
-	o.Punch = traversal.Offer{Addr: netip.MustParseAddr("1.1.1.1"), Port: 3000}
+	o.Punch = traversal.Offer{Addr: netip.MustParseAddr("1.1.1.1"), Port: 3000, Mode: traversal.Single}
 	offers, ok := decodeOffers(encodeOffers(map[string]offer{"tcp4": o}))
 	if !ok || !offers["tcp4"].OpenTCP || !offers["tcp4"].advances(prev) || offers["tcp4"].Punch != o.Punch {
 		t.Fatal("late offer failed to round-trip")
+	}
+}
+
+func TestTCPDiscoveryReportsOnlyCurrentGeneration(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			_ = c.Close()
+		}
+	}()
+	s := testSession(t, Options{Name: "map", Networks: []ice.NetworkType{ice.NetworkTypeTCP4}, TCPSTUN: []string{"stun:" + ln.Addr().String()}})
+	l := &path{plan: s.plan.Load(), changed: make(notice, 1), ice: ICEView{Network: "tcp4", Generation: 2},
+		local: offer{Generation: 2, Complete: true}, remote: offer{Generation: 2, Complete: true}}
+	p := &peer{ctx: t.Context(), paths: map[string]*path{"tcp4": l}}
+	_, l.ice.State = s.openTCP4(p, l, 2, "local", "remote")
+	stale := traversal.Offer{Addr: netip.MustParseAddr("1.1.1.1"), Port: 3000, Mode: traversal.Variable, Delta: 2}
+	if s.startPunchPhase(l, 1, stale, traversal.Scan) {
+		t.Fatal("stale connection phase accepted")
+	}
+	s.setPunchError(l, 1, "wait-peer-timeout")
+	space := viewSpace{ice: make([]ICEView, 1)}
+	view := s.peerView(p, time.Now(), &space).ICE[0]
+	if view.Generation != 2 || view.State != "tcp-no-map" || view.PunchError != "stun-error" {
+		t.Fatalf("unexpected failed discovery: %+v", view)
+	}
+	body, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"TCPMapping", "LocalMode", "RemoteMode", "Delta", "Strategy", "127.0.0.1", "1.1.1.1"} {
+		if strings.Contains(string(body), field) {
+			t.Fatalf("unexpected %q in %s", field, body)
+		}
 	}
 }
 
@@ -242,8 +281,8 @@ func TestTCPExchangeRejectsStaleOrUnsafePeer(t *testing.T) {
 	p := &peer{ctx: t.Context()}
 	local := traversal.Offer{Addr: netip.MustParseAddr("1.1.1.1"), Port: 3000, Mode: traversal.Stable}
 	for _, other := range []traversal.Offer{
-		{Addr: local.Addr, Port: local.Port},
-		{Addr: netip.MustParseAddr("100.71.1.1"), Port: 4567},
+		local,
+		{Addr: netip.MustParseAddr("100.71.1.1"), Port: 4567, Mode: traversal.Stable},
 	} {
 		l := &path{local: offer{Generation: 3}, remote: offer{Generation: 3, Punch: other}}
 		if _, state := s.exchangeTCP4(p, l, 3, local); state != "tcp-no-peer" {

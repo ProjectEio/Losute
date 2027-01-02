@@ -17,7 +17,7 @@ func Plan(local, remote Offer, localSmaller bool) []Strategy {
 	switch {
 	case !local.Valid() || !remote.Valid():
 		return nil
-	case local.Mode == Unknown && remote.Mode == Unknown:
+	case local.Mode == Single && remote.Mode == Single:
 		// A single observation on both sides gives no evidence of direction.
 		if localSmaller {
 			return []Strategy{Endpoint, Scan, Spray}
@@ -50,7 +50,9 @@ func (m Mode) String() string {
 		return "variable"
 	case MultiExit:
 		return "multi-exit"
+	case Single:
+		return "single"
 	default:
-		return "unknown"
+		return ""
 	}
 }

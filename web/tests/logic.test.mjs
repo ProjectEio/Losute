@@ -19,8 +19,8 @@ test('ICE details format only the observations and phase reported for this attem
   assert.equal(punchSummary({ PunchError: 'stun-error' }), 'STUN 观测失败')
   assert.equal(punchSummary({ LocalMode: 'single' }), '本机 单个样本')
   assert.equal(
-    punchSummary({ LocalMode: 'single', RemoteMode: 'unknown', Strategy: 'scan' }),
-    '本机 单个样本 · 对端 未知 · 生日扫描',
+    punchSummary({ LocalMode: 'single', RemoteMode: 'single', Strategy: 'scan' }),
+    '本机 单个样本 · 对端 单个样本 · 生日扫描',
   )
   assert.equal(
     punchSummary({
