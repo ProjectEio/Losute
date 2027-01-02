@@ -42,7 +42,10 @@ func (l *livePath) sendReady(pkt route.Packet, out <-chan route.Packet, incoming
 }
 
 func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
-	if now.After(pkt.Deadline) {
+	// Admission and handoff still use MaxQueue. Once assigned, an ordered
+	// segment can survive a writer stall for one feedback period. Dropping
+	// the head of a TCP window also blocks every later byte in that window.
+	if now.After(pkt.Deadline) && (!pkt.Stream || now.Sub(pkt.Deadline) > interval) {
 		l.room.mu.Lock()
 		l.peer.Dropped++
 		l.room.mu.Unlock()
@@ -56,6 +59,7 @@ func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
 	l.packet = binary.BigEndian.AppendUint64(append(l.packet[:0], wire.Data), l.serial+1)
 	l.packet = binary.BigEndian.AppendUint64(l.packet, uint64(now.UnixMicro()))
 	l.packet = append(l.packet, pkt.Frame...)
+	l.rememberStream(pkt, now)
 	if err := l.write(l.packet); err != nil {
 		if errors.Is(err, errDatagramSize) {
 			l.reduceMTU(len(l.packet), now)

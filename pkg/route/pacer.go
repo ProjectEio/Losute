@@ -25,6 +25,8 @@ type Packet struct {
 	Frame        []byte
 	At, Deadline time.Time
 	Priority     bool // due immediately, with serialization charged above queued data
+	Stream       bool // mandatory fragment of an ordered TCP segment
+	Repairable   bool // uncapped, single-datagram stream on a UDP carrier
 }
 
 // Keep reservations by channel even if the selector temporarily hides one.
@@ -152,6 +154,12 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	packets, err := s.commit(batch, &p, now, admission, seq, data, slots, minData, mice)
 	if err == nil {
 		s.accepted += size
+		if p.stream {
+			for i := range p.K {
+				packets[i].Stream = true
+			}
+			packets[0].Repairable = p.K == 1 && !isTCP(p.Primary) && !p.Paths[0].limited && p.Ceiling == 0 && !p.draining && !p.Brake
+		}
 		if p.Flow != 0 {
 			f := s.remember(&p, now, packets[0].Path)
 			f.wait = packets[0].At.Sub(now)

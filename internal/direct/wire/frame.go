@@ -2,6 +2,8 @@
 package wire
 
 const (
+	GapSize            = 1 + 8 + 1
+	RepairHeader       = 1 + 8
 	Ping          byte = 1
 	Pong          byte = 2
 	Data          byte = 3
@@ -13,6 +15,8 @@ const (
 	MTUProbe      byte = 9
 	MTUAck        byte = 10
 	ControlShard  byte = 11
+	StreamGap     byte = 12
+	StreamRepair  byte = 13
 	MTUHeader          = 1 + 2 + 8 // kind, plaintext length and random token
 	PathProofSize      = 1 + 16
 	DataHeader         = 1 + 8 + 8 // kind, packet sequence and send time

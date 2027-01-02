@@ -66,6 +66,16 @@ type shardLayout struct {
 	size, k, m int
 }
 
+// PlainPayload exposes only a complete, unprotected datagram. Shards
+// and window repairs must pass through the regular decoder.
+func PlainPayload(frame []byte) []byte {
+	if len(frame) <= header || frame[10] != 1 || frame[11] != 0 || frame[12] != 0 ||
+		int(binary.BigEndian.Uint16(frame[8:])) != len(frame)-header {
+		return nil
+	}
+	return frame[header:]
+}
+
 func (layout shardLayout) valid() bool {
 	return layout.size > 0 && layout.size <= maxWirePayload &&
 		layout.k >= 1 && layout.k <= maxShards && layout.m >= 0 && layout.m <= maxShards

@@ -39,6 +39,19 @@ type Segment []byte
 // TCP identifies an end-to-end, ACK-clocked stream in a parsed segment.
 func (s Segment) TCP() bool { return len(s) >= 1+tcpHeader && s[0] == tcp }
 
+// TCPPayload returns the byte range of a data segment. SYN, FIN and RST
+// change the TCP sequence space or connection lifetime and are excluded.
+func (s Segment) TCPPayload() (uint32, int) {
+	if !s.TCP() || s[14]&7 != 0 {
+		return 0, 0
+	}
+	h := int(s[13]>>4) * 4
+	if h < tcpHeader || h >= len(s)-1 {
+		return 0, 0
+	}
+	return binary.BigEndian.Uint32(s[5:]), len(s) - 1 - h
+}
+
 func (s Segment) valid(group bool) bool {
 	if len(s) < 1+udpHeader {
 		return false

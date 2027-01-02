@@ -126,6 +126,10 @@ func (l *livePath) handleFrame(data []byte, owned *rxFrame) error {
 		}
 		s.mu.Unlock()
 		s.notifyPeers(events)
+	case wire.StreamGap:
+		return l.answerGap(data, time.Now())
+	case wire.StreamRepair:
+		l.receiveRepair(data, &owned)
 	case wire.Data:
 		if len(data) <= wire.DataHeader {
 			return nil
@@ -134,7 +138,11 @@ func (l *livePath) handleFrame(data []byte, owned *rxFrame) error {
 		seq := binary.BigEndian.Uint64(data[1:])
 		sent := int64(binary.BigEndian.Uint64(data[9:]))
 		l.received++
-		l.receiver.Observe(seq, sent, len(frame)+route.Overhead, time.Now())
+		now := time.Now()
+		l.receiver.Observe(seq, sent, len(frame)+route.Overhead, now)
+		if held, err := l.orderStream(seq, &owned, now); held || err != nil {
+			return err
+		}
 		s.receiveOwned(p, frame, &owned)
 	}
 	return nil

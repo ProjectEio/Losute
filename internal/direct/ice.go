@@ -20,6 +20,8 @@ const (
 // A live path has one writer. It owns the pacing timer, probe history,
 // transport counters and all reusable output buffers for this generation.
 type livePath struct {
+	history                      *streamHistory
+	order                        streamOrder
 	room                         *Session
 	peer                         *peer
 	path                         *path
@@ -92,6 +94,7 @@ func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network stri
 func (l *livePath) run(out <-chan route.Packet) {
 	done := make(chan struct{})
 	defer close(done)
+	defer l.order.close()
 	// Absorb a full writer burst before backpressuring the socket reader.
 	incoming := make(chan *rxFrame, writerSlots)
 	l.room.workers.Go(func() { l.readFrames(incoming, done) })
@@ -150,7 +153,13 @@ func (l *livePath) run(out <-chan route.Packet) {
 		case staged = <-readOut:
 		case <-sendAt:
 			readOut, sendAt = out, nil
+		case <-l.order.timeout:
+			l.drainGap(true)
+			continue
 		case <-tick.C:
+			if l.history != nil && time.Now().After(l.history.expires) {
+				l.history = nil
+			}
 			if l.heartbeat(tick) != nil || l.expired(time.Now()) {
 				return
 			}
