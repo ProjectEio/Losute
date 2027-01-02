@@ -29,6 +29,7 @@ type streamHistory struct {
 	ring    [historySlots]sentStreamFrame
 	expires time.Time
 	credit  int
+	ports   uint32
 }
 
 // At most one batch can be repaired immediately. Refill from actual

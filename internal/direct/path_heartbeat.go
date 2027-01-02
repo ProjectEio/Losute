@@ -61,6 +61,9 @@ func (l *livePath) heartbeat(tick *time.Ticker) error {
 	if err := l.probeMTU(now); err != nil {
 		return err
 	}
+	if err := l.maybeProbeStream(now); err != nil {
+		return err
+	}
 	if book == nil || !active {
 		return nil
 	}

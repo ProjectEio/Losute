@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"losute/internal/direct/wire"
 )
 
 func queuedStream(t *testing.T, src, dst *livePath, i int) *rxFrame {
@@ -68,14 +70,14 @@ func TestStreamProgressAcrossWriters(t *testing.T) {
 	progress.observe(reverseACK(0xfffffff0), at)
 	progress.observe(reverseACK(42), at)
 	progress.observe(reverseACK(20), at.Add(interval))
-	if _, ok := progress.claim(ports+pathBatch, at.Add(interval), interval); ok {
+	if _, ok := progress.peek(ports+pathBatch, at.Add(interval), interval); ok {
 		t.Fatal("another port claimed an ACK through a hash collision")
 	}
 	var claims atomic.Int32
 	var writers sync.WaitGroup
 	for range pathBatch {
 		writers.Go(func() {
-			if next, ok := progress.claim(ports, at.Add(interval), interval); ok {
+			if next, ok := progress.peek(ports, at.Add(interval), interval); ok && progress.claimIf(ports, next, at.Add(interval), interval) {
 				claims.Add(1)
 				if next != 42 {
 					t.Errorf("ACK regressed to %d", next)
@@ -88,7 +90,7 @@ func TestStreamProgressAcrossWriters(t *testing.T) {
 		t.Fatalf("one cumulative ACK triggered %d writers", claims.Load())
 	}
 	progress.observe(reverseACK(42), at.Add(interval))
-	if _, ok := progress.claim(ports, at.Add(2*interval), interval); ok {
+	if _, ok := progress.peek(ports, at.Add(2*interval), interval); ok {
 		t.Fatal("duplicate ACK rearmed an already consumed probe")
 	}
 }
@@ -103,7 +105,7 @@ func TestStreamProgressRejectsNonACK(t *testing.T) {
 	}
 	progress.observe(append(reverseACK(120), 0), at)
 	progress.observe([]byte{appSegment, 6}, at)
-	if _, ok := progress.claim(80<<16|443, at.Add(interval), interval); ok {
+	if _, ok := progress.peek(80<<16|443, at.Add(interval), interval); ok {
 		t.Fatal("a non-ACK armed an early repair")
 	}
 }
@@ -172,4 +174,85 @@ func TestStreamProbeDoesNotJump(t *testing.T) {
 	transferStream(t, b, a, 0)
 	transferStream(t, a, b, 5)
 	expectStream(t, b, 100, 200)
+}
+
+func TestStreamProbePreservesACKBeforeWait(t *testing.T) {
+	a, b := recoveryPair(t)
+	start := time.Now()
+	a.beats.Sample.RTT = 40
+	sendStreamFrame(t, a, 0, 80, 0)
+	sendStreamFrame(t, a, 100, 80, 0)
+	sendStreamFrame(t, a, 200, 80, 0)
+	h := a.history
+	h.ring[1].until = start.Add(recoveryHorizon)
+	h.ring[2].until = start.Add(16*time.Millisecond + recoveryHorizon)
+	h.ring[3].until = start.Add(84*time.Millisecond + recoveryHorizon)
+	ports := readSpan(h.ring[1].frame).ports
+	a.peer.acks.observe(reverseACK(100), start)
+	if err := a.probeStreamPorts(ports, start.Add(84*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(a.conn.(*streamWire).frames); got != 3 {
+		t.Fatalf("probed a young unacked frame: %d frames", got)
+	}
+	if err := a.probeStreamPorts(ports, start.Add(96*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(a.conn.(*streamWire).frames); got != 4 {
+		t.Fatalf("lost the armed ACK before the frame aged: %d frames", got)
+	}
+	f := queuedStream(t, a, b, 3)
+	if f.buf[0] != wire.StreamRepair || binary.BigEndian.Uint64(f.buf[1:]) != 2 {
+		t.Fatalf("expected repair of frame 1, got kind %d serial %d", f.buf[0], binary.BigEndian.Uint64(f.buf[1:]))
+	}
+	if err := a.probeStreamPorts(ports, start.Add(190*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(a.conn.(*streamWire).frames); got != 4 {
+		t.Fatalf("consumed ACK rearmed the probe: %d frames", got)
+	}
+}
+
+func TestStreamProbeTailLossViaHeartbeat(t *testing.T) {
+	a, b := recoveryPair(t)
+	start := time.Now()
+	a.beats.Sample.RTT = 40
+	sendStreamFrame(t, a, 0, 80, 0)
+	sendStreamFrame(t, a, 100, 80, 0)
+	h := a.history
+	h.ring[1].until = start.Add(recoveryHorizon)
+	h.ring[2].until = start.Add(10*time.Millisecond + recoveryHorizon)
+	h.ports = readSpan(h.ring[2].frame).ports
+	if a.serial != 2 {
+		t.Fatalf("expected the tail frame as serial 2, got %d", a.serial)
+	}
+	a.peer.acks.observe(reverseACK(100), start)
+	if err := a.maybeProbeStream(start.Add(70 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(a.conn.(*streamWire).frames); got != 2 {
+		t.Fatalf("probed before the wait elapsed: %d frames", got)
+	}
+	if err := a.maybeProbeStream(start.Add(95 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(a.conn.(*streamWire).frames); got != 3 {
+		t.Fatalf("tail loss was not repaired: %d frames", got)
+	}
+	f := queuedStream(t, a, b, 2)
+	if f.buf[0] != wire.StreamRepair || binary.BigEndian.Uint64(f.buf[1:]) != 2 {
+		t.Fatalf("expected repair of tail serial 2, got kind %d serial %d", f.buf[0], binary.BigEndian.Uint64(f.buf[1:]))
+	}
+	if err := a.maybeProbeStream(start.Add(150 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(a.conn.(*streamWire).frames); got != 3 {
+		t.Fatalf("repeated probe resent the tail repair: %d frames", got)
+	}
+	transferStream(t, a, b, 0)
+	transferStream(t, a, b, 2)
+	expectStream(t, b, 0, 100)
+	if b.order.next != 0 || len(b.conn.(*streamWire).frames) != 0 {
+		t.Fatalf("tail repair left a gap: next=%d requests=%d", b.order.next, len(b.conn.(*streamWire).frames))
+	}
 }
