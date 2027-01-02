@@ -1,4 +1,4 @@
-import type { Plan } from '@/core/model/network'
+import type { NatMode, Plan } from '@/core/model/network'
 
 export function pathName(n: string) {
   if (!n) return '—'
@@ -17,14 +17,6 @@ export function fec(p: Plan) {
 export const ms = (v: number) => (v > 0 && v < 0.1 ? '<0.1' : v.toFixed(1))
 export const rttText = (v?: number) => (v ? ms(v) + ' ms' : '测量中')
 
-export const mappingLabels: Record<string, string> = {
-  pending: '观测中',
-  unknown: '无响应',
-  single: '单个目标响应',
-  consistent: '各目标映射一致',
-  'variable-port': '公网端口随目标变化',
-  rainbow: '测得多个出口',
-}
 export const iceLabels: Record<string, string> = {
   gathering: '收集本机地址',
   waiting: '等待对端',
@@ -65,9 +57,15 @@ const natModes: Record<string, string> = {
   stable: '一致',
   variable: '随目标变化',
   'multi-exit': '多出口',
+}
+const natPatterns: Record<string, string> = {
   single: '单目标',
   unobserved: '无响应',
   incomplete: '不完整',
+  sequential: '连续等差',
+  difference: '单次差值',
+  alternating: '交替变化',
+  irregular: '无规律',
 }
 export const strategyLabels: Record<string, string> = {
   endpoint: '协商端点重试',
@@ -86,13 +84,13 @@ export const strategyLabels: Record<string, string> = {
   'sock-error': '建套接字失败',
   'stun-error': 'STUN 观测失败',
   'local-invalid': '本机映射无效',
+  'peer-invalid': '对端映射无效',
   'wait-peer-timeout': '等待对端观测超时',
 }
-export function natModeText(raw?: string) {
-  if (!raw) return '—'
-  const match = /^([a-z-]+)\(([^)]+)\)$/.exec(raw)
-  if (!match) return natModes[raw] || raw
-  const [, base = '', detail = ''] = match
-  const baseLabel = natModes[base] || base
-  return `${baseLabel}(${natModes[detail] || detail})`
+export function natModeText(m?: NatMode) {
+  if (!m?.Mode) return '—'
+  const base = natModes[m.Mode] || m.Mode
+  if (m.Delta) return `${base}(${m.Delta > 0 ? '+' : ''}${m.Delta})`
+  if (m.Pattern) return `${base}(${natPatterns[m.Pattern] || m.Pattern})`
+  return base
 }

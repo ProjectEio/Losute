@@ -115,9 +115,6 @@ func (s *Session) peerView(p *peer, now time.Time, space *viewSpace) PeerView {
 			if l.remote.Generation == l.local.Generation && l.remote.Punch.Valid() {
 				iv.Remote++
 			}
-			if now.Sub(l.tcpObserved) < tcpObservationTTL {
-				iv.TCPMapping = l.tcpMapping
-			}
 		}
 		view.ICE = append(view.ICE, iv)
 	}

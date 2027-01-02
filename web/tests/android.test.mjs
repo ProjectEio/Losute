@@ -161,7 +161,7 @@ test('Direct drafts stay with the member even when names match or a member leave
   assert.equal(await draft.inputValue(), '')
 })
 
-test('TCP mapping diagnostics stay distinct from the active UDP route on a narrow screen', async (t) => {
+test('Structured punch diagnostics stay distinct from the active UDP route on a narrow screen', async (t) => {
   const room = network()
   const peer = room.Peers[0]
   peer.Paths = [{ Name: 'udp4', Up: true, RTT: 45, Rate: 1000, Loss: 0, Delivery: 500, Queue: 0, Jitter: 2 }]
@@ -170,7 +170,11 @@ test('TCP mapping diagnostics stay distinct from the active UDP route on a narro
     {
       Network: 'tcp4',
       State: 'tcp-refused',
-      TCPMapping: 'variable-port',
+      Punch: {
+        Local: { Mode: 'variable', Pattern: 'irregular' },
+        Remote: { Mode: 'stable' },
+        Strategy: 'spray',
+      },
       Generation: 1,
       Local: 2,
       Remote: 2,
@@ -182,13 +186,24 @@ test('TCP mapping diagnostics stay distinct from the active UDP route on a narro
   await page.locator('.mMember').first().tap()
   await page.getByText('ICE 连接详情', { exact: true }).tap()
   await page.getByText('TCP 连接被拒绝', { exact: true }).waitFor()
-  await page.getByText('本机 TCP 公网端口随目标变化').waitFor()
+  await page.getByText('随目标变化(无规律) ↔ 一致 · TCP 喷洒').waitFor()
   assert.ok(await page.locator('.mDetail').evaluate((el) => el.scrollWidth <= el.clientWidth))
-  Object.assign(peer.ICE[1], { State: 'connected', LocalType: 'so', RemoteType: 'so', SetupMS: 650 })
+  Object.assign(peer.ICE[1], {
+    State: 'connected',
+    LocalType: 'so',
+    RemoteType: 'so',
+    SetupMS: 650,
+    Punch: {
+      Local: { Mode: 'variable', Delta: 1 },
+      Remote: { Mode: 'stable' },
+      Strategy: 'spray',
+    },
+  })
   peer.Paths.push({ ...peer.Paths[0], Name: 'tcp4' })
   await refresh()
   await page.getByText(/TCP 同时打开 → TCP 同时打开/).waitFor()
-  assert.equal(await page.getByText('本机 TCP 公网端口随目标变化').count(), 0)
+  await page.getByText('随目标变化(+1) ↔ 一致 · TCP 喷洒').waitFor()
+  assert.ok(await page.locator('.mDetail').evaluate((el) => el.scrollWidth <= el.clientWidth))
 })
 
 test('History position and unread count survive navigation and identical timestamps', async (t) => {

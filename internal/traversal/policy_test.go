@@ -124,3 +124,45 @@ func TestNetworkOfferEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestPolicyStringRepresentations(t *testing.T) {
+	for mode, want := range map[Mode]string{
+		Unknown:   "unknown",
+		Stable:    "stable",
+		Variable:  "variable",
+		MultiExit: "multi-exit",
+		Mode(99):  "unknown",
+	} {
+		if got := mode.String(); got != want {
+			t.Errorf("Mode(%d).String() = %q, want %q", mode, got, want)
+		}
+	}
+	for strategy, want := range map[UDPStrategy]string{
+		UDPSkip:          "skip",
+		UDPEndpoint:      "endpoint",
+		UDPBirthdayScan:  "birthday-scan",
+		UDPBirthdaySpray: "birthday-spray",
+		UDPSeqDiagAsc:    "seq-asc",
+		UDPSeqDiagDesc:   "seq-desc",
+		UDPFallbackBoth:  "fallback-both",
+	} {
+		if got := strategy.String(); got != want {
+			t.Errorf("UDPStrategy(%d).String() = %q, want %q", strategy, got, want)
+		}
+	}
+	for strategy, want := range map[TCPStrategy]string{
+		TCPDirect:          "direct",
+		TCPRetryEndpoint:   "retry-endpoint",
+		TCPScan:            "scan",
+		TCPSpray:           "spray",
+		TCPSeqDiagAsc:      "seq-asc",
+		TCPSeqDiagDesc:     "seq-desc",
+		TCPDirectThenScan:  "direct-then-scan",
+		TCPDirectThenSpray: "direct-then-spray",
+		TCPFallbackBoth:    "fallback-both",
+	} {
+		if got := strategy.String(); got != want {
+			t.Errorf("TCPStrategy(%d).String() = %q, want %q", strategy, got, want)
+		}
+	}
+}

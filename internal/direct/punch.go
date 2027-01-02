@@ -2,8 +2,8 @@ package direct
 
 import (
 	"encoding/binary"
-	"fmt"
 	"net"
+	"net/netip"
 	"time"
 
 	"github.com/pion/ice/v4"
@@ -51,7 +51,7 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 
 	baseSock, err := s.observationSocket(false)
 	if err != nil {
-		s.setPunchDiag(l, gen, "", "", "sock-error")
+		s.setPunchDiag(l, gen, PunchView{Strategy: "sock-error"})
 		return "exhausted"
 	}
 	keepBase := false
@@ -68,29 +68,29 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 		return "restart"
 	}
 	if err != nil || !measurement.Latest.IsValid() {
-		s.setPunchDiag(l, gen, formatLocalMode(measurement.View, traversal.Offer{}), "", "stun-error")
+		s.setPunchDiag(l, gen, PunchView{Local: localNATMode(measurement.View, traversal.Offer{}), Strategy: "stun-error"})
 		return "exhausted"
 	}
 
 	localPunch, state := s.publishUDPObservation(p, l, gen, measurement)
+	localMode := localNATMode(measurement.View, localPunch)
 	if state != "" {
 		if state == "exhausted" {
-			s.setPunchDiag(l, gen, formatLocalMode(measurement.View, localPunch), "", "local-invalid")
+			s.setPunchDiag(l, gen, PunchView{Local: localMode, Strategy: "local-invalid"})
 		}
 		return state
 	}
-	localMode := formatLocalMode(measurement.View, localPunch)
-	s.setPunchDiag(l, gen, localMode, "", "")
+	s.setPunchDiag(l, gen, PunchView{Local: localMode})
 	remotePunch, state := s.waitForUDPObservation(p, l, gen)
 	if state != "" {
 		if state == "exhausted" {
-			s.setPunchDiag(l, gen, localMode, "", "wait-peer-timeout")
+			s.setPunchDiag(l, gen, PunchView{Local: localMode, Strategy: "wait-peer-timeout"})
 		}
 		return state
 	}
 
 	strategy := traversal.ChooseUDP(localPunch, remotePunch, s.id < p.ID)
-	s.setPunchDiag(l, gen, localMode, formatOfferMode(remotePunch), strategy.String())
+	s.setPunchDiag(l, gen, PunchView{Local: localMode, Remote: offerNATMode(remotePunch), Strategy: strategy.String()})
 	if strategy == traversal.UDPSkip {
 		return "exhausted"
 	}
@@ -157,36 +157,32 @@ func (s *Session) genSuperseded(l *path, gen int) bool {
 	return s.obsolete(l, gen)
 }
 
-func (s *Session) setPunchDiag(l *path, gen int, localMode, remoteMode, strategy string) {
+func (s *Session) setPunchDiag(l *path, gen int, punch PunchView) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.obsolete(l, gen) {
 		return
 	}
-	if localMode != "" {
-		l.ice.LocalMode = localMode
-	}
-	if remoteMode != "" {
-		l.ice.RemoteMode = remoteMode
-	}
-	if strategy != "" {
-		l.ice.Strategy = strategy
-	}
+	l.ice.Punch = punch
 }
 
-func formatOfferMode(o traversal.Offer) string {
-	mode := o.Mode.String()
+func offerNATMode(o traversal.Offer) NATModeView {
+	m := NATModeView{Mode: o.Mode.String()}
 	if o.Mode == traversal.Variable && o.Delta != 0 {
-		return fmt.Sprintf("%s(%+d)", mode, o.Delta)
+		m.Delta = o.Delta
 	}
-	return mode
+	return m
 }
 
-func formatLocalMode(view stun.MappingView, o traversal.Offer) string {
-	if o.Mode == traversal.Unknown && view.Pattern != "" {
-		return "unknown(" + view.Pattern + ")"
+func localNATMode(view stun.MappingView, o traversal.Offer) NATModeView {
+	if o.Mode == traversal.Unknown && view.Mode != "" {
+		o = traversal.FromObservation(netip.AddrPort{}, view, stun.MappingView{})
 	}
-	return formatOfferMode(o)
+	m := offerNATMode(o)
+	if view.Pattern != "" && (o.Mode == traversal.Unknown || o.Mode == traversal.Variable && o.Delta == 0) {
+		m.Pattern = view.Pattern
+	}
+	return m
 }
 
 func (s *Session) publishUDPObservation(p *peer, l *path, gen int, measurement stunpool.Observation) (traversal.Offer, string) {
@@ -197,7 +193,7 @@ func (s *Session) publishUDPObservation(p *peer, l *path, gen int, measurement s
 	}
 	localPunch := traversal.FromObservation(measurement.Latest, measurement.View, s.networkView.UDP4)
 	if !localPunch.Valid() {
-		return traversal.Offer{}, "exhausted"
+		return localPunch, "exhausted"
 	}
 	l.local.Complete = true
 	l.local.Punch = localPunch

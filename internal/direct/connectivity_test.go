@@ -118,7 +118,7 @@ func TestNetworkHandoverIgnoresOldResults(t *testing.T) {
 		t.Fatal("network view exposes local link details")
 	}
 
-	pending := &path{plan: old, local: offer{Generation: 1}, remote: offer{Generation: 1}, changed: make(notice, 1), tcpMapping: "consistent", tcpObserved: time.Now()}
+	pending := &path{plan: old, local: offer{Generation: 1}, remote: offer{Generation: 1}, changed: make(notice, 1)}
 	active := &path{plan: old, changed: make(notice, 1), out: make(chan route.Packet, 1)}
 	stalled := &path{plan: old, changed: make(notice, 1), out: make(chan route.Packet, 1), sample: route.Sample{Stalled: true}}
 	p := &peer{ctx: s.ctx, paths: map[string]*path{"tcp4": pending, "udp4": active, "udp6": stalled}}
@@ -141,13 +141,14 @@ func TestNetworkHandoverIgnoresOldResults(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("obsolete attempt stayed queued")
 	}
-	if active.out == nil || len(active.changed) != 0 || len(stalled.changed) != 1 || !pending.tcpObserved.IsZero() || pending.tcpMapping != "" {
+	if active.out == nil || len(active.changed) != 0 || len(stalled.changed) != 1 {
 		t.Fatal("wrong handover state")
 	}
 	s.recordObservation(old, false, stun.MappingView{Replies: 8, Changes: 4})
 	s.recordObservation(old, true, stun.MappingView{Replies: 8, Changes: 4})
 	s.markRetry(pending, 1)
-	if s.networkView.UDP4.Replies != 0 || s.networkView.UDP6.Replies != 0 || pending.ice.State != "" {
+	s.setPunchDiag(pending, 1, PunchView{Local: NATModeView{Mode: "stable"}, Strategy: "direct"})
+	if s.networkView.UDP4.Replies != 0 || s.networkView.UDP6.Replies != 0 || pending.ice.State != "" || pending.ice.Punch != (PunchView{}) {
 		t.Fatal("late result committed to new network")
 	}
 	s.recordObservation(next, true, stun.MappingView{Replies: 3, Changes: 1})
