@@ -97,9 +97,11 @@ func (v Sample) needsHandoff(best Sample) bool {
 	// A whole queue budget saved in propagation or jitter is worth an
 	// immediate handoff. Use the existing congestion and loss signals.
 	excess := max(v.RTT-best.RTT, v.Jitter-best.Jitter)
-	return v.Late || v.tailDrop || v.unconfirmed || v.Burst > 1 ||
-		v.Loss >= .05 || v.Queue >= 10 || excess >= float64(MaxQueue.Milliseconds())
+	return v.Late || v.tailDrop || v.unconfirmed || v.lossy() ||
+		v.Queue >= 10 || excess >= float64(MaxQueue.Milliseconds())
 }
+
+func (v Sample) lossy() bool { return v.Burst > 1 || v.Loss >= .05 }
 
 // Ignore jitter that affects all paths equally. Rank only healthy links
 // and stay on the current one when the improvement is within measurement noise.
@@ -154,9 +156,7 @@ func (p *Plan) addAlternates(rest []Sample) {
 	limit := max(2*rtt, rtt+float64(ReportInterval/time.Millisecond))
 	for _, v := range rest {
 		if v.Late {
-			if v.Delivery > 0 && !v.tailDrop && !v.unconfirmed {
-				p.late = append(p.late, v)
-			}
+			p.late = append(p.late, v)
 			continue
 		}
 		if v.Loss <= .7 && (v.RTT <= limit || p.Paths[0].Late && len(p.Paths) == 1) {

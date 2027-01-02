@@ -156,8 +156,11 @@ func TestStreamLateProbeHasFixedDeadline(t *testing.T) {
 		}
 	}
 	send(1, 0, a.Name)
-	a.Late, b.RTT = true, 25
+	// An empty report followed by a late heartbeat uses one grace
+	// period, even though the selector now omits the original writer.
+	a.Delivery, a.Queue, b.RTT = 0, 40, 25
 	send(2, a.ResponseBudget()/2, a.Name)
+	a.Late = true
 	send(3, a.ResponseBudget()-1, a.Name)
 	send(4, a.ResponseBudget(), b.Name)
 }

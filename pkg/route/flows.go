@@ -126,7 +126,7 @@ func (s *Pacer) remember(p *Plan, now time.Time, path string) *flowlet {
 		if path != f.path || now.Sub(f.last) >= PathIdle {
 			f.binding = binding{id: p.Flow, path: path}
 		}
-		if !p.Paths[0].Late {
+		if p.Paths[0].delivering() {
 			f.timely = now
 		}
 		f.last = now
@@ -189,17 +189,16 @@ func (s *Pacer) streamWriter(p *Plan, now time.Time) []Sample {
 	f := s.flows.slot(p.Flow)
 	if f.id == p.Flow && now.Sub(f.last) < PathIdle {
 		for i, v := range p.Paths {
-			if v.Name == f.path && (v.available() || v.delivering()) {
+			if v.Name == f.path && (v.available() || v.delivering() || f.awaitingReport(v, now)) {
 				if f.switchStream(v, p.Paths[0], now) {
 					return primary
 				}
 				return p.Paths[i : i+1 : i+1]
 			}
 		}
-		// A late heartbeat can coincide with fresh payload delivery.
-		// Never extend this deadline on another late sample or packet.
+		// Late paths are excluded from new assignments by the selector.
 		for i, v := range p.late {
-			if v.Name == f.path && now.Sub(f.timely) < min(ReportInterval, v.ResponseBudget()) {
+			if v.Name == f.path && f.awaitingReport(v, now) {
 				return p.late[i : i+1 : i+1]
 			}
 		}
@@ -216,6 +215,13 @@ func (s *Pacer) streamWriter(p *Plan, now time.Time) []Sample {
 		}
 	}
 	return primary
+}
+
+// Empty delivery reports and late probes can describe the same delayed
+// flight. Both consume a single horizon after the last positive sample.
+// A stalled or withdrawn path never receives this grace period.
+func (f *binding) awaitingReport(v Sample, now time.Time) bool {
+	return v.Up && !v.Stalled && !f.timely.IsZero() && now.Sub(f.timely) < min(ReportInterval, v.ResponseBudget())
 }
 
 // Changing writers reorders the inner TCP window. Confirm a material gain
@@ -235,7 +241,7 @@ func (f *binding) switchStream(old, best Sample, now time.Time) bool {
 	if best.Delivery > 0 {
 		faster = faster || best.Queue+best.Jitter < old.Queue-old.Jitter
 	}
-	cleaner := best.Loss < old.Loss && best.Burst <= old.Burst && best.ResponseBudget() <= old.ResponseBudget()+MaxQueue
+	cleaner := old.lossy() && best.Loss < old.Loss && best.Burst <= old.Burst && best.ResponseBudget() <= old.ResponseBudget()+MaxQueue
 	if !faster && !cleaner {
 		f.challenger = ""
 		return false
