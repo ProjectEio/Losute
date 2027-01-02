@@ -155,10 +155,7 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	if err == nil {
 		s.accepted += size
 		if p.stream {
-			for i := range p.K {
-				packets[i].Stream = true
-			}
-			packets[0].Repairable = p.K == 1 && !isTCP(p.Primary) && !p.Paths[0].limited && p.Ceiling == 0 && !p.draining && !p.Brake
+			p.markStream(packets)
 		}
 		if p.Flow != 0 {
 			f := s.remember(&p, now, packets[0].Path)
@@ -172,6 +169,14 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 		}
 	}
 	return packets, err
+}
+
+func (p *Plan) markStream(packets []Packet) {
+	for i := range p.K {
+		packets[i].Stream = true
+	}
+	packets[0].Repairable = p.K == 1 && !isTCP(p.Primary) && !p.Paths[0].limited &&
+		p.Ceiling == 0 && !p.draining && !p.Brake
 }
 
 func (s *Pacer) commit(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int, minData int, mice bool) ([]Packet, error) {

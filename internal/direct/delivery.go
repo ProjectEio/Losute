@@ -35,10 +35,6 @@ func (p *peer) drainRecovered() (route.Datagram, bool) {
 	return p.decoder.DrainRecovered()
 }
 
-func (s *Session) receive(from *peer, frame []byte) {
-	s.receiveOwned(from, frame, nil)
-}
-
 func (s *Session) receiveOwned(from *peer, frame []byte, owned **rxFrame) {
 	packet := from.decode(frame)
 	s.deliverDatagram(from, &packet, owned)

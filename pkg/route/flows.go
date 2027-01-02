@@ -104,6 +104,10 @@ func (v Sample) available() bool {
 	return v.Up && !v.Late && !v.Stalled && !v.tailDrop && v.Queue < queueBudgetMS
 }
 
+func (v Sample) delivering() bool {
+	return v.Up && !v.Stalled && !v.tailDrop && !v.unconfirmed && !v.Late && v.Delivery > 0
+}
+
 func (s *Pacer) remember(p *Plan, now time.Time, path string) *flowlet {
 	if s.flows == nil {
 		s.flows = new(flowTable)
@@ -118,6 +122,13 @@ func (s *Pacer) remember(p *Plan, now time.Time, path string) *flowlet {
 	lifetime := p.affinityWindow()
 	if now.Sub(f.last) >= lifetime {
 		f.since = now
+	}
+	if p.stream {
+		if path != f.path || now.Sub(f.last) >= PathIdle {
+			f.binding = binding{id: p.Flow, path: path}
+		}
+		f.last = now
+		return f
 	}
 	if !p.bound(f, now, lifetime) {
 		f.binding = binding{id: p.Flow, path: path, last: now}
@@ -169,7 +180,7 @@ func (s *Pacer) streamWriter(p *Plan, now time.Time) int {
 	f := s.flows.slot(p.Flow)
 	if f.id == p.Flow && now.Sub(f.last) < PathIdle {
 		for i, v := range p.Paths {
-			if v.Name == f.path && v.available() {
+			if v.Name == f.path && (v.available() || v.delivering()) {
 				if f.switchStream(v, p.Paths[0], now) {
 					return 0
 				}
@@ -200,7 +211,12 @@ func (f *binding) switchStream(old, best Sample, now time.Time) bool {
 	if isTCP(old.Name) && !isTCP(best.Name) && best.ResponseBudget() < old.ResponseBudget() {
 		return true
 	}
-	faster := best.RTT+best.Jitter+best.Queue < old.RTT-old.Jitter+old.Queue
+	// Transit inflation includes propagation. An idle sibling has no
+	// queue samples, so compare the measured round trips on both paths.
+	faster := best.RTT+best.Jitter < old.RTT-old.Jitter
+	if best.Delivery > 0 {
+		faster = faster || best.Queue+best.Jitter < old.Queue-old.Jitter
+	}
 	cleaner := best.Loss < old.Loss && best.Burst <= old.Burst && best.ResponseBudget() <= old.ResponseBudget()+MaxQueue
 	if !faster && !cleaner {
 		f.challenger = ""

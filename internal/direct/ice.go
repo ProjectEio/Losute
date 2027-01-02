@@ -91,6 +91,12 @@ func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network stri
 	link.run(out)
 }
 
+func discardIncoming(incoming <-chan *rxFrame) {
+	for len(incoming) > 0 {
+		releaseRxFrame(<-incoming)
+	}
+}
+
 func (l *livePath) run(out <-chan route.Packet) {
 	done := make(chan struct{})
 	defer close(done)
@@ -98,19 +104,7 @@ func (l *livePath) run(out <-chan route.Packet) {
 	// Absorb a full writer burst before backpressuring the socket reader.
 	incoming := make(chan *rxFrame, writerSlots)
 	l.room.workers.Go(func() { l.readFrames(incoming, done) })
-	defer func() {
-		for {
-			select {
-			case pkt, ok := <-incoming:
-				if !ok {
-					return
-				}
-				releaseRxFrame(pkt)
-			default:
-				return
-			}
-		}
-	}()
+	defer discardIncoming(incoming)
 	l.period = interval
 	tick := time.NewTicker(l.period)
 	defer tick.Stop()
