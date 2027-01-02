@@ -113,7 +113,7 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	window := s.admissionWindow(size, capacity, p.draining, dense)
 	window, mice := s.flowWindow(&p, now, size, capacity, window)
 	admission := now.Add(window)
-	slots, available := s.writerSlots(p.Paths, freeSlots, admission, mice)
+	slots, pathSlots, available := s.writerSlots(p.Paths, freeSlots, admission, mice)
 	minData, protected := p.shardCounts(len(data), slots, available)
 	// Admission can select a different MTU when the primary queue is
 	// full. Account for the actual mandatory layout, including padding.
@@ -151,7 +151,7 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 		p.dropRedundancy()
 		p.K = minData
 	}
-	packets, err := s.commit(batch, &p, now, admission, seq, data, slots, minData, mice)
+	packets, err := s.commit(batch, &p, now, admission, seq, data, slots, pathSlots, minData, mice)
 	if err == nil {
 		s.accepted += size
 		if p.stream {
@@ -165,7 +165,7 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 			}
 		}
 		if useWindow {
-			packets = s.windowRepairs(packets, p, now, admission, slots, seq, data, spare)
+			packets = s.windowRepairs(packets, p, now, admission, slots, pathSlots, seq, data, spare)
 		}
 	}
 	return packets, err
@@ -179,16 +179,16 @@ func (p *Plan) markStream(packets []Packet) {
 		p.Ceiling == 0 && !p.draining && !p.Brake
 }
 
-func (s *Pacer) commit(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int, minData int, mice bool) ([]Packet, error) {
+func (s *Pacer) commit(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots, pathSlots [maxPaths]int, minData int, mice bool) ([]Packet, error) {
 	if (!mice || p.stream) && len(p.Paths) == 1 && p.K == minData && p.M == 0 && p.Ceiling == 0 && p.Paths[0].Name == p.Primary {
 		return s.singleWriter(batch, p, now, admission, seq, data)
 	}
-	packets, err := s.scheduleFor(batch, p, now, admission, seq, data, slots, mice)
+	packets, err := s.scheduleFor(batch, p, now, admission, seq, data, slots, pathSlots, mice)
 	// Only optional protection can be discarded after admission.
 	if errors.Is(err, ErrBusy) && p.K > minData {
 		p.dropRedundancy()
 		p.K = minData
-		return s.scheduleFor(batch, p, now, admission, seq, data, slots, mice)
+		return s.scheduleFor(batch, p, now, admission, seq, data, slots, pathSlots, mice)
 	}
 	return packets, err
 }

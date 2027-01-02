@@ -105,26 +105,34 @@ func (w *windowEncoder) nextRepair(stride, copies, limit int) (frame []byte, ext
 }
 
 func (w *windowEncoder) encodeFrame(seqs []uint64, pkts [][]byte) []byte {
+	maxLen := 0
+	for _, p := range pkts {
+		if len(p) > maxLen {
+			maxLen = len(p)
+		}
+	}
+	if maxLen == 0 {
+		return nil
+	}
 	w.repairID = w.repairID%fec.MaxRepairID + 1
-	body := fec.EncodeWindowRepair(w.repairID, seqs, pkts)
+	frame := make([]byte, header+2+maxLen)
+	body := fec.EncodeWindowRepairInto(frame[header:], w.repairID, seqs, pkts)
 	if len(body) < 2 {
 		return nil
 	}
-	frame := make([]byte, header+len(body))
 	hi := seqs[len(seqs)-1]
 	binary.BigEndian.PutUint64(frame[0:8], hi)
 	binary.BigEndian.PutUint16(frame[8:10], uint16(len(body)-2))
 	frame[10] = 0 // Cross-packet sliding-window RLC repair marker
 	frame[11] = byte(len(seqs))
 	frame[12] = w.repairID
-	copy(frame[header:], body)
 	return frame
 }
 
 // Reserve each optional repair through the same path MTU, writer slots,
 // deadline and aggregate rate ceiling as data. The data reservation has
 // already committed, including the first writer slot.
-func (s *Pacer) windowRepairs(packets []Packet, p Plan, now, admission time.Time, slots [maxPaths]int, seq uint64, data []byte, spare float64) []Packet {
+func (s *Pacer) windowRepairs(packets []Packet, p Plan, now, admission time.Time, slots, pathSlots [maxPaths]int, seq uint64, data []byte, spare float64) []Packet {
 	if s.winFEC == nil {
 		s.winFEC = new(windowEncoder)
 	}
@@ -157,7 +165,7 @@ func (s *Pacer) windowRepairs(packets []Packet, p Plan, now, admission time.Time
 	}
 	first, second := s.winFEC.nextRepair(stride, copies, primary.ShardLimit())
 	d := draft{
-		pending: *s, plan: p, slots: slots, packets: packets,
+		pending: *s, plan: p, slots: slots, pathSlots: pathSlots, packets: packets,
 		now: now, admission: admission, deadline: now.Add(MaxQueue),
 		jitterLimit: max(18, 1.5*primary.Jitter),
 	}

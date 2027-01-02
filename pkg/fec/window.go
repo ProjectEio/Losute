@@ -25,11 +25,10 @@ func WindowCoeff(repairID byte, seq uint64) byte {
 	return gf256.Inv(x ^ y)
 }
 
-// EncodeWindowRepair builds one systematic GF(2^8) linear-combination repair
-// payload over up to MaxWindowSpan variable-length source packets. Each source
-// packet is prefixed with its 2-byte big-endian length inside the GF(2^8) sum
-// so recovered packets preserve their exact original byte lengths.
-func EncodeWindowRepair(repairID byte, seqs []uint64, packets [][]byte) []byte {
+// EncodeWindowRepairInto builds one systematic GF(2^8) linear-combination
+// repair payload over up to MaxWindowSpan variable-length source packets,
+// reusing dst when it has sufficient capacity.
+func EncodeWindowRepairInto(dst []byte, repairID byte, seqs []uint64, packets [][]byte) []byte {
 	if len(seqs) == 0 || len(seqs) != len(packets) || len(seqs) > MaxWindowSpan {
 		return nil
 	}
@@ -39,11 +38,26 @@ func EncodeWindowRepair(repairID byte, seqs []uint64, packets [][]byte) []byte {
 			maxLen = len(p)
 		}
 	}
-	out := make([]byte, 2+maxLen)
+	need := 2 + maxLen
+	var out []byte
+	if cap(dst) >= need {
+		out = dst[:need]
+		clear(out)
+	} else {
+		out = make([]byte, need)
+	}
 	for i, p := range packets {
 		addSource(out, p, WindowCoeff(repairID, seqs[i]))
 	}
 	return out
+}
+
+// EncodeWindowRepair builds one systematic GF(2^8) linear-combination repair
+// payload over up to MaxWindowSpan variable-length source packets. Each source
+// packet is prefixed with its 2-byte big-endian length inside the GF(2^8) sum
+// so recovered packets preserve their exact original byte lengths.
+func EncodeWindowRepair(repairID byte, seqs []uint64, packets [][]byte) []byte {
+	return EncodeWindowRepairInto(nil, repairID, seqs, packets)
 }
 
 func addSource(dst, src []byte, c byte) {

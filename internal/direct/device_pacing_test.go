@@ -194,3 +194,30 @@ func TestStreamAdmissionUsesBoundWriter(t *testing.T) {
 		t.Fatal("unrelated UDP blocked", delay)
 	}
 }
+
+func TestDeviceFramePoolReuseAndFallback(t *testing.T) {
+	payload := make([]byte, 128)
+	for i := range payload {
+		payload[i] = byte(i + 1)
+	}
+	f := cloneDeviceFrame(payload, time.Now().Add(interval))
+	if f.buf == nil || string(f.data) != string(payload) {
+		t.Fatal("expected pooled buffer for normal frame")
+	}
+	payload[0] ^= 0xff
+	if f.data[0] != 1 {
+		t.Fatal("pooled copy aliased caller buffer")
+	}
+	f.release()
+	if f.buf != nil || f.data != nil {
+		t.Fatal("release did not clear frame")
+	}
+
+	oversized := make([]byte, roomMTU+16)
+	oversized[0] = 0x7e
+	big := cloneDeviceFrame(oversized, time.Now().Add(interval))
+	if big.buf != nil || len(big.data) != len(oversized) || big.data[0] != 0x7e {
+		t.Fatal("oversized fallback failed")
+	}
+	big.release()
+}

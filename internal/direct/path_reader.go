@@ -143,7 +143,7 @@ func (l *livePath) handleFrame(data []byte, owned *rxFrame) error {
 		if held, err := l.orderStream(seq, &owned); held || err != nil {
 			return err
 		}
-		s.receiveOwned(p, frame, &owned)
+		s.receiveOwnedAt(p, frame, &owned, now)
 	}
 	return nil
 }

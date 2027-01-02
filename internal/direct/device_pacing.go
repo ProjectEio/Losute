@@ -2,6 +2,7 @@ package direct
 
 import (
 	"bytes"
+	"sync"
 	"time"
 
 	"losute/pkg/route"
@@ -25,9 +26,28 @@ type deviceQueue struct {
 	head, size int
 }
 
+var deviceBufPool = sync.Pool{New: func() any { return new([roomMTU]byte) }}
+
 type deviceFrame struct {
+	buf     *[roomMTU]byte
 	data    []byte
 	expires time.Time
+}
+
+func cloneDeviceFrame(frame []byte, expires time.Time) deviceFrame {
+	if len(frame) <= roomMTU {
+		buf := deviceBufPool.Get().(*[roomMTU]byte)
+		n := copy(buf[:], frame)
+		return deviceFrame{buf: buf, data: buf[:n], expires: expires}
+	}
+	return deviceFrame{data: bytes.Clone(frame), expires: expires}
+}
+
+func (f *deviceFrame) release() {
+	if f.buf != nil {
+		deviceBufPool.Put(f.buf)
+	}
+	*f = deviceFrame{}
 }
 
 // Keep the normal adapter path synchronous and copy-free. With a single
@@ -66,7 +86,7 @@ func (s *Session) deferDevice(d *roomDevice, p *peer, slot byte, frame []byte, n
 	}
 	// Limit the whole adapter backlog to one feedback period. MaxQueue
 	// still bounds the pacer's reservations after each admission.
-	q.ring[(q.head+q.size)%len(q.ring)] = deviceFrame{bytes.Clone(frame), now.Add(interval)}
+	q.ring[(q.head+q.size)%len(q.ring)] = cloneDeviceFrame(frame, now.Add(interval))
 	q.size++
 }
 
@@ -80,6 +100,7 @@ func (s *Session) drainDevice(d *roomDevice, p *peer, slot byte, ip [4]byte) {
 		if !s.waitForAdmission(d, p, slot, ip, pkt.data, pkt.expires, &wait) || s.unicast(p, pkt.data) != nil {
 			s.lan.view.AdapterDrops++
 		}
+		pkt.release()
 		q.ring[q.head] = deviceFrame{}
 		q.head = (q.head + 1) % len(q.ring)
 		q.size--

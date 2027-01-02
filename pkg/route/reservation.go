@@ -9,20 +9,24 @@ type draft struct {
 	plan                             Plan
 	now, admission, deadline         time.Time
 	packets                          []Packet
-	slots                            [maxPaths]int
+	slots, pathSlots                 [maxPaths]int
 	size, jitterLimit                float64
 	spread, preferShort, split, mice bool
 	sticky                           string
 }
 
 func (s *Pacer) schedule(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int) ([]Packet, error) {
-	return s.scheduleFor(batch, p, now, admission, seq, data, slots, false)
+	var pathSlots [maxPaths]int
+	for i := range p.Paths {
+		pathSlots[i] = -1
+	}
+	return s.scheduleFor(batch, p, now, admission, seq, data, slots, pathSlots, false)
 }
 
-func (s *Pacer) scheduleFor(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int, mice bool) ([]Packet, error) {
+func (s *Pacer) scheduleFor(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots, pathSlots [maxPaths]int, mice bool) ([]Packet, error) {
 	sticky := s.stickyPathFor(p, now, mice)
 	d := draft{
-		pending: *s, plan: *p, slots: slots, now: now, admission: admission, deadline: now.Add(MaxQueue),
+		pending: *s, plan: *p, slots: slots, pathSlots: pathSlots, now: now, admission: admission, deadline: now.Add(MaxQueue),
 		size: float64(p.shardSize(len(data)) + FrameOverhead), jitterLimit: max(18, 1.5*p.Paths[0].Jitter),
 		spread:      len(p.Paths) > 1 && p.frames() == 1 && p.Flow == 0,
 		split:       p.K > 1 && len(data) > p.Paths[0].ShardLimit(),
@@ -94,6 +98,7 @@ func (d *draft) reserve(frame []byte, avoid, other string, repair bool) bool {
 	}
 	name := p.Paths[best.path].Name
 	d.slots[best.path]--
+	d.pathSlots[best.path] = best.slot
 	d.pending.paths[best.slot] = reservation{name, best.end}
 	if p.Ceiling > 0 {
 		d.pending.global = best.start.Add(time.Duration(d.size / p.Ceiling * float64(time.Second)))

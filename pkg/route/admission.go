@@ -27,7 +27,9 @@ func (p *Plan) shardCounts(size int, slots [maxPaths]int, available int) (int, i
 
 // Decide which writers can start in time before picking the shard width.
 // A wide but busy primary must not force a second MTU layout attempt.
-func (s *Pacer) writerSlots(paths []Sample, free func(string) int, admission time.Time, mice bool) (slots [maxPaths]int, available int) {
+// Returns per-path free slots, cached reservation indices (-1 when unseen),
+// and total available slots.
+func (s *Pacer) writerSlots(paths []Sample, free func(string) int, admission time.Time, mice bool) (slots, pathSlots [maxPaths]int, available int) {
 	limit := admission
 	if mice {
 		limit = admission.Add(MaxQueue)
@@ -38,26 +40,40 @@ func (s *Pacer) writerSlots(paths []Sample, free func(string) int, admission tim
 			n = free(paths[i].Name)
 		}
 		slots[i] = n
+		pathSlots[i] = -1
 		available += max(0, n)
 	}
 	// Only a reservation beyond the deadline can exclude a writer. Scan
-	// the ledger once, independent of path order and inactive channels.
+	// the ledger once, probing the matching index first to avoid O(P^2)
+	// string comparisons in steady state.
 	if len(paths) > 1 {
 		for i := range &s.paths {
 			r := &s.paths[i]
-			if !r.next.After(limit) {
+			if r.name == "" {
 				continue
 			}
-			for j := range paths {
-				if paths[j].Name == r.name {
-					available -= max(0, slots[j])
-					slots[j] = 0
-					break
+			idx := -1
+			if i < len(paths) && pathSlots[i] < 0 && paths[i].Name == r.name {
+				idx = i
+			} else {
+				for j := range paths {
+					if pathSlots[j] < 0 && paths[j].Name == r.name {
+						idx = j
+						break
+					}
 				}
+			}
+			if idx < 0 {
+				continue
+			}
+			pathSlots[idx] = i
+			if r.next.After(limit) {
+				available -= max(0, slots[idx])
+				slots[idx] = 0
 			}
 		}
 	}
-	return slots, available
+	return slots, pathSlots, available
 }
 
 func (p *Plan) limitDrainRate(demand float64) {

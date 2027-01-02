@@ -82,3 +82,31 @@ func TestWindowBoundaries(t *testing.T) {
 		t.Fatal("late source evicted a live entry or replayed a result")
 	}
 }
+
+func TestEncodeWindowRepairIntoReuseAndDirtyDst(t *testing.T) {
+	seqs := []uint64{10, 11, 12}
+	pkts := [][]byte{{1, 2, 3, 4}, {5, 6}, {7, 8, 9}}
+	want := EncodeWindowRepair(3, seqs, pkts)
+
+	// Dirty caller buffer with sufficient capacity must be cleared and reused with 0 allocs.
+	dst := make([]byte, 32)
+	for i := range dst {
+		dst[i] = 0xff
+	}
+	got := EncodeWindowRepairInto(dst, 3, seqs, pkts)
+	if !bytes.Equal(got, want) || &got[0] != &dst[0] {
+		t.Fatalf("expected reused buffer matching EncodeWindowRepair: got=%x want=%x", got, want)
+	}
+	if allocs := testing.AllocsPerRun(50, func() {
+		_ = EncodeWindowRepairInto(dst, 3, seqs, pkts)
+	}); allocs != 0 {
+		t.Fatalf("expected 0 allocs when reusing dst, got %v", allocs)
+	}
+
+	// Undersized buffer allocates a fresh slice matching EncodeWindowRepair.
+	short := make([]byte, 2)
+	gotShort := EncodeWindowRepairInto(short, 3, seqs, pkts)
+	if !bytes.Equal(gotShort, want) {
+		t.Fatalf("undersized fallback mismatch: got=%x want=%x", gotShort, want)
+	}
+}
