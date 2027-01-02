@@ -46,6 +46,7 @@ type peer struct {
 	lastSend time.Time
 	decodeMu sync.Mutex
 	decoder  *route.Decoder
+	acks     streamProgress
 	seq      uint64
 	last     string
 }
