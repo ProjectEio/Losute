@@ -136,9 +136,7 @@ func (l *livePath) run(out <-chan route.Packet) {
 		case pkt := <-l.path.urgent:
 			// Keep the pending bulk packet and its timer unchanged. There
 			// is still only one owner of encryption, MTU and send counters.
-			if l.path.queued() == writerResume {
-				l.peer.writable.send()
-			}
+			l.notifyWritable(l.path.queued())
 			if l.transmit(pkt, time.Now()) != nil {
 				interrupted = pkt
 				return

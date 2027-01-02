@@ -24,9 +24,7 @@ func (l *livePath) write(data []byte) error {
 func (l *livePath) sendReady(pkt route.Packet, out <-chan route.Packet, incoming <-chan *rxFrame) (route.Packet, error) {
 	for sent := 1; ; sent++ {
 		backlog := len(out)
-		if backlog+len(l.path.urgent) == writerResume {
-			l.peer.writable.send()
-		}
+		l.notifyWritable(backlog + len(l.path.urgent))
 		now := time.Now()
 		if pkt.At.Sub(now) > pacingCoalesce {
 			return pkt, nil
@@ -79,4 +77,10 @@ func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
 	l.controller.Sent(written, len(pkt.Frame))
 	l.beats.Written(written)
 	return nil
+}
+
+func (l *livePath) notifyWritable(queued int) {
+	if queued == writerResume || queued == streamResume {
+		l.peer.writable.send()
+	}
 }

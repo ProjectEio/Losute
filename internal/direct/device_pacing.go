@@ -1,7 +1,7 @@
 package direct
 
 import (
-	"bytes"
+	"sync"
 	"time"
 
 	"losute/pkg/route"
@@ -15,18 +15,26 @@ const (
 	writerBatch  = writerSlots / 4
 	writerPause  = writerSlots - writerMargin
 	writerResume = writerPause - writerBatch
+
+	// Ordered TCP already buffers unacknowledged bytes at the source.
+	// Keep one batch on its bound writer and wake after a quarter drains.
+	streamPause  = writerBatch
+	streamResume = streamPause - streamPause/4
 )
 
 // A slow destination may buffer up to one full writer window (absorbing
 // video keyframe / TCP bursts without chopping inner TCP cwnd). All queue
 // state belongs to Session.mu. Idle destinations own neither a buffer nor a worker.
 type deviceQueue struct {
-	ring       [writerSlots]deviceFrame
+	ring       [writerSlots]*deviceFrame
 	head, size int
 }
 
+var deviceFrames = sync.Pool{New: func() any { return new(deviceFrame) }}
+
 type deviceFrame struct {
-	data    []byte
+	data    [roomMTU]byte
+	n       int
 	expires time.Time
 }
 
@@ -53,6 +61,10 @@ func (s *Session) dispatchDevice(d *roomDevice, slot byte, frame []byte) {
 }
 
 func (s *Session) deferDevice(d *roomDevice, p *peer, slot byte, frame []byte, now time.Time) {
+	if len(frame) > roomMTU {
+		s.lan.view.AdapterDrops++
+		return
+	}
 	q := p.pending
 	if q == nil {
 		q = new(deviceQueue)
@@ -66,7 +78,10 @@ func (s *Session) deferDevice(d *roomDevice, p *peer, slot byte, frame []byte, n
 	}
 	// Limit the whole adapter backlog to one feedback period. MaxQueue
 	// still bounds the pacer's reservations after each admission.
-	q.ring[(q.head+q.size)%len(q.ring)] = deviceFrame{bytes.Clone(frame), now.Add(interval)}
+	pkt := deviceFrames.Get().(*deviceFrame)
+	pkt.n = copy(pkt.data[:], frame)
+	pkt.expires = now.Add(interval)
+	q.ring[(q.head+q.size)%len(q.ring)] = pkt
 	q.size++
 }
 
@@ -77,10 +92,12 @@ func (s *Session) drainDevice(d *roomDevice, p *peer, slot byte, ip [4]byte) {
 	var wait admissionTimer
 	for q.size > 0 {
 		pkt := q.ring[q.head]
-		if !s.waitForAdmission(d, p, slot, ip, pkt.data, pkt.expires, &wait) || s.unicast(p, pkt.data) != nil {
+		data := pkt.data[:pkt.n:pkt.n]
+		if !s.waitForAdmission(d, p, slot, ip, data, pkt.expires, &wait) || s.unicast(p, data) != nil {
 			s.lan.view.AdapterDrops++
 		}
-		q.ring[q.head] = deviceFrame{}
+		q.ring[q.head] = nil
+		deviceFrames.Put(pkt)
 		q.head = (q.head + 1) % len(q.ring)
 		q.size--
 	}
@@ -138,13 +155,17 @@ func (s *Session) admission(dst *peer, frame []byte, now time.Time) (time.Durati
 			p = hop
 		}
 	}
-	plan := p.Plan
+	plan, stream := p.Plan, false
 	if p == dst {
-		plan = p.packetPlan(plan, frame, now)
+		plan, stream = p.packetPlan(plan, frame, now)
+	}
+	pause := writerPause
+	if stream {
+		pause = streamPause
 	}
 	if len(plan.Paths) > 0 && p.writable != nil {
 		for i := range plan.Paths {
-			if p.paths[plan.Paths[i].Name].queued() < writerPause {
+			if p.paths[plan.Paths[i].Name].queued() < pause {
 				return p.pacer.AdmissionDelay(plan, now), nil
 			}
 		}
