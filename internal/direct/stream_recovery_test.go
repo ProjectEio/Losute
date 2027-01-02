@@ -143,6 +143,54 @@ func TestStreamGapBounds(t *testing.T) {
 	expectStream(t, b)
 }
 
+func TestStreamIndependentGapDeadlines(t *testing.T) {
+	a, b := recoveryPair(t)
+	for i := range 5 {
+		sendStreamFrame(t, a, uint32(i*100), 80, 0)
+	}
+	for _, i := range []int{0, 2, 4} {
+		transferStream(t, a, b, i)
+	}
+	// Expire just the first request. Subsequent data must wait for
+	// the second hole without extending the first one's lifetime.
+	b.order.pending[2].until = time.Now().Add(-time.Second)
+	b.order.pending[4].until = time.Now().Add(interval)
+	b.drainGap(false)
+	expectStream(t, b, 0, 200)
+	if b.order.next != 4 || b.order.timeout == nil {
+		t.Fatal("deadline did not advance to the next hole")
+	}
+	transferStream(t, b, a, 1)
+	transferStream(t, a, b, 5)
+	expectStream(t, b, 300, 400)
+}
+
+func TestStreamGapAcrossTCPWrap(t *testing.T) {
+	a, b := recoveryPair(t)
+	for _, start := range []uint32{0xffffff9c, 0, 100} {
+		sendStreamFrame(t, a, start, 80, 0)
+	}
+	transferStream(t, a, b, 0)
+	transferStream(t, a, b, 2)
+	expectStream(t, b, 0xffffff9c)
+	transferStream(t, a, b, 1)
+	expectStream(t, b, 0, 100)
+}
+
+func TestStreamHistoryWrap(t *testing.T) {
+	a, _ := recoveryPair(t)
+	for i := range historySlots + 2 {
+		sendStreamFrame(t, a, uint32(100*i), 80, 0)
+	}
+	req := binary.BigEndian.AppendUint64([]byte{wire.StreamGap}, 1)
+	if err := a.answerGap(append(req, 1), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.conn.(*streamWire).frames) != historySlots+2 {
+		t.Fatal("expired serial read a later generation of its ring slot")
+	}
+}
+
 func TestStreamRepairBudget(t *testing.T) {
 	a, _ := recoveryPair(t)
 	for i := range 4 {
