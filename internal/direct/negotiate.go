@@ -84,7 +84,13 @@ func (s *Session) maintain(p *peer, l *path, n ice.NetworkType) {
 
 func (s *Session) attempt(p *peer, l *path, n ice.NetworkType, gen int) string {
 	start := time.Now()
-	agent, closeAgent, err := s.newAgent(n, l, gen)
+	s.mu.Lock()
+	plan := l.plan
+	s.mu.Unlock()
+	if plan == nil {
+		plan = s.plan.Load()
+	}
+	agent, closeAgent, err := s.newAgent(n, l, gen, plan)
 	if err != nil {
 		return "bind-error"
 	}
@@ -120,12 +126,6 @@ func (s *Session) attempt(p *peer, l *path, n ice.NetworkType, gen int) string {
 		}
 	}) != nil {
 		return "agent-error"
-	}
-	s.mu.Lock()
-	plan := l.plan
-	s.mu.Unlock()
-	if plan == nil {
-		plan = s.plan.Load()
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	defer cancel()

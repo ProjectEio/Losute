@@ -8,6 +8,7 @@ import (
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/stun/v4"
+	"losute/internal/network"
 	"losute/internal/network/inventory"
 )
 
@@ -27,7 +28,7 @@ type ICEView struct {
 }
 
 // A channel owns its nominated ICE pair and local socket.
-func (s *Session) newAgent(n ice.NetworkType, l *path, gen int) (*ice.Agent, func(), error) {
+func (s *Session) newAgent(n ice.NetworkType, l *path, gen int, plan *network.Plan) (*ice.Agent, func(), error) {
 	cleanup := func() {}
 	kinds := []ice.CandidateType{ice.CandidateTypeHost}
 	opts := []ice.AgentOption{
@@ -54,7 +55,7 @@ func (s *Session) newAgent(n ice.NetworkType, l *path, gen int) (*ice.Agent, fun
 	if s.opts.LoopbackOnly {
 		opts = append(opts, ice.WithIncludeLoopback(), ice.WithIPFilter(func(ip net.IP) bool { return ip.IsLoopback() }))
 	}
-	if pool := s.plan.Load().Family(n.IsIPv6()); n.IsUDP() && pool.UDPCount() > 0 {
+	if pool := plan.Family(n.IsIPv6()); n.IsUDP() && pool.UDPCount() > 0 {
 		kinds = append(kinds, ice.CandidateTypeServerReflexive)
 		// Keep the existing socket when the last UDP route rebinds. Pion
 		// validates the request with this ICE generation's credentials before
@@ -75,8 +76,8 @@ func (s *Session) newAgent(n ice.NetworkType, l *path, gen int) (*ice.Agent, fun
 			}))
 		// With an explicit filter Pion binds a STUN socket on each
 		// matching address instead of using only the default route.
-		if s.opts.STUNInterfaces {
-			opts = append(opts, ice.WithIPFilter(hostIPFilter(s.plan.Load().Snapshot)))
+		if s.opts.STUNInterfaces && !s.opts.LoopbackOnly {
+			opts = append(opts, ice.WithIPFilter(hostIPFilter(plan.Snapshot)))
 		}
 	}
 	if n.IsTCP() {
