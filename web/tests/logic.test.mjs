@@ -201,3 +201,20 @@ test('Port form and command payloads keep peer identity and reject noncanonical 
     ['room', { Action: 'close_port', PeerID: 'a', ListenPort: 65535 }],
   ])
 })
+
+test('natModeText translates every mapping mode, pattern and step delta without leaking raw English tokens', async () => {
+  const { natModeText } = await load('features/diagnostics/format')
+  assert.equal(natModeText(undefined), '—')
+  assert.equal(natModeText('stable'), '一致')
+  assert.equal(natModeText('variable'), '随目标变化')
+  assert.equal(natModeText('variable(+1)'), '随目标变化(+1)')
+  assert.equal(natModeText('variable(-2)'), '随目标变化(-2)')
+  assert.equal(natModeText('multi-exit'), '多出口')
+  assert.equal(natModeText('unknown(single)'), '未知(单目标)')
+  assert.equal(natModeText('unknown(unobserved)'), '未知(无响应)')
+  assert.equal(natModeText('unknown(incomplete)'), '未知(样本不完整)')
+  assert.equal(natModeText('sequential'), '连续等差')
+  assert.equal(natModeText('difference'), '两次映射端口差')
+  assert.equal(natModeText('alternating'), '交替变化')
+  assert.equal(natModeText('irregular'), '其他端口变化')
+})

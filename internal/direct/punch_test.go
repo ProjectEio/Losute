@@ -10,6 +10,7 @@ import (
 	"github.com/pion/ice/v4"
 	"github.com/pion/logging"
 	"github.com/pion/transport/v5/vnet"
+	"losute/internal/network/stunpool"
 	"losute/internal/traversal"
 	"losute/pkg/stun"
 )
@@ -178,4 +179,47 @@ func TestRandomMappingsPreserveRelayDuringRetries(t *testing.T) {
 		return len(view.ICE) > 0 && view.ICE[0].Generation > 1 && view.ViaID == b.id
 	})
 	checkDatagram(t, a, c, []byte("relay-after-next-generation"))
+}
+
+func TestPunchDiagnosticsFormattingAndInvalidLocal(t *testing.T) {
+	if got := formatOfferMode(traversal.Offer{Mode: traversal.Variable, Delta: 2}); got != "variable(+2)" {
+		t.Fatalf("unexpected positive delta mode: %q", got)
+	}
+	if got := formatOfferMode(traversal.Offer{Mode: traversal.Variable, Delta: -1}); got != "variable(-1)" {
+		t.Fatalf("unexpected negative delta mode: %q", got)
+	}
+	for _, tc := range []struct {
+		view  stun.MappingView
+		offer traversal.Offer
+		want  string
+	}{
+		{stun.MappingView{Pattern: "single"}, traversal.Offer{Mode: traversal.Unknown}, "unknown(single)"},
+		{stun.MappingView{Pattern: "unobserved"}, traversal.Offer{Mode: traversal.Unknown}, "unknown(unobserved)"},
+		{stun.MappingView{Pattern: "incomplete"}, traversal.Offer{Mode: traversal.Unknown}, "unknown(incomplete)"},
+		{stun.MappingView{Pattern: "stable"}, traversal.Offer{Mode: traversal.Unknown}, "unknown"},
+		{stun.MappingView{Pattern: "irregular"}, traversal.Offer{Mode: traversal.Unknown}, "unknown"},
+		{stun.MappingView{Pattern: "sequential"}, traversal.Offer{Mode: traversal.Variable, Delta: 1}, "variable(+1)"},
+		{stun.MappingView{Pattern: "stable"}, traversal.Offer{Mode: traversal.Stable}, "stable"},
+	} {
+		if got := formatLocalMode(tc.view, tc.offer); got != tc.want {
+			t.Errorf("formatLocalMode(%+v, %+v) = %q, want %q", tc.view, tc.offer, got, tc.want)
+		}
+	}
+
+	s := testSession(t, Options{Name: "diag", LoopbackOnly: true})
+	l := &path{local: offer{Generation: 2}, remote: offer{Generation: 2}, changed: make(notice, 1)}
+	p := &peer{ctx: t.Context(), paths: map[string]*path{"udp4": l}}
+	obs := stunpool.Observation{
+		Latest: netip.MustParseAddrPort("192.168.1.2:40000"),
+		View:   stun.MappingView{Mode: "consistent", Pattern: "stable"},
+	}
+	got, state := s.publishUDPObservation(p, l, 2, obs)
+	if state != "exhausted" || got.Mode != traversal.Stable || formatLocalMode(obs.View, got) != "stable" {
+		t.Fatalf("invalid local observation lost detected mode: state=%q offer=%+v", state, got)
+	}
+	s.setPunchDiag(l, 2, "stable", "variable(+1)", "birthday-scan")
+	s.setPunchDiag(l, 1, "unknown", "unknown", "skip")
+	if l.ice.LocalMode != "stable" || l.ice.RemoteMode != "variable(+1)" || l.ice.Strategy != "birthday-scan" {
+		t.Fatalf("unexpected punch diagnostics (stale write leaked?): %+v", l.ice)
+	}
 }

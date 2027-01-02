@@ -166,7 +166,17 @@ test('TCP mapping diagnostics stay distinct from the active UDP route on a narro
   const peer = room.Peers[0]
   peer.Paths = [{ Name: 'udp4', Up: true, RTT: 45, Rate: 1000, Loss: 0, Delivery: 500, Queue: 0, Jitter: 2 }]
   peer.ICE = [
-    { Network: 'udp4', State: 'connected', Generation: 1, Local: 1, Remote: 1, Complete: true },
+    {
+      Network: 'udp4',
+      State: 'exhausted',
+      LocalMode: 'stable',
+      RemoteMode: 'variable(+1)',
+      Strategy: 'birthday-scan',
+      Generation: 2,
+      Local: 3,
+      Remote: 3,
+      Complete: true,
+    },
     {
       Network: 'tcp4',
       State: 'tcp-refused',
@@ -181,6 +191,7 @@ test('TCP mapping diagnostics stay distinct from the active UDP route on a narro
   await page.setViewportSize({ width: 320, height: 568 })
   await page.locator('.mMember').first().tap()
   await page.getByText('ICE 连接详情', { exact: true }).tap()
+  await page.getByText('一致 ↔ 随目标变化(+1) · 生日扫描').waitFor()
   await page.getByText('TCP 连接被拒绝', { exact: true }).waitFor()
   await page.getByText('本机 TCP 公网端口随目标变化').waitFor()
   assert.ok(await page.locator('.mDetail').evaluate((el) => el.scrollWidth <= el.clientWidth))

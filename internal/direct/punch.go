@@ -68,7 +68,8 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 		return "restart"
 	}
 	if err != nil || !measurement.Latest.IsValid() {
-		s.setPunchDiag(l, gen, formatLocalMode(measurement.View, traversal.Offer{}), "", "stun-error")
+		partial := traversal.FromObservation(measurement.Latest, measurement.View, stun.MappingView{})
+		s.setPunchDiag(l, gen, formatLocalMode(measurement.View, partial), "", "stun-error")
 		return "exhausted"
 	}
 
@@ -183,7 +184,7 @@ func formatOfferMode(o traversal.Offer) string {
 }
 
 func formatLocalMode(view stun.MappingView, o traversal.Offer) string {
-	if o.Mode == traversal.Unknown && view.Pattern != "" {
+	if o.Mode == traversal.Unknown && (view.Pattern == "single" || view.Pattern == "unobserved" || view.Pattern == "incomplete") {
 		return "unknown(" + view.Pattern + ")"
 	}
 	return formatOfferMode(o)
@@ -197,7 +198,7 @@ func (s *Session) publishUDPObservation(p *peer, l *path, gen int, measurement s
 	}
 	localPunch := traversal.FromObservation(measurement.Latest, measurement.View, s.networkView.UDP4)
 	if !localPunch.Valid() {
-		return traversal.Offer{}, "exhausted"
+		return localPunch, "exhausted"
 	}
 	l.local.Complete = true
 	l.local.Punch = localPunch

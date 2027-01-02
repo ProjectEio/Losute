@@ -67,7 +67,11 @@ const natModes: Record<string, string> = {
   'multi-exit': '多出口',
   single: '单目标',
   unobserved: '无响应',
-  incomplete: '不完整',
+  incomplete: '样本不完整',
+  sequential: '连续等差',
+  difference: '两次映射端口差',
+  alternating: '交替变化',
+  irregular: '其他端口变化',
 }
 export const strategyLabels: Record<string, string> = {
   endpoint: '协商端点重试',
