@@ -21,8 +21,9 @@ type ICEView struct {
 	SentFrames, ReceivedFrames            uint64
 	Gateway                               string
 	TCPMapping                            string
-	PathMTU                               int `json:",omitempty"`
-	ShardBytes                            int `json:",omitempty"`
+	LocalMode, RemoteMode, Strategy       string `json:",omitempty"`
+	PathMTU                               int    `json:",omitempty"`
+	ShardBytes                            int    `json:",omitempty"`
 }
 
 // A channel owns its nominated ICE pair and local socket.

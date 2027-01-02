@@ -37,6 +37,9 @@ type IceStatus = {
   ShardBytes?: number
   Gateway: string
   TCPMapping?: string
+  LocalMode?: string
+  RemoteMode?: string
+  Strategy?: string
 }
 export type Peer = {
   Plan: Plan

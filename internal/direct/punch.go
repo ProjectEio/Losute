@@ -2,12 +2,14 @@ package direct
 
 import (
 	"encoding/binary"
+	"fmt"
 	"net"
 	"time"
 
 	"github.com/pion/ice/v4"
 	"losute/internal/network/stunpool"
 	"losute/internal/traversal"
+	"losute/pkg/stun"
 )
 
 const (
@@ -49,6 +51,7 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 
 	baseSock, err := s.observationSocket(false)
 	if err != nil {
+		s.setPunchDiag(l, gen, "", "", "sock-error")
 		return "exhausted"
 	}
 	keepBase := false
@@ -65,19 +68,29 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 		return "restart"
 	}
 	if err != nil || !measurement.Latest.IsValid() {
+		s.setPunchDiag(l, gen, formatLocalMode(measurement.View, traversal.Offer{}), "", "stun-error")
 		return "exhausted"
 	}
 
 	localPunch, state := s.publishUDPObservation(p, l, gen, measurement)
 	if state != "" {
+		if state == "exhausted" {
+			s.setPunchDiag(l, gen, formatLocalMode(measurement.View, localPunch), "", "local-invalid")
+		}
 		return state
 	}
+	localMode := formatLocalMode(measurement.View, localPunch)
+	s.setPunchDiag(l, gen, localMode, "", "")
 	remotePunch, state := s.waitForUDPObservation(p, l, gen)
 	if state != "" {
+		if state == "exhausted" {
+			s.setPunchDiag(l, gen, localMode, "", "wait-peer-timeout")
+		}
 		return state
 	}
 
 	strategy := traversal.ChooseUDP(localPunch, remotePunch, s.id < p.ID)
+	s.setPunchDiag(l, gen, localMode, formatOfferMode(remotePunch), strategy.String())
 	if strategy == traversal.UDPSkip {
 		return "exhausted"
 	}
@@ -142,6 +155,38 @@ func (s *Session) genSuperseded(l *path, gen int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.obsolete(l, gen)
+}
+
+func (s *Session) setPunchDiag(l *path, gen int, localMode, remoteMode, strategy string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.obsolete(l, gen) {
+		return
+	}
+	if localMode != "" {
+		l.ice.LocalMode = localMode
+	}
+	if remoteMode != "" {
+		l.ice.RemoteMode = remoteMode
+	}
+	if strategy != "" {
+		l.ice.Strategy = strategy
+	}
+}
+
+func formatOfferMode(o traversal.Offer) string {
+	mode := o.Mode.String()
+	if o.Mode == traversal.Variable && o.Delta != 0 {
+		return fmt.Sprintf("%s(%+d)", mode, o.Delta)
+	}
+	return mode
+}
+
+func formatLocalMode(view stun.MappingView, o traversal.Offer) string {
+	if o.Mode == traversal.Unknown && view.Pattern != "" {
+		return "unknown(" + view.Pattern + ")"
+	}
+	return formatOfferMode(o)
 }
 
 func (s *Session) publishUDPObservation(p *peer, l *path, gen int, measurement stunpool.Observation) (traversal.Offer, string) {

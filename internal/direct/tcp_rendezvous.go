@@ -43,6 +43,7 @@ func (s *Session) openTCP4(p *peer, l *path, gen int, localUser, remoteUser stri
 		return none, "restart"
 	}
 	if b == nil {
+		s.setPunchDiag(l, gen, formatLocalMode(measurement.View, traversal.Offer{}), "", "stun-error")
 		return none, "tcp-no-map"
 	}
 	defer func() { _ = b.Close() }()
@@ -57,6 +58,8 @@ func (s *Session) openTCP4(p *peer, l *path, gen int, localUser, remoteUser stri
 	l.tcpObserved, l.tcpMapping = time.Now(), measurement.View.Mode
 	localPunch := traversal.FromObservation(measurement.Latest, measurement.View, s.networkView.TCP4)
 	s.mu.Unlock()
+	localMode := formatLocalMode(measurement.View, localPunch)
+	s.setPunchDiag(l, gen, localMode, "", "")
 	remotePunch, state := s.exchangeTCP4(p, l, gen, localPunch)
 	if state != "" {
 		return none, state
@@ -69,6 +72,7 @@ func (s *Session) openTCP4(p *peer, l *path, gen int, localUser, remoteUser stri
 		first:  s.id < p.ID, verify: verify, take: take,
 	}
 	strategy := traversal.ChooseTCP(localPunch, remotePunch, attempt.first)
+	s.setPunchDiag(l, gen, localMode, formatOfferMode(remotePunch), strategy.String())
 	res, err := attempt.run(ctx, strategy, func() { s.markRetry(l, gen) })
 	if res.stream != nil {
 		return res, ""

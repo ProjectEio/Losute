@@ -60,3 +60,39 @@ export const types: Record<string, string> = {
   paired: '协商端点重试',
   so: 'TCP 同时打开',
 }
+const natModes: Record<string, string> = {
+  unknown: '未知',
+  stable: '一致',
+  variable: '随目标变化',
+  'multi-exit': '多出口',
+  single: '单目标',
+  unobserved: '无响应',
+  incomplete: '不完整',
+}
+export const strategyLabels: Record<string, string> = {
+  endpoint: '协商端点重试',
+  'birthday-scan': '生日扫描',
+  'birthday-spray': '生日喷洒',
+  'seq-asc': '顺序对角(升)',
+  'seq-desc': '顺序对角(降)',
+  'fallback-both': '双向兜底',
+  skip: '跳过',
+  direct: '直接同时打开',
+  'retry-endpoint': '直连后重试端点',
+  scan: 'TCP 扫描',
+  spray: 'TCP 喷洒',
+  'direct-then-scan': '直连后扫描',
+  'direct-then-spray': '直连后喷洒',
+  'sock-error': '建套接字失败',
+  'stun-error': 'STUN 观测失败',
+  'local-invalid': '本机映射无效',
+  'wait-peer-timeout': '等待对端观测超时',
+}
+export function natModeText(raw?: string) {
+  if (!raw) return '—'
+  const match = /^([a-z-]+)\(([^)]+)\)$/.exec(raw)
+  if (!match) return natModes[raw] || raw
+  const [, base = '', detail = ''] = match
+  const baseLabel = natModes[base] || base
+  return `${baseLabel}(${natModes[detail] || detail})`
+}
