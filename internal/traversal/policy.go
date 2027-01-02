@@ -91,3 +91,58 @@ func ChooseTCP(local, remote Offer, localSmaller bool) TCPStrategy {
 	}
 	return TCPFallbackBoth
 }
+
+func (m Mode) String() string {
+	switch m {
+	case Stable:
+		return "stable"
+	case Variable:
+		return "variable"
+	case MultiExit:
+		return "multi-exit"
+	default:
+		return "unknown"
+	}
+}
+
+func (s UDPStrategy) String() string {
+	switch s {
+	case UDPEndpoint:
+		return "endpoint"
+	case UDPBirthdayScan:
+		return "birthday-scan"
+	case UDPBirthdaySpray:
+		return "birthday-spray"
+	case UDPSeqDiagAsc:
+		return "seq-asc"
+	case UDPSeqDiagDesc:
+		return "seq-desc"
+	case UDPFallbackBoth:
+		return "fallback-both"
+	default:
+		return "skip"
+	}
+}
+
+func (s TCPStrategy) String() string {
+	switch s {
+	case TCPDirect:
+		return "direct"
+	case TCPRetryEndpoint:
+		return "retry-endpoint"
+	case TCPScan:
+		return "scan"
+	case TCPSpray:
+		return "spray"
+	case TCPSeqDiagAsc:
+		return "seq-asc"
+	case TCPSeqDiagDesc:
+		return "seq-desc"
+	case TCPDirectThenScan:
+		return "direct-then-scan"
+	case TCPDirectThenSpray:
+		return "direct-then-spray"
+	default:
+		return "fallback-both"
+	}
+}
