@@ -17,10 +17,11 @@ const (
 	writerResume = writerPause - writerBatch
 )
 
-// A slow destination may borrow one refill batch. All queue state belongs
-// to Session.mu. Idle destinations own neither a buffer nor a worker.
+// A slow destination may buffer up to one full writer window (absorbing
+// video keyframe / TCP bursts without chopping inner TCP cwnd). All queue
+// state belongs to Session.mu. Idle destinations own neither a buffer nor a worker.
 type deviceQueue struct {
-	ring       [writerBatch]deviceFrame
+	ring       [writerSlots]deviceFrame
 	head, size int
 }
 
@@ -36,12 +37,12 @@ func (s *Session) dispatchDevice(d *roomDevice, slot byte, frame []byte) {
 	p := s.lan.bySlot[slot]
 	if p != nil {
 		now := time.Now()
-		delay, _ := s.admission(p, now)
+		delay, _ := s.admission(p, frame, now)
 		if p.pending != nil || delay > 0 && len(s.peers) > 1 {
 			s.deferDevice(d, p, slot, frame, now)
 			return
 		}
-		if delay > 0 && !s.waitForAdmission(d, p, slot, d.ep.IP, now.Add(route.MaxQueue), &d.wait) {
+		if delay > 0 && !s.waitForAdmission(d, p, slot, d.ep.IP, frame, now.Add(route.MaxQueue), &d.wait) {
 			s.lan.view.AdapterDrops++
 			return
 		}
@@ -76,7 +77,7 @@ func (s *Session) drainDevice(d *roomDevice, p *peer, slot byte, ip [4]byte) {
 	var wait admissionTimer
 	for q.size > 0 {
 		pkt := q.ring[q.head]
-		if !s.waitForAdmission(d, p, slot, ip, pkt.expires, &wait) || s.unicast(p, pkt.data) != nil {
+		if !s.waitForAdmission(d, p, slot, ip, pkt.data, pkt.expires, &wait) || s.unicast(p, pkt.data) != nil {
 			s.lan.view.AdapterDrops++
 		}
 		q.ring[q.head] = deviceFrame{}
@@ -107,7 +108,7 @@ func (w *admissionTimer) wait(delay time.Duration, space notice, done <-chan str
 
 // Never carry a deferred packet across a device or address change. A
 // notification is only a hint: the next hop may have changed while waiting.
-func (s *Session) waitForAdmission(d *roomDevice, p *peer, slot byte, ip [4]byte, until time.Time, wait *admissionTimer) bool {
+func (s *Session) waitForAdmission(d *roomDevice, p *peer, slot byte, ip [4]byte, frame []byte, until time.Time, wait *admissionTimer) bool {
 	// Wait once for serialization. Competing relay writes must not restart
 	// this wait forever: the pacer can reassign work or reject it atomically.
 	paced := false
@@ -116,7 +117,7 @@ func (s *Session) waitForAdmission(d *roomDevice, p *peer, slot byte, ip [4]byte
 		if !now.Before(until) {
 			return false
 		}
-		delay, space := s.admission(p, now)
+		delay, space := s.admission(p, frame, now)
 		if delay <= 0 || paced && space == nil {
 			return true
 		}
@@ -130,20 +131,24 @@ func (s *Session) waitForAdmission(d *roomDevice, p *peer, slot byte, ip [4]byte
 
 // Only pause for writer space if all usable transports are busy.
 // The downstream pacer still decides which path can send.
-func (s *Session) admission(dst *peer, now time.Time) (time.Duration, notice) {
+func (s *Session) admission(dst *peer, frame []byte, now time.Time) (time.Duration, notice) {
 	p := dst
 	if dst.selected.Via != "" {
 		if hop := s.peers[dst.selected.Via]; hop != nil {
 			p = hop
 		}
 	}
-	if len(p.Plan.Paths) > 0 && p.writable != nil {
-		for i := range p.Plan.Paths {
-			if p.paths[p.Plan.Paths[i].Name].queued() < writerPause {
-				return p.pacer.AdmissionDelay(p.Plan, now), nil
+	plan := p.Plan
+	if p == dst {
+		plan = p.packetPlan(plan, frame, now)
+	}
+	if len(plan.Paths) > 0 && p.writable != nil {
+		for i := range plan.Paths {
+			if p.paths[plan.Paths[i].Name].queued() < writerPause {
+				return p.pacer.AdmissionDelay(plan, now), nil
 			}
 		}
 		return route.MaxQueue, p.writable
 	}
-	return p.pacer.AdmissionDelay(p.Plan, now), nil
+	return p.pacer.AdmissionDelay(plan, now), nil
 }

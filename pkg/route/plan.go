@@ -5,6 +5,7 @@ import "time"
 
 // Sample describes an end-to-end direct path, never a route via another member.
 type Sample struct {
+	limited               bool // peer-imposed per-writer rate limit
 	unconfirmed           bool // recent writes have no matching receiver delivery yet
 	tailDrop              bool // loss above probe baseline with rising transit time
 	Late                  bool `json:"-"` // awaiting a heartbeat beyond the measured RTT and jitter
@@ -39,6 +40,7 @@ type Plan struct {
 	Duplicate          bool
 	WindowFEC          bool `json:"-"` // use systematic cross-packet GF(2^8) sliding-window FEC when packet fits MTU
 	Brake              bool `json:"-"`
+	stream             bool // data already paced by end-to-end TCP
 	draining           bool // two low-jitter writers observe excess delay
 	pacing             parallelBudget
 	Cautious           bool            // reduce repair frequency during RTT inflation

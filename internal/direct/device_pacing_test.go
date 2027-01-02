@@ -167,3 +167,30 @@ func TestDeviceWriterBackpressure(t *testing.T) {
 		}
 	})
 }
+
+func TestStreamAdmissionUsesBoundWriter(t *testing.T) {
+	s, links := pacingRoom(t.Context(), 3)
+	p := links[0]
+	p.writable = make(notice, 1)
+	p.Plan.Paths = append(p.Plan.Paths, route.Sample{Name: "tcp6", Up: true, RTT: 30})
+	p.Plan.Secondary = "tcp6"
+	p.paths["tcp6"] = &path{out: make(chan route.Packet, writerSlots)}
+	tcp := make([]byte, 2+20)
+	tcp[0], tcp[1], tcp[3], tcp[5], tcp[14] = appSegment, 6, 1, 2, 5<<4
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.sendDirect(p, tcp, false); err != nil {
+		t.Fatal(err)
+	}
+	out := p.paths["udp4"].out
+	for len(out) < writerPause {
+		out <- route.Packet{}
+	}
+	if delay, ready := s.admission(p, tcp, time.Now()); delay <= 0 || ready != p.writable {
+		t.Fatal("idle sibling concealed writer backpressure")
+	}
+	udp := append([]byte{appSegment}, udpSegment([]byte("udp"))...)
+	if delay, _ := s.admission(p, udp, time.Now()); delay != 0 {
+		t.Fatal("unrelated UDP blocked", delay)
+	}
+}

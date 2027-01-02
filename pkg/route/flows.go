@@ -143,6 +143,44 @@ func (p *Plan) bound(f *flowlet, now time.Time, lifetime time.Duration) bool {
 	return false
 }
 
+// StreamPlan keeps a TCP connection on one writer. Reordering a window
+// across independent paths triggers fast retransmit in the inner TCP stack.
+// Assign different connections independently, and reselect a failed writer.
+func (s *Pacer) StreamPlan(p Plan, now time.Time) Plan {
+	if len(p.Paths) == 0 || p.Flow == 0 {
+		return p
+	}
+	i := s.streamWriter(&p, now)
+	p.Paths = p.Paths[i : i+1 : i+1]
+	p.Primary, p.Secondary = p.Paths[0].Name, ""
+	p.pacing = parallelBudget{}
+	p.SharedGroup = [maxPaths]uint8{}
+	p.dropRedundancy()
+	p.stream = true
+	return p
+}
+
+func (s *Pacer) streamWriter(p *Plan, now time.Time) int {
+	if len(p.Paths) == 1 || s.flows == nil {
+		return 0
+	}
+	f := s.flows.slot(p.Flow)
+	if f.id == p.Flow && now.Sub(f.last) < PathIdle {
+		for i, v := range p.Paths {
+			if v.Name == f.path && v.Up && !v.Late && !v.Stalled {
+				return i
+			}
+		}
+	}
+	name := s.assignFlow(p, now, PathIdle)
+	for i, v := range p.Paths {
+		if v.Name == name {
+			return i
+		}
+	}
+	return 0
+}
+
 func (s *Pacer) stickyPath(p *Plan, now time.Time) string {
 	return s.stickyPathFor(p, now, false)
 }

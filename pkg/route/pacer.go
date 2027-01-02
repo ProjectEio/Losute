@@ -167,7 +167,7 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 }
 
 func (s *Pacer) commit(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int, minData int, mice bool) ([]Packet, error) {
-	if !mice && len(p.Paths) == 1 && p.K == minData && p.M == 0 && p.Ceiling == 0 && p.Paths[0].Name == p.Primary {
+	if (!mice || p.stream) && len(p.Paths) == 1 && p.K == minData && p.M == 0 && p.Ceiling == 0 && p.Paths[0].Name == p.Primary {
 		return s.singleWriter(batch, p, now, admission, seq, data)
 	}
 	packets, err := s.scheduleFor(batch, p, now, admission, seq, data, slots, mice)

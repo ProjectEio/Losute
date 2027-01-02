@@ -36,6 +36,9 @@ func (e Endpoint) Prefix() netip.Prefix { return netip.PrefixFrom(netip.AddrFrom
 // The original datagram is owned by the caller. Parse reuses its storage.
 type Segment []byte
 
+// TCP identifies an end-to-end, ACK-clocked stream in a parsed segment.
+func (s Segment) TCP() bool { return len(s) >= 1+tcpHeader && s[0] == tcp }
+
 func (s Segment) valid(group bool) bool {
 	if len(s) < 1+udpHeader {
 		return false

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"losute/internal/vnet"
 	"losute/pkg/route"
 )
 
@@ -101,6 +102,18 @@ func (l *path) enqueue(pkt route.Packet) {
 	out <- pkt
 }
 
+// Admission and transmission must consult the same writer. An idle
+// sibling cannot absorb the next segment of an established TCP flow.
+func (p *peer) packetPlan(plan route.Plan, data []byte, now time.Time) route.Plan {
+	if len(data) > 0 && data[0] == appSegment && vnet.Segment(data[1:]).TCP() {
+		if plan.Flow == 0 {
+			plan.Flow = flowKey(data)
+		}
+		return p.pacer.StreamPlan(plan, now)
+	}
+	return plan
+}
+
 func (s *Session) sendDirect(p *peer, data []byte, forwarding bool) error {
 	if p.Plan.Primary == "" {
 		return errors.New("没有可用的直连路径")
@@ -109,8 +122,9 @@ func (s *Session) sendDirect(p *peer, data []byte, forwarding bool) error {
 	now := time.Now()
 	// Only this producer can enqueue while Session.mu is held. Consumers
 	// can free more slots. Saturated writers are skipped before admission.
-	plan := s.guard.Apply(now, p.Plan)
-	plan.Flow = flowKey(data)
+	paths := s.guard.Apply(now, p.Plan)
+	paths.Flow = flowKey(data)
+	plan := p.packetPlan(paths, data, now)
 	// After an idle interval, heartbeats alone cannot establish that a
 	// payload will pass. Protect the first packet without changing the plan.
 	if !forwarding && now.Sub(p.lastSend) >= idleAfter {
@@ -126,7 +140,9 @@ func (s *Session) sendDirect(p *peer, data []byte, forwarding bool) error {
 		}
 		return err
 	}
-	if !p.parallel && p.demand.Observe(plan, now) {
+	// Channel demand concerns the peer's whole path set, before narrowing
+	// the current stream to its bound writer.
+	if !p.parallel && p.demand.Observe(paths, now) {
 		s.enableParallel(p)
 	}
 	p.lastSend = now

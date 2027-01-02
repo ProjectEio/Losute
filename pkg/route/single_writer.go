@@ -23,6 +23,12 @@ func (s *Pacer) singleWriter(batch *Batch, p *Plan, now, admission time.Time, se
 		packets = make([]Packet, p.K)
 	}
 	tx := time.Duration(float64(p.shardSize(len(data))+FrameOverhead) / p.Paths[0].rate() * float64(time.Second))
+	// A second rate loop starves a TCP sender of ACKs after a brief
+	// stall. Native flow control already limits in-flight data. Keep
+	// explicit peer caps and use normal pacing for a draining uplink.
+	if p.stream && !p.Paths[0].limited && !p.draining {
+		tx = 0
+	}
 	deadline := now.Add(MaxQueue)
 	next := start
 	for j := range packets {
@@ -53,7 +59,7 @@ func (s *Pacer) singleWriter(batch *Batch, p *Plan, now, admission time.Time, se
 // on the same active, uncapped path. Never bank time across an idle gap.
 func (s *Pacer) catchUp(prev reservation, p *Plan, now time.Time, tx time.Duration) time.Duration {
 	const maxCredit = time.Millisecond / 4
-	if tx >= maxCredit || !prev.next.Before(now) || prev.name != p.Primary {
+	if tx == 0 || tx >= maxCredit || !prev.next.Before(now) || prev.name != p.Primary {
 		return 0
 	}
 	if s.demand == 0 || s.lastCap != 0 || p.Brake || p.Cautious || p.draining {

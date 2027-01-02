@@ -119,3 +119,27 @@ func TestWindowRepairHonorsWriterAndRateLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestZeroLossWirelessJitterAvoidsDuplication(t *testing.T) {
+	var picker Selector
+	a := Sample{Name: "udp6", Up: true, RTT: 38, MinRTT: 20, Jitter: 18, Loss: 0, Rate: 4e6, ShardBytes: 1394}
+	b := Sample{Name: "udp4", Up: true, RTT: 42, MinRTT: 24, Jitter: 16, Loss: 0, Rate: 4e6, ShardBytes: 1414}
+	plan := picker.Choose([]Sample{a, b}, true, true)
+	if plan.M != 0 || plan.Duplicate {
+		t.Fatalf("zero-loss jittery wireless link triggered wasteful redundancy: %+v", plan)
+	}
+
+	// Low loss under typical 5G jitter keeps low-overhead WindowFEC instead of 100% duplication.
+	a.Loss = 0.02
+	plan = picker.Choose([]Sample{a, b}, true, true)
+	if !plan.WindowFEC || plan.Duplicate {
+		t.Fatalf("expected WindowFEC under low loss + 18ms cellular jitter, got %+v", plan)
+	}
+
+	// A full 1380B virtual-MTU datagram (1362B payload) fits intact in one IPv6 1500B UDP shard (1394B limit).
+	var pacer Pacer
+	pkts, err := pacer.Schedule(plan, time.Unix(300, 0), 1, make([]byte, 1362))
+	if err != nil || len(pkts) != 1 || pkts[0].Frame[10] != 1 {
+		t.Fatalf("expected single intact shard for 1380B MTU over IPv6, got %d pkts err=%v", len(pkts), err)
+	}
+}

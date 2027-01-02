@@ -110,7 +110,8 @@ func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
 	base.Reordered, base.Delivery, base.Rate = f.Reordered, f.Delivery, c.rate
 	// A negotiated limit constrains output only. Lifting it should not
 	// require re-learning the path from an artificially low pacing rate.
-	if capBps > 0 {
+	base.limited = capBps > 0
+	if base.limited {
 		base.Rate = min(base.Rate, capBps)
 	}
 	if prev.Up && base.Up {

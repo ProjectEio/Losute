@@ -17,9 +17,10 @@ func (p *Plan) ProtectNext() {
 func (p *Plan) protect() {
 	main := p.Paths[0]
 	if isTCP(main.Name) {
-		// Racing a second transport can mask TCP head-of-line blocking.
+		// Racing a second transport can mask TCP head-of-line blocking,
+		// but avoid 100% duplication from ordinary wireless jitter alone.
 		p.Duplicate = len(p.Paths) > 1 && main.Queue < 20 &&
-			(main.Loss > .005 || main.Jitter > 5 || main.Queue > 8 || p.Paths[1].Jitter > 8)
+			(main.Loss > .005 || main.Queue > 8 || (main.Jitter > 16 && p.Paths[1].Jitter < main.Jitter*.6))
 		return
 	}
 	if main.Queue > 24 || main.Rate > 0 && main.Rate < 16000 && main.Jitter < 9 {
@@ -48,10 +49,13 @@ func (p *Plan) protect() {
 			p.WindowFEC = true
 		}
 	}
-	// The earliest copy wins when stripe delays diverge. Cross-packet WindowFEC
-	// keeps every datagram intact on its own path, so low-loss RTT skew does not
-	// need to fall back to 100% per-packet duplication.
-	if p.raceShards(loss) && (!p.WindowFEC || loss >= .04 || burst >= 2 || main.Jitter > 10) {
+	// The earliest copy wins when stripe delays diverge. Only race full
+	// duplicates when loss or repair is actually warranted: on a zero-loss
+	// wireless link, ordinary cellular jitter alone must not turn on 100%
+	// per-packet duplication and halve throughput. Keep low-overhead
+	// cross-packet WindowFEC active through normal cellular jitter.
+	needRepair := p.M > 0 || p.Duplicate || loss >= fec.RepairLossFloor || burst > 0
+	if needRepair && p.raceShards(loss) && (!p.WindowFEC || loss >= .04 || burst >= 2 || main.Jitter > 28) {
 		p.K, p.M, p.WindowFEC = 1, 1, false
 		p.Duplicate = len(p.Paths) >= 3 && main.Jitter > 12 && loss >= .08 && p.Paths[2].Queue < 10
 	}
