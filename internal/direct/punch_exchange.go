@@ -9,6 +9,19 @@ import (
 	"losute/pkg/stun"
 )
 
+// A failed measurement can still identify a mapping. Keep that evidence
+// in the current view without advertising an unusable endpoint to the peer.
+func (s *Session) failedObservation(l *path, gen int, view stun.MappingView) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.obsolete(l, gen) {
+		return
+	}
+	partial := traversal.FromObservation(netip.AddrPort{}, view, stun.MappingView{})
+	l.ice.LocalMode, l.ice.LocalDelta = partial.Mode.String(), partial.Delta
+	l.ice.LocalPattern, l.ice.PunchError = view.Pattern, "stun-error"
+}
+
 // Publish the observation, diagnostics and waiting state together. Only
 // evidence from the same network can corroborate a measured port step.
 func (s *Session) exchangePunch(p *peer, l *path, gen int, n ice.NetworkType, latest netip.AddrPort, view stun.MappingView) (local, remote traversal.Offer, state string) {
@@ -26,13 +39,14 @@ func (s *Session) exchangePunch(p *peer, l *path, gen int, n ice.NetworkType, la
 		fast, timeout = 7*time.Second, 7*time.Second
 	}
 	local = traversal.FromObservation(latest, view, prior)
+	l.ice.LocalMode, l.ice.LocalDelta = local.Mode.String(), local.Delta
+	l.ice.LocalPattern = view.Pattern
 	if !local.Valid() {
 		l.ice.PunchError = "local-invalid"
 		s.mu.Unlock()
 		return local, remote, invalid
 	}
 	l.local.Complete, l.local.Punch = true, local
-	l.ice.LocalMode, l.ice.LocalDelta = local.Mode.String(), local.Delta
 	l.ice.State = waiting
 	p.dirty++
 	s.fastUntil = time.Now().Add(fast)

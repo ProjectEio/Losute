@@ -1,4 +1,5 @@
 import type { NatMode, Peer, Plan } from '@/core/model/network'
+import { mappingPatterns } from './localNetwork'
 
 export function pathName(n: string) {
   if (!n) return '—'
@@ -80,6 +81,7 @@ function natModeText(mode: NatMode, delta?: number) {
 export function punchSummary(x: IceStatus) {
   const parts: string[] = []
   if (x.LocalMode) parts.push('本机 ' + natModeText(x.LocalMode, x.LocalDelta))
+  if (x.LocalPattern && x.LocalPattern !== x.LocalMode) parts.push(mappingPatterns[x.LocalPattern])
   if (x.RemoteMode) parts.push('对端 ' + natModeText(x.RemoteMode, x.RemoteDelta))
   if (x.Strategy) parts.push(strategies[x.Strategy])
   if (x.PunchError) parts.push(punchErrors[x.PunchError])

@@ -42,7 +42,7 @@ func (s *Session) openTCP4(p *peer, l *path, gen int, localUser, remoteUser stri
 		return none, "restart"
 	}
 	if b == nil {
-		s.setPunchError(l, gen, "stun-error")
+		s.failedObservation(l, gen, measurement.View)
 		return none, "tcp-no-map"
 	}
 	defer func() { _ = b.Close() }()

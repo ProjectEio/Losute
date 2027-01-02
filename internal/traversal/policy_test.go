@@ -99,3 +99,20 @@ func TestNetworkOfferEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestModeAndStrategyStrings(t *testing.T) {
+	for mode, want := range map[Mode]string{
+		0: "", Single: "single", Stable: "stable", Variable: "variable", MultiExit: "multi-exit",
+	} {
+		if got := mode.String(); got != want {
+			t.Errorf("Mode(%d).String() = %q, want %q", mode, got, want)
+		}
+	}
+	for strategy, want := range map[Strategy]string{
+		Endpoint: "endpoint", Scan: "scan", Spray: "spray", SeqAsc: "seq-asc", SeqDesc: "seq-desc",
+	} {
+		if string(strategy) != want {
+			t.Errorf("strategy = %q, want %q", strategy, want)
+		}
+	}
+}

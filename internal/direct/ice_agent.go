@@ -22,6 +22,7 @@ type ICEView struct {
 	SentFrames, ReceivedFrames            uint64
 	Gateway                               string
 	LocalMode, RemoteMode, PunchError     string             `json:",omitempty"`
+	LocalPattern                          string             `json:",omitempty"`
 	Strategy                              traversal.Strategy `json:",omitempty"`
 	LocalDelta, RemoteDelta               int16              `json:",omitempty"`
 	PathMTU                               int                `json:",omitempty"`

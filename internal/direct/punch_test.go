@@ -188,3 +188,42 @@ func TestRandomMappingsPreserveRelayDuringRetries(t *testing.T) {
 	})
 	checkDatagram(t, a, c, []byte("relay-after-next-generation"))
 }
+
+func TestPunchDiagnosticsInvalidLocal(t *testing.T) {
+	s := testSession(t, Options{Name: "diag", LoopbackOnly: true})
+	p := &peer{ctx: t.Context()}
+	for _, n := range []ice.NetworkType{ice.NetworkTypeUDP4, ice.NetworkTypeTCP4} {
+		l := &path{plan: s.plan.Load(), local: offer{Generation: 2}, remote: offer{Generation: 2}}
+		view := stun.MappingView{Mode: "consistent", Pattern: "stable"}
+		local, _, state := s.exchangePunch(p, l, 2, n, netip.MustParseAddrPort("192.168.1.2:40000"), view)
+		if state == "" || local.Mode != traversal.Stable || l.ice.LocalMode != "stable" || l.ice.PunchError != "local-invalid" {
+			t.Fatalf("%s invalid local observation lost its mode: state=%q view=%+v", n, state, l.ice)
+		}
+		if l.local.Punch != (traversal.Offer{}) || p.dirty != 0 || l.ice.Strategy != "" {
+			t.Fatal("invalid endpoint published or used for a connection")
+		}
+	}
+}
+
+func TestPunchDiagnosticsPartialObservation(t *testing.T) {
+	s := testSession(t, Options{Name: "diag", LoopbackOnly: true})
+	for _, tc := range []struct {
+		view stun.MappingView
+		mode string
+	}{
+		{stun.MappingView{Mode: "single", Pattern: "single"}, "single"},
+		{stun.MappingView{Mode: "unknown", Pattern: "unobserved"}, ""},
+		{stun.MappingView{Mode: "variable-port", Pattern: "incomplete"}, "variable"},
+		{stun.MappingView{Mode: "variable-port", Pattern: "irregular"}, "variable"},
+		{stun.MappingView{Mode: "variable-port", Pattern: "sequential", Delta: 2}, "variable"},
+		{stun.MappingView{Mode: "variable-port", Pattern: "sequential", Delta: -1}, "variable"},
+	} {
+		l := &path{plan: s.plan.Load(), local: offer{Generation: 2}, remote: offer{Generation: 2}}
+		s.failedObservation(l, 2, tc.view)
+		s.failedObservation(l, 1, stun.MappingView{Mode: "consistent", Pattern: "stable"})
+		if l.ice.LocalMode != tc.mode || l.ice.LocalPattern != tc.view.Pattern || int(l.ice.LocalDelta) != tc.view.Delta ||
+			l.ice.PunchError != "stun-error" || l.ice.Strategy != "" || l.local.Punch.Valid() {
+			t.Fatalf("unexpected partial observation for %+v: %+v", tc.view, l.ice)
+		}
+	}
+}

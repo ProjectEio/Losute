@@ -222,3 +222,31 @@ test('Port form and command payloads keep peer identity and reject noncanonical 
     ['room', { Action: 'close_port', PeerID: 'a', ListenPort: 65535 }],
   ])
 })
+
+test('ICE local evidence uses the same Chinese labels as network observations', async () => {
+  const { punchSummary } = await load('features/diagnostics/format')
+  const { observationLabel } = await load('features/diagnostics/localNetwork')
+  for (const [pattern, label] of Object.entries({
+    unobserved: '无响应',
+    incomplete: '样本不完整',
+    sequential: '连续等差',
+    difference: '两次映射端口差',
+    alternating: '交替变化',
+    irregular: '其他端口变化',
+  })) {
+    assert.equal(
+      punchSummary({ LocalPattern: pattern, PunchError: 'stun-error' }),
+      label + ' · STUN 观测失败',
+    )
+    assert.ok(observationLabel({ Pattern: pattern, Delta: 1 }).startsWith(label))
+  }
+  assert.equal(punchSummary({ LocalMode: 'multi-exit', LocalPattern: 'multi-exit' }), '本机 多出口')
+  assert.equal(
+    punchSummary({ LocalMode: 'stable', LocalPattern: 'stable', PunchError: 'local-invalid' }),
+    '本机 映射一致 · 本机映射无效',
+  )
+  assert.equal(
+    punchSummary({ LocalMode: 'variable', LocalPattern: 'sequential', LocalDelta: -2 }),
+    '本机 端口随目标变化（-2） · 连续等差',
+  )
+})

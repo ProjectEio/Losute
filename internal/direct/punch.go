@@ -68,7 +68,7 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 		return "restart"
 	}
 	if err != nil || !measurement.Latest.IsValid() {
-		s.setPunchError(l, gen, "stun-error")
+		s.failedObservation(l, gen, measurement.View)
 		return "exhausted"
 	}
 

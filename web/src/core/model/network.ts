@@ -37,12 +37,23 @@ type IceStatus = {
   ShardBytes?: number
   Gateway: string
   LocalMode?: NatMode
+  LocalPattern?: MappingPattern
   RemoteMode?: NatMode
   LocalDelta?: number
   RemoteDelta?: number
   Strategy?: 'endpoint' | 'scan' | 'spray' | 'seq-asc' | 'seq-desc'
   PunchError?: 'sock-error' | 'stun-error' | 'local-invalid' | 'wait-peer-timeout'
 }
+export type MappingPattern =
+  | 'stable'
+  | 'single'
+  | 'multi-exit'
+  | 'unobserved'
+  | 'incomplete'
+  | 'sequential'
+  | 'difference'
+  | 'alternating'
+  | 'irregular'
 export type NatMode = 'stable' | 'variable' | 'multi-exit' | 'single'
 export type Peer = {
   Plan: Plan

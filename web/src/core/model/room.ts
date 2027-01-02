@@ -1,9 +1,9 @@
-import type { Peer } from './network'
+import type { MappingPattern, Peer } from './network'
 
 export type InviteProvider = 'server'
 
 export type MappingObservation = {
-  Pattern: string
+  Pattern: MappingPattern | 'pending' | ''
   Samples: number
   Replies: number
   Exits: number

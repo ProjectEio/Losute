@@ -166,7 +166,18 @@ test('ICE diagnostics show only the current attempt on a narrow screen', async (
   const peer = room.Peers[0]
   peer.Paths = [{ Name: 'udp4', Up: true, RTT: 45, Rate: 1000, Loss: 0, Delivery: 500, Queue: 0, Jitter: 2 }]
   peer.ICE = [
-    { Network: 'udp4', State: 'connected', Generation: 1, Local: 1, Remote: 1, Complete: true },
+    {
+      Network: 'udp4',
+      State: 'exhausted',
+      LocalMode: 'stable',
+      RemoteMode: 'variable',
+      RemoteDelta: 1,
+      Strategy: 'scan',
+      Generation: 2,
+      Local: 3,
+      Remote: 3,
+      Complete: true,
+    },
     {
       Network: 'tcp4',
       State: 'tcp-refused',
@@ -184,6 +195,7 @@ test('ICE diagnostics show only the current attempt on a narrow screen', async (
   await page.setViewportSize({ width: 320, height: 568 })
   await page.locator('.mMember').first().tap()
   await page.getByText('ICE 连接详情', { exact: true }).tap()
+  await page.getByText(/本机 映射一致 · 对端 端口随目标变化（\+1） · 生日扫描/).waitFor()
   await page.getByText('TCP 连接被拒绝', { exact: true }).waitFor()
   const ice = page.locator('.mDetail .ice').filter({ hasText: 'ICE 连接详情' })
   await ice.getByText(/本机 端口随目标变化（\+2） · 对端 映射一致 · 生日喷洒/).waitFor()
@@ -199,7 +211,8 @@ test('ICE diagnostics show only the current attempt on a narrow screen', async (
   }
   await refresh()
   await ice.getByText(/STUN 观测失败/).waitFor()
-  assert.doesNotMatch(await ice.innerText(), /随目标变化|映射一致|生日喷洒/)
+  assert.doesNotMatch(await ice.innerText(), /（\+2）|生日喷洒/)
+  await ice.getByText(/对端 端口随目标变化（\+1） · 生日扫描/).waitFor()
   peer.ICE[1] = {
     Network: 'tcp4',
     State: 'connected',
