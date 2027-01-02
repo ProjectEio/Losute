@@ -3,7 +3,6 @@
 package loopback
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -44,9 +43,13 @@ func Open(parent context.Context, ep vnet.Endpoint, mtu int) (vnet.Device, error
 		link:     channel.New(256, uint32(mtu), ""),
 		net: stack.New(stack.Options{
 			NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol},
-			TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol, icmp.NewProtocol4},
+			TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocolCUBIC, udp.NewProtocol, icmp.NewProtocol4},
 		}),
 	}
+	// Reply to interactive streams immediately instead of waiting up to 40ms
+	// for a second segment. Nagle's algorithm is already off by default.
+	delayedACK := tcpip.TCPDelayedACKEnabled(false)
+	_ = d.net.SetTransportProtocolOption(tcp.ProtocolNumber, &delayedACK)
 	if err := d.net.CreateNIC(1, d.link); err != nil {
 		d.Close()
 		return nil, errors.New(err.String())
@@ -77,7 +80,9 @@ func (d *Device) Read(b []byte) (int, error) {
 
 func (d *Device) Write(b []byte) error {
 	// The room reuses its output buffer immediately after Write returns.
-	pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(bytes.Clone(b))})
+	// MakeWithData copies b into a new chunk before returning, so the packet
+	// stays valid without an extra clone here.
+	pkt := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(b)})
 	defer pkt.DecRef()
 	d.link.InjectInbound(ipv4.ProtocolNumber, pkt)
 	return nil
