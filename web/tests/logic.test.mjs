@@ -15,19 +15,19 @@ const load = (id) => vite.ssrLoadModule('/src/' + id + '.ts')
 
 test('ICE details format only the observations and phase reported for this attempt', async () => {
   const { punchSummary } = await load('features/diagnostics/format')
+  assert.equal(punchSummary(), '')
   assert.equal(punchSummary({}), '')
-  assert.equal(punchSummary({ PunchError: 'stun-error' }), 'STUN 观测失败')
-  assert.equal(punchSummary({ LocalMode: 'single' }), '本机 单个样本')
+  assert.equal(punchSummary({ Error: 'peer-invalid' }), '对端映射无效')
+  assert.equal(punchSummary({ Error: 'stun-error' }), 'STUN 观测失败')
+  assert.equal(punchSummary({ Local: { Mode: 'single' } }), '本机 单个样本')
   assert.equal(
-    punchSummary({ LocalMode: 'single', RemoteMode: 'single', Strategy: 'scan' }),
+    punchSummary({ Local: { Mode: 'single' }, Remote: { Mode: 'single' }, Strategy: 'scan' }),
     '本机 单个样本 · 对端 单个样本 · 生日扫描',
   )
   assert.equal(
     punchSummary({
-      LocalMode: 'variable',
-      LocalDelta: -1,
-      RemoteMode: 'variable',
-      RemoteDelta: 2,
+      Local: { Mode: 'variable', Delta: -1 },
+      Remote: { Mode: 'variable', Delta: 2 },
       Strategy: 'seq-asc',
     }),
     '本机 端口随目标变化（-1） · 对端 端口随目标变化（+2） · 顺序对角（升）',
@@ -235,18 +235,19 @@ test('ICE local evidence uses the same Chinese labels as network observations', 
     irregular: '其他端口变化',
   })) {
     assert.equal(
-      punchSummary({ LocalPattern: pattern, PunchError: 'stun-error' }),
-      label + ' · STUN 观测失败',
+      punchSummary({ Local: { Pattern: pattern }, Error: 'stun-error' }),
+      '本机 ' + label + ' · STUN 观测失败',
     )
     assert.ok(observationLabel({ Pattern: pattern, Delta: 1 }).startsWith(label))
+    assert.equal(
+      punchSummary({ Local: { Mode: 'variable', Pattern: pattern } }),
+      '本机 端口随目标变化（' + label + '）',
+    )
   }
-  assert.equal(punchSummary({ LocalMode: 'multi-exit', LocalPattern: 'multi-exit' }), '本机 多出口')
+  assert.equal(punchSummary({ Local: { Mode: 'multi-exit' } }), '本机 多出口')
   assert.equal(
-    punchSummary({ LocalMode: 'stable', LocalPattern: 'stable', PunchError: 'local-invalid' }),
+    punchSummary({ Local: { Mode: 'stable' }, Error: 'local-invalid' }),
     '本机 映射一致 · 本机映射无效',
   )
-  assert.equal(
-    punchSummary({ LocalMode: 'variable', LocalPattern: 'sequential', LocalDelta: -2 }),
-    '本机 端口随目标变化（-2） · 连续等差',
-  )
+  assert.equal(punchSummary({ Local: { Mode: 'variable', Delta: -2 } }), '本机 端口随目标变化（-2）')
 })

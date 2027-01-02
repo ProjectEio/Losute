@@ -23,16 +23,20 @@ func (s *Session) runPunchSpray(
 
 	deadline := time.NewTimer(budget)
 	defer deadline.Stop()
-	pace := time.NewTicker(12 * time.Millisecond)
+	const openInterval = 12 * time.Millisecond
+	const openBatch = 8
+	pace := time.NewTicker(openInterval)
 	defer pace.Stop()
-	wave2 := time.NewTimer(budget * 3 / 10)
+	// The base and first batch send immediately. Leave a full 100 ms
+	// after the last opening tick even in the shorter role-swap window.
+	const lastOpen = (punchSpraySockets - 2) / openBatch * openInterval
+	wave2 := time.NewTimer(max(budget*4/10, lastOpen+100*time.Millisecond))
 	defer wave2.Stop()
-	wave3 := time.NewTimer(budget * 13 / 20)
+	wave3 := time.NewTimer(budget * 7 / 10)
 	defer wave3.Stop()
 
 	waveCursor := -1
-
-	s.openPunchBatch(pool, target, probePkt, 8)
+	openDone := !s.openPunchBatch(pool, target, probePkt, openBatch)
 
 	for {
 		select {
@@ -49,8 +53,8 @@ func (s *Session) runPunchSpray(
 		case <-wave3.C:
 			waveCursor = 0
 		case <-pace.C:
-			if len(pool.socks) < punchSpraySockets {
-				s.openPunchBatch(pool, target, probePkt, 8)
+			if !openDone {
+				openDone = !s.openPunchBatch(pool, target, probePkt, openBatch)
 			} else if waveCursor >= 0 {
 				for range 16 {
 					if waveCursor >= len(pool.socks) {
@@ -72,16 +76,17 @@ func (s *Session) runPunchSpray(
 	}
 }
 
-func (s *Session) openPunchBatch(pool *punchPool, target *net.UDPAddr, probePkt []byte, n int) {
+func (s *Session) openPunchBatch(pool *punchPool, target *net.UDPAddr, probePkt []byte, n int) bool {
 	for range n {
 		if len(pool.socks) >= punchSpraySockets {
-			return
+			return false
 		}
 		sock, err := s.observationSocket(false)
 		if err != nil {
-			return
+			return false
 		}
 		pool.add(sock)
 		_, _ = sock.WriteTo(probePkt, target)
 	}
+	return len(pool.socks) < punchSpraySockets
 }

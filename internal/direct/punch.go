@@ -142,7 +142,7 @@ func (s *Session) setPunchError(l *path, gen int, reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.obsolete(l, gen) {
-		l.ice.PunchError = reason
+		l.ice.Punch.Error = reason
 	}
 }
 
@@ -152,7 +152,7 @@ func (s *Session) startPunchPhase(l *path, gen int, remote traversal.Offer, step
 	if s.obsolete(l, gen) || l.remote.Generation != gen {
 		return false
 	}
-	l.ice.RemoteMode, l.ice.RemoteDelta = remote.Mode.String(), remote.Delta
-	l.ice.Strategy = step
+	l.ice.Punch.Remote = offerNATMode(remote)
+	l.ice.Punch.Strategy = step
 	return true
 }

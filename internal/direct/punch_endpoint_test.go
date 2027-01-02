@@ -151,8 +151,8 @@ func TestSingleSampleOneWayLoss(t *testing.T) {
 		}()
 		a.runPunchPlan(pa, la, 1, ra.listen(40000), ob, traversal.Plan(oa, ob, true))
 		left, right := time.Since(start), <-done
-		if left != 2700*time.Millisecond || right != left || la.ice.Strategy != traversal.Spray || lb.ice.Strategy != traversal.Scan {
-			t.Fatalf("one-way loss skewed the plan: %v %v and %v %v", left, la.ice.Strategy, right, lb.ice.Strategy)
+		if left != 2700*time.Millisecond || right != left || la.ice.Punch.Strategy != traversal.Spray || lb.ice.Punch.Strategy != traversal.Scan {
+			t.Fatalf("one-way loss skewed the plan: %v %v and %v %v", left, la.ice.Punch.Strategy, right, lb.ice.Punch.Strategy)
 		}
 		if len(ra.socks) != 0 || len(rb.socks) != 0 {
 			t.Fatal("a failed phase left sockets open")
@@ -181,8 +181,8 @@ func TestKnownEndpointDoesNotChangeStrategy(t *testing.T) {
 		}
 		start := time.Now()
 		_, hit := a.runPunchPlan(p, l, 1, base, remote, traversal.Plan(local, remote, a.id < b.id))
-		if hit || writes != 9 || l.ice.Strategy != traversal.Endpoint || time.Since(start) != 2100*time.Millisecond {
-			t.Fatalf("unexpected endpoint plan: hit=%v writes=%d strategy=%q elapsed=%v", hit, writes, l.ice.Strategy, time.Since(start))
+		if hit || writes != 9 || l.ice.Punch.Strategy != traversal.Endpoint || time.Since(start) != 2100*time.Millisecond {
+			t.Fatalf("unexpected endpoint plan: hit=%v writes=%d strategy=%q elapsed=%v", hit, writes, l.ice.Punch.Strategy, time.Since(start))
 		}
 		if r.nextLocal != 40001 || len(r.socks) != 0 {
 			t.Fatal("opened or retained another socket")
@@ -223,7 +223,7 @@ func testSingleSamplePhaseSkew(t *testing.T, swap bool) {
 	time.Sleep(400 * time.Millisecond)
 	left, _ := a.runPunchPlan(pa, la, 1, sa, ob, traversal.Plan(oa, ob, a.id < b.id))
 	right := <-done
-	if left.conn == nil || right.conn == nil || la.ice.Strategy != traversal.Spray || lb.ice.Strategy != traversal.Scan {
+	if left.conn == nil || right.conn == nil || la.ice.Punch.Strategy != traversal.Spray || lb.ice.Punch.Strategy != traversal.Scan {
 		t.Fatalf("phase disagreement: %+v and %+v", la.ice, lb.ice)
 	}
 	defer left.conn.Close()

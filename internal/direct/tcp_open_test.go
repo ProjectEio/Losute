@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/pion/ice/v4"
@@ -263,14 +264,14 @@ func TestTCPDiscoveryReportsOnlyCurrentGeneration(t *testing.T) {
 	s.setPunchError(l, 1, "wait-peer-timeout")
 	space := viewSpace{ice: make([]ICEView, 1)}
 	view := s.peerView(p, time.Now(), &space).ICE[0]
-	if view.Generation != 2 || view.State != "tcp-no-map" || view.PunchError != "stun-error" {
+	if view.Generation != 2 || view.State != "tcp-no-map" || view.Punch.Error != "stun-error" {
 		t.Fatalf("unexpected failed discovery: %+v", view)
 	}
 	body, err := json.Marshal(view)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"TCPMapping", "LocalMode", "RemoteMode", "Delta", "Strategy", "127.0.0.1", "1.1.1.1"} {
+	for _, field := range []string{"TCPMapping", "Mode", `"Remote":{`, "Delta", "Strategy", "127.0.0.1", "1.1.1.1"} {
 		if strings.Contains(string(body), field) {
 			t.Fatalf("unexpected %q in %s", field, body)
 		}
@@ -290,8 +291,9 @@ func TestTCPExchangeRejectsStaleOrUnsafePeer(t *testing.T) {
 		{Addr: netip.MustParseAddr("100.71.1.1"), Port: 4567, Mode: traversal.Stable},
 	} {
 		l := &path{local: offer{Generation: 3}, remote: offer{Generation: 3, Punch: other}}
-		if _, state := exchange(l); state != "tcp-no-peer" {
-			t.Fatal(state)
+		if got, state := exchange(l); state != "tcp-no-peer" || got != other || l.ice.Punch.Error != "peer-invalid" ||
+			l.ice.Punch.Remote.Mode != other.Mode.String() || l.ice.Punch.Strategy != "" {
+			t.Fatalf("invalid endpoint diagnosis: %s %+v", state, l.ice.Punch)
 		}
 	}
 	sym := traversal.Offer{Addr: netip.MustParseAddr("1.0.0.1"), Port: 3001, Mode: traversal.Variable, Delta: 1}
@@ -303,6 +305,19 @@ func TestTCPExchangeRejectsStaleOrUnsafePeer(t *testing.T) {
 	if _, state := exchange(l); state != "restart" || l.local.Punch.Valid() {
 		t.Fatal("published a stale endpoint")
 	}
+}
+
+func TestTCPExchangeTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Session{wake: make(notice, 1)}
+		p := &peer{ctx: t.Context()}
+		l := &path{local: offer{Generation: 3}, remote: offer{Generation: 3}, changed: make(notice, 1)}
+		ep := netip.MustParseAddrPort("1.1.1.1:3000")
+		_, remote, state := s.exchangePunch(p, l, 3, ice.NetworkTypeTCP4, ep, stun.MappingView{Mode: "consistent"})
+		if state != "tcp-no-peer" || l.ice.Punch.Error != "wait-peer-timeout" || remote.Valid() || l.ice.Punch.Local.Mode != "stable" {
+			t.Fatalf("timeout: %s %+v", state, l.ice.Punch)
+		}
+	})
 }
 
 func TestTCPSeqDiagonalIntersectionExhaustive(t *testing.T) {

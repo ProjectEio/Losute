@@ -11,7 +11,7 @@ function connectionState(peer: Peer, status: Status) {
 }
 
 function transportDetails(x: Status) {
-  const summary = punchSummary(x)
+  const summary = punchSummary(x.Punch)
   return (
     <>
       {x.State === 'connected' && (

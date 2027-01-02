@@ -36,14 +36,16 @@ type IceStatus = {
   PathMTU?: number
   ShardBytes?: number
   Gateway: string
-  LocalMode?: NatMode
-  LocalPattern?: MappingPattern
-  RemoteMode?: NatMode
-  LocalDelta?: number
-  RemoteDelta?: number
-  Strategy?: 'endpoint' | 'scan' | 'spray' | 'seq-asc' | 'seq-desc'
-  PunchError?: 'sock-error' | 'stun-error' | 'local-invalid' | 'wait-peer-timeout'
+  Punch?: PunchStatus
 }
+
+export type PunchStatus = {
+  Local?: NatMode
+  Remote?: NatMode
+  Strategy?: 'endpoint' | 'scan' | 'spray' | 'seq-asc' | 'seq-desc'
+  Error?: 'sock-error' | 'stun-error' | 'local-invalid' | 'peer-invalid' | 'wait-peer-timeout'
+}
+
 export type MappingPattern =
   | 'stable'
   | 'single'
@@ -54,7 +56,11 @@ export type MappingPattern =
   | 'difference'
   | 'alternating'
   | 'irregular'
-export type NatMode = 'stable' | 'variable' | 'multi-exit' | 'single'
+export type NatMode = {
+  Mode?: 'stable' | 'variable' | 'multi-exit' | 'single'
+  Pattern?: MappingPattern
+  Delta?: number
+}
 export type Peer = {
   Plan: Plan
   Sent: number

@@ -169,10 +169,7 @@ test('ICE diagnostics show only the current attempt on a narrow screen', async (
     {
       Network: 'udp4',
       State: 'exhausted',
-      LocalMode: 'stable',
-      RemoteMode: 'variable',
-      RemoteDelta: 1,
-      Strategy: 'scan',
+      Punch: { Local: { Mode: 'stable' }, Remote: { Mode: 'variable', Delta: 1 }, Strategy: 'scan' },
       Generation: 2,
       Local: 3,
       Remote: 3,
@@ -181,10 +178,11 @@ test('ICE diagnostics show only the current attempt on a narrow screen', async (
     {
       Network: 'tcp4',
       State: 'tcp-refused',
-      LocalMode: 'variable',
-      LocalDelta: 2,
-      RemoteMode: 'stable',
-      Strategy: 'spray',
+      Punch: {
+        Local: { Mode: 'variable', Pattern: 'irregular' },
+        Remote: { Mode: 'stable' },
+        Strategy: 'spray',
+      },
       Generation: 1,
       Local: 2,
       Remote: 2,
@@ -198,20 +196,20 @@ test('ICE diagnostics show only the current attempt on a narrow screen', async (
   await page.getByText(/本机 映射一致 · 对端 端口随目标变化（\+1） · 生日扫描/).waitFor()
   await page.getByText('TCP 连接被拒绝', { exact: true }).waitFor()
   const ice = page.locator('.mDetail .ice').filter({ hasText: 'ICE 连接详情' })
-  await ice.getByText(/本机 端口随目标变化（\+2） · 对端 映射一致 · 生日喷洒/).waitFor()
+  await ice.getByText(/本机 端口随目标变化（其他端口变化） · 对端 映射一致 · 生日喷洒/).waitFor()
   assert.ok(await page.locator('.mDetail').evaluate((el) => el.scrollWidth <= el.clientWidth))
   peer.ICE[1] = {
     Network: 'tcp4',
     State: 'tcp-no-map',
     Generation: 2,
-    PunchError: 'stun-error',
+    Punch: { Local: { Pattern: 'unobserved' }, Error: 'stun-error' },
     Local: 1,
     Remote: 1,
     Complete: true,
   }
   await refresh()
   await ice.getByText(/STUN 观测失败/).waitFor()
-  assert.doesNotMatch(await ice.innerText(), /（\+2）|生日喷洒/)
+  assert.doesNotMatch(await ice.innerText(), /其他端口变化|生日喷洒/)
   await ice.getByText(/对端 端口随目标变化（\+1） · 生日扫描/).waitFor()
   peer.ICE[1] = {
     Network: 'tcp4',
@@ -219,9 +217,7 @@ test('ICE diagnostics show only the current attempt on a narrow screen', async (
     Generation: 3,
     LocalType: 'so',
     RemoteType: 'so',
-    LocalMode: 'stable',
-    RemoteMode: 'stable',
-    Strategy: 'endpoint',
+    Punch: { Local: { Mode: 'variable', Delta: 2 }, Remote: { Mode: 'stable' }, Strategy: 'spray' },
     SetupMS: 650,
     Local: 2,
     Remote: 2,
@@ -230,8 +226,9 @@ test('ICE diagnostics show only the current attempt on a narrow screen', async (
   peer.Paths.push({ ...peer.Paths[0], Name: 'tcp4' })
   await refresh()
   await page.getByText(/TCP 同时打开 → TCP 同时打开/).waitFor()
-  await ice.getByText(/本机 映射一致 · 对端 映射一致 · 端点直连/).waitFor()
-  assert.doesNotMatch(await ice.innerText(), /STUN 观测失败/)
+  await ice.getByText(/本机 端口随目标变化（\+2） · 对端 映射一致 · 生日喷洒/).waitFor()
+  assert.doesNotMatch(await ice.innerText(), /STUN 观测失败|无响应|其他端口变化/)
+  assert.ok(await page.locator('.mDetail').evaluate((el) => el.scrollWidth <= el.clientWidth))
 })
 
 test('History position and unread count survive navigation and identical timestamps', async (t) => {

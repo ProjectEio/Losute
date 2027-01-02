@@ -148,7 +148,7 @@ func TestNetworkHandoverIgnoresOldResults(t *testing.T) {
 	s.recordObservation(old, true, stun.MappingView{Replies: 8, Changes: 4})
 	s.setPunchError(pending, 1, "stun-error")
 	s.gather(p, pending, "", "old-network")
-	if s.networkView.UDP4.Replies != 0 || s.networkView.UDP6.Replies != 0 || pending.ice.PunchError != "" || len(pending.local.Candidates) != 0 {
+	if s.networkView.UDP4.Replies != 0 || s.networkView.UDP6.Replies != 0 || pending.ice.Punch != (PunchView{}) || len(pending.local.Candidates) != 0 {
 		t.Fatal("late result committed to new network")
 	}
 	s.recordObservation(next, true, stun.MappingView{Replies: 3, Changes: 1})

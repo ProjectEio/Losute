@@ -104,6 +104,9 @@ func (s *Session) startDiscovery() {
 	s.startMeasurements(s.plan.Load())
 	if s.rescan != nil {
 		s.workers.Go(s.watchNetwork)
+		if s.opts.NetworkSource == nil {
+			s.workers.Go(func() { inventory.Watch(s.ctx, s.NetworkChanged) })
+		}
 	}
 }
 

@@ -12,6 +12,21 @@ import (
 	"losute/internal/traversal"
 )
 
+// NATModeView reports an address-free NAT mapping classification.
+type NATModeView struct {
+	Mode    string `json:",omitempty"`
+	Pattern string `json:",omitempty"`
+	Delta   int16  `json:",omitempty"`
+}
+
+// PunchView reports only evidence and the active phase of this ICE generation.
+type PunchView struct {
+	Local    NATModeView        `json:",omitzero"`
+	Remote   NATModeView        `json:",omitzero"`
+	Strategy traversal.Strategy `json:",omitempty"`
+	Error    string             `json:",omitempty"`
+}
+
 // ICEView deliberately omits candidate addresses and credentials.
 type ICEView struct {
 	Network, State                        string
@@ -21,12 +36,9 @@ type ICEView struct {
 	SetupMS                               int64
 	SentFrames, ReceivedFrames            uint64
 	Gateway                               string
-	LocalMode, RemoteMode, PunchError     string             `json:",omitempty"`
-	LocalPattern                          string             `json:",omitempty"`
-	Strategy                              traversal.Strategy `json:",omitempty"`
-	LocalDelta, RemoteDelta               int16              `json:",omitempty"`
-	PathMTU                               int                `json:",omitempty"`
-	ShardBytes                            int                `json:",omitempty"`
+	Punch                                 PunchView `json:",omitzero"`
+	PathMTU                               int       `json:",omitempty"`
+	ShardBytes                            int       `json:",omitempty"`
 }
 
 // A channel owns its nominated ICE pair and local socket.

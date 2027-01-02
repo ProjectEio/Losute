@@ -1,4 +1,4 @@
-import type { NatMode, Peer, Plan } from '@/core/model/network'
+import type { NatMode, Plan, PunchStatus } from '@/core/model/network'
 import { mappingPatterns } from './localNetwork'
 
 export function pathName(n: string) {
@@ -52,38 +52,43 @@ export const types: Record<string, string> = {
   so: 'TCP 同时打开',
 }
 
-type IceStatus = Peer['ICE'][number]
-const natModes: Record<NatMode, string> = {
+const natModes: Record<NonNullable<NatMode['Mode']>, string> = {
   stable: '映射一致',
   variable: '端口随目标变化',
   'multi-exit': '多出口',
   single: '单个样本',
 }
-const strategies: Record<NonNullable<IceStatus['Strategy']>, string> = {
+const strategies: Record<NonNullable<PunchStatus['Strategy']>, string> = {
   endpoint: '端点直连',
   scan: '生日扫描',
   spray: '生日喷洒',
   'seq-asc': '顺序对角（升）',
   'seq-desc': '顺序对角（降）',
 }
-const punchErrors: Record<NonNullable<IceStatus['PunchError']>, string> = {
+const punchErrors: Record<NonNullable<PunchStatus['Error']>, string> = {
   'sock-error': '创建套接字失败',
   'stun-error': 'STUN 观测失败',
   'local-invalid': '本机映射无效',
+  'peer-invalid': '对端映射无效',
   'wait-peer-timeout': '等待对端观测超时',
 }
 
-function natModeText(mode: NatMode, delta?: number) {
-  const label = natModes[mode]
-  return delta ? `${label}（${delta > 0 ? '+' : ''}${delta}）` : label
+export function natModeText(m: NatMode) {
+  const label = m.Mode ? natModes[m.Mode] : ''
+  if (m.Delta) return `${label}（${m.Delta > 0 ? '+' : ''}${m.Delta}）`
+  if (m.Pattern && m.Pattern !== m.Mode) {
+    const pattern = mappingPatterns[m.Pattern]
+    return label ? `${label}（${pattern}）` : pattern
+  }
+  return label
 }
 
-export function punchSummary(x: IceStatus) {
+export function punchSummary(x?: PunchStatus) {
+  if (!x) return ''
   const parts: string[] = []
-  if (x.LocalMode) parts.push('本机 ' + natModeText(x.LocalMode, x.LocalDelta))
-  if (x.LocalPattern && x.LocalPattern !== x.LocalMode) parts.push(mappingPatterns[x.LocalPattern])
-  if (x.RemoteMode) parts.push('对端 ' + natModeText(x.RemoteMode, x.RemoteDelta))
+  if (x.Local) parts.push('本机 ' + natModeText(x.Local))
+  if (x.Remote) parts.push('对端 ' + natModeText(x.Remote))
   if (x.Strategy) parts.push(strategies[x.Strategy])
-  if (x.PunchError) parts.push(punchErrors[x.PunchError])
+  if (x.Error) parts.push(punchErrors[x.Error])
   return parts.join(' · ')
 }

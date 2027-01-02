@@ -1,12 +1,14 @@
 package inventory
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/netip"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func ips(input ...string) []netip.Addr {
@@ -182,5 +184,26 @@ func TestAllowHostIPExcludesNonDefaultPublicAddresses(t *testing.T) {
 	})
 	if !onlyNonDefault.AllowHostIP(netip.MustParseAddr("2.0.0.1")) {
 		t.Fatal("family without any default route should keep its candidate")
+	}
+}
+
+func TestWatchExitsOnCancel(t *testing.T) {
+	canceled, stop := context.WithCancel(t.Context())
+	stop()
+	Watch(canceled, func() {})
+	Watch(t.Context(), nil)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Watch(ctx, func() {})
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Watch did not stop after context cancellation")
 	}
 }
