@@ -194,3 +194,45 @@ func TestStreamAdmissionUsesBoundWriter(t *testing.T) {
 		t.Fatal("unrelated UDP blocked", delay)
 	}
 }
+
+func TestDeferredDeviceRejectsOversize(t *testing.T) {
+	s, links := pacingRoom(t.Context(), 3)
+	p := links[0]
+	s.deferDevice(s.lan.device, p, p.slot, make([]byte, roomMTU+1), time.Now())
+	if s.lan.view.AdapterDrops != 1 || p.pending != nil {
+		t.Fatal("oversized frame entered the deferred queue")
+	}
+}
+
+func TestSlowWriterWakesBeforeAdmissionExpires(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, links := pacingRoom(t.Context(), 2)
+		p := links[0]
+		p.writable = make(notice, 1)
+		begin := time.Now()
+		l := livePath{peer: p, path: p.paths["udp4"]}
+		out := l.path.out
+		for range streamPause {
+			out <- route.Packet{}
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for range writerBatch {
+				time.Sleep(2 * time.Millisecond)
+				<-out
+				l.notifyWritable(len(out))
+			}
+		}()
+		tcp := make([]byte, 2+20)
+		tcp[0], tcp[1], tcp[3], tcp[5], tcp[14] = appSegment, 6, 1, 2, 5<<4
+		s.mu.Lock()
+		ok := s.waitForAdmission(s.lan.device, p, p.slot, s.lan.prefix, tcp, begin.Add(route.MaxQueue), &admissionTimer{})
+		s.mu.Unlock()
+		elapsed := time.Since(begin)
+		<-done
+		if !ok || elapsed != (streamPause-streamResume)*2*time.Millisecond {
+			t.Fatalf("wait=%v admitted=%t", elapsed, ok)
+		}
+	})
+}

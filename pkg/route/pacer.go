@@ -36,7 +36,9 @@ type reservation struct {
 }
 
 type Pacer struct {
-	paths             [maxPaths]reservation
+	paths [maxPaths]reservation
+	// Plan order is usually stable. A hint is valid only while its name matches.
+	writers           [maxPaths]uint8
 	flows             *flowTable
 	winFEC            *windowEncoder
 	admitted          float64
@@ -113,8 +115,9 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	window := s.admissionWindow(size, capacity, p.draining, dense)
 	window, mice := s.flowWindow(&p, now, size, capacity, window)
 	admission := now.Add(window)
-	slots, available := s.writerSlots(p.Paths, freeSlots, admission, mice)
-	minData, protected := p.shardCounts(len(data), slots, available)
+	var slots [maxPaths]int
+	available := s.writerSlots(p.Paths, freeSlots, admission, mice, &slots)
+	minData, protected := p.shardCounts(len(data), &slots, available)
 	// Admission can select a different MTU when the primary queue is
 	// full. Account for the actual mandatory layout, including padding.
 	if minData > 1 {
@@ -151,7 +154,7 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 		p.dropRedundancy()
 		p.K = minData
 	}
-	packets, err := s.commit(batch, &p, now, admission, seq, data, slots, minData, mice)
+	packets, err := s.commit(batch, &p, now, admission, seq, data, &slots, minData, mice)
 	if err == nil {
 		s.accepted += size
 		if p.stream {
@@ -179,7 +182,7 @@ func (p *Plan) markStream(packets []Packet) {
 		p.Ceiling == 0 && !p.draining && !p.Brake
 }
 
-func (s *Pacer) commit(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int, minData int, mice bool) ([]Packet, error) {
+func (s *Pacer) commit(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots *[maxPaths]int, minData int, mice bool) ([]Packet, error) {
 	if (!mice || p.stream) && len(p.Paths) == 1 && p.K == minData && p.M == 0 && p.Ceiling == 0 && p.Paths[0].Name == p.Primary {
 		return s.singleWriter(batch, p, now, admission, seq, data)
 	}

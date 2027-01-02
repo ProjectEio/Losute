@@ -104,14 +104,14 @@ func (l *path) enqueue(pkt route.Packet) {
 
 // Admission and transmission must consult the same writer. An idle
 // sibling cannot absorb the next segment of an established TCP flow.
-func (p *peer) packetPlan(plan route.Plan, data []byte, now time.Time) route.Plan {
+func (p *peer) packetPlan(plan route.Plan, data []byte, now time.Time) (route.Plan, bool) {
 	if len(data) > 0 && data[0] == appSegment && vnet.Segment(data[1:]).TCP() {
 		if plan.Flow == 0 {
 			plan.Flow = flowKey(data)
 		}
-		return p.pacer.StreamPlan(plan, now)
+		return p.pacer.StreamPlan(plan, now), true
 	}
-	return plan
+	return plan, false
 }
 
 func (s *Session) sendDirect(p *peer, data []byte, forwarding bool) error {
@@ -124,7 +124,7 @@ func (s *Session) sendDirect(p *peer, data []byte, forwarding bool) error {
 	// can free more slots. Saturated writers are skipped before admission.
 	paths := s.guard.Apply(now, p.Plan)
 	paths.Flow = flowKey(data)
-	plan := p.packetPlan(paths, data, now)
+	plan, _ := p.packetPlan(paths, data, now)
 	// After an idle interval, heartbeats alone cannot establish that a
 	// payload will pass. Protect the first packet without changing the plan.
 	if !forwarding && now.Sub(p.lastSend) >= idleAfter {

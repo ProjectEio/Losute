@@ -68,9 +68,15 @@ func (d *draft) candidate(j int, repair bool) (candidate, bool) {
 	if d.size > float64(v.ShardLimit()+FrameOverhead) {
 		return candidate{}, false
 	}
-	slot := d.pending.slot(v.Name, d.now)
-	if slot < 0 {
-		return candidate{}, false
+	slot := int(d.pending.writers[j])
+	if d.pending.paths[slot].name != v.Name {
+		slot = d.pending.slot(v.Name, d.now)
+		if slot < 0 {
+			return candidate{}, false
+		}
+		if len(d.plan.Paths) > 1 {
+			d.pending.writers[j] = uint8(slot)
+		}
 	}
 	next := d.pending.paths[slot].next
 	if d.pending.paths[slot].name != v.Name {

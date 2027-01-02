@@ -2,11 +2,11 @@ package route
 
 import "time"
 
-func (p *Plan) shardCounts(size int, slots [maxPaths]int, available int) (int, int) {
+func (p *Plan) shardCounts(size int, slots *[maxPaths]int, available int) (int, int) {
 	limit, common, widest := 0, MaxPayload, 0
-	for i, v := range p.Paths {
+	for i := range p.Paths {
 		if slots[i] > 0 {
-			n := v.ShardLimit()
+			n := p.Paths[i].ShardLimit()
 			if limit == 0 {
 				limit = n
 			}
@@ -27,7 +27,8 @@ func (p *Plan) shardCounts(size int, slots [maxPaths]int, available int) (int, i
 
 // Decide which writers can start in time before picking the shard width.
 // A wide but busy primary must not force a second MTU layout attempt.
-func (s *Pacer) writerSlots(paths []Sample, free func(string) int, admission time.Time, mice bool) (slots [maxPaths]int, available int) {
+func (s *Pacer) writerSlots(paths []Sample, free func(string) int, admission time.Time, mice bool, slots *[maxPaths]int) int {
+	available := 0
 	limit := admission
 	if mice {
 		limit = admission.Add(MaxQueue)
@@ -57,7 +58,7 @@ func (s *Pacer) writerSlots(paths []Sample, free func(string) int, admission tim
 			}
 		}
 	}
-	return slots, available
+	return available
 }
 
 func (p *Plan) limitDrainRate(demand float64) {

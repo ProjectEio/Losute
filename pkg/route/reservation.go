@@ -16,13 +16,13 @@ type draft struct {
 }
 
 func (s *Pacer) schedule(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int) ([]Packet, error) {
-	return s.scheduleFor(batch, p, now, admission, seq, data, slots, false)
+	return s.scheduleFor(batch, p, now, admission, seq, data, &slots, false)
 }
 
-func (s *Pacer) scheduleFor(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int, mice bool) ([]Packet, error) {
+func (s *Pacer) scheduleFor(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots *[maxPaths]int, mice bool) ([]Packet, error) {
 	sticky := s.stickyPathFor(p, now, mice)
 	d := draft{
-		pending: *s, plan: *p, slots: slots, now: now, admission: admission, deadline: now.Add(MaxQueue),
+		pending: *s, plan: *p, slots: *slots, now: now, admission: admission, deadline: now.Add(MaxQueue),
 		size: float64(p.shardSize(len(data)) + FrameOverhead), jitterLimit: max(18, 1.5*p.Paths[0].Jitter),
 		spread:      len(p.Paths) > 1 && p.frames() == 1 && p.Flow == 0,
 		split:       p.K > 1 && len(data) > p.Paths[0].ShardLimit(),
