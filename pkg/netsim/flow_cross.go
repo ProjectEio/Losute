@@ -123,7 +123,7 @@ func (f *competitor) udp(s *flowSim, c *FlowCrossTraffic, at time.Time) {
 		gap = min(gap, max(time.Nanosecond, seconds(1200*8/(rate*1e6))))
 	}
 	next := at.Add(gap)
-	s.clock.add(next, func() { f.udp(s, c, next) })
+	s.clock.Add(next, func() { f.udp(s, c, next) })
 }
 
 func (f *competitor) pump(s *flowSim, at time.Time) {
@@ -154,7 +154,7 @@ func (f *queuedFrame) complete(s *flowSim, arrive time.Time, lost bool) {
 		return
 	}
 	ack := arrive.Add(delayMS(max(1, c.p.spec.BaseOWDMs)))
-	s.clock.add(ack, func() {
+	s.clock.Add(ack, func() {
 		if lost {
 			c.cubic.onLoss(ack, f.pkt.At)
 		} else {

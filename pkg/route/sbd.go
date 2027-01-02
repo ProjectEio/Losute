@@ -1,27 +1,15 @@
 package route
 
 import (
-	"math"
 	"time"
-)
 
-const (
-	sbdWindow    = 8
-	sbdMinSample = 5
-	sbdCorrHigh  = 0.58
-	sbdMinVar    = 0.6
-	sbdMinQueue  = 3.5
+	"losute/pkg/route/internal/bottleneck"
 )
 
 type sbdTrack struct {
-	name      string
-	prevSig   float64
-	smoothedQ float64
-	deltas    [sbdWindow]float64
-	idx       int
-	count     int
-	hasPrev   bool
-	lastAt    time.Time
+	name   string
+	signal bottleneck.Signal
+	lastAt time.Time
 }
 
 // SharedBottleneck implements lightweight RFC 8382-style Shared Bottleneck
@@ -37,11 +25,18 @@ type SharedBottleneck struct {
 	nTracks int
 }
 
-func (s *SharedBottleneck) slot(name string) int {
+func (s *SharedBottleneck) index(name string) int {
 	for i := range s.nTracks {
 		if s.tracks[i].name == name {
 			return i
 		}
+	}
+	return -1
+}
+
+func (s *SharedBottleneck) slot(name string) int {
+	if i := s.index(name); i >= 0 {
+		return i
 	}
 	if s.nTracks < maxPaths {
 		i := s.nTracks
@@ -82,18 +77,7 @@ func (s *SharedBottleneck) Observe(now time.Time, samples []Sample) {
 		if v.MinRTT > 0 {
 			sig = max(sig, max(0, v.RTT-v.MinRTT))
 		}
-		if t.hasPrev {
-			t.deltas[t.idx%sbdWindow] = sig - t.prevSig
-			t.idx++
-			if t.count < sbdWindow {
-				t.count++
-			}
-			t.smoothedQ = 0.55*t.smoothedQ + 0.45*sig
-		} else {
-			t.hasPrev = true
-			t.smoothedQ = sig
-		}
-		t.prevSig = sig
+		t.signal.Observe(sig)
 		t.lastAt = now
 		updated[i] = true
 	}
@@ -114,7 +98,7 @@ func (s *SharedBottleneck) updatePair(now time.Time, i, j int) {
 		s.hits[i][j], s.misses[i][j] = 0, 0
 		return
 	}
-	if s.correlate(a, b) {
+	if bottleneck.Correlated(&a.signal, &b.signal) {
 		s.misses[i][j] = 0
 		s.hits[i][j] = min(6, s.hits[i][j]+1)
 		if s.hits[i][j] >= 2 {
@@ -132,47 +116,13 @@ func (s *SharedBottleneck) updatePair(now time.Time, i, j int) {
 	}
 }
 
-func (s *SharedBottleneck) correlate(a, b *sbdTrack) bool {
-	n := min(a.count, b.count)
-	if n < sbdMinSample || a.smoothedQ < sbdMinQueue || b.smoothedQ < sbdMinQueue {
-		return false
-	}
-	var sumA, sumB, sumAA, sumBB, sumAB float64
-	for k := range n {
-		ia := (a.idx - 1 - k + sbdWindow*2) % sbdWindow
-		ib := (b.idx - 1 - k + sbdWindow*2) % sbdWindow
-		x, y := a.deltas[ia], b.deltas[ib]
-		sumA += x
-		sumB += y
-		sumAA += x * x
-		sumBB += y * y
-		sumAB += x * y
-	}
-	fn := float64(n)
-	mA, mB := sumA/fn, sumB/fn
-	vA, vB := sumAA/fn-mA*mA, sumBB/fn-mB*mB
-	if vA < sbdMinVar || vB < sbdMinVar {
-		return false
-	}
-	corr := (sumAB/fn - mA*mB) / math.Sqrt(vA*vB)
-	return corr > sbdCorrHigh
-}
-
 // Coupled reports whether two named paths are currently classified as sharing
 // one physical bottleneck.
 func (s *SharedBottleneck) Coupled(a, b string) bool {
 	if a == "" || b == "" || a == b {
 		return false
 	}
-	ia, ib := -1, -1
-	for i := range s.nTracks {
-		if s.tracks[i].name == a {
-			ia = i
-		}
-		if s.tracks[i].name == b {
-			ib = i
-		}
-	}
+	ia, ib := s.index(a), s.index(b)
 	return ia >= 0 && ib >= 0 && s.coupled[ia][ib]
 }
 
@@ -239,10 +189,17 @@ func allSameGroup(group []uint8) bool {
 }
 
 func (s *SharedBottleneck) groups(paths []Sample) (group [maxPaths]uint8) {
+	// Resolve names once per plan. Each successful merge reduces the
+	// number of components, bounding the whole grouping pass by O(n²).
+	var tracks [maxPaths]int
 	for i := range paths {
 		group[i] = uint8(i + 1)
+		tracks[i] = s.index(paths[i].Name)
+		if tracks[i] < 0 {
+			continue
+		}
 		for j := range i {
-			if !s.Coupled(paths[i].Name, paths[j].Name) {
+			if tracks[j] < 0 || group[i] == group[j] || !s.coupled[tracks[i]][tracks[j]] {
 				continue
 			}
 			old := group[i]

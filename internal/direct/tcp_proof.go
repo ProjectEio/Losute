@@ -7,6 +7,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"time"
+
+	"losute/internal/direct/wire"
 )
 
 const challengeSize = 16
@@ -16,13 +18,13 @@ var errTCPProof = errors.New("TCP peer authentication failed")
 // Bind the proof to a single direction and ICE generation. Length-prefixed
 // strings keep independent credentials and identities unambiguous.
 func tcpProofAAD(network string, gen int, from, to, localUser, remoteUser string) string {
-	w := meshWriter("losute/tcp-open/v1")
-	w.str(network)
-	w.number(uint64(gen))
-	w.str(from)
-	w.str(to)
-	w.str(localUser)
-	w.str(remoteUser)
+	w := wire.Encoder("losute/tcp-open/v1")
+	w.Text(network)
+	w.Number(uint64(gen))
+	w.Text(from)
+	w.Text(to)
+	w.Text(localUser)
+	w.Text(remoteUser)
 	return string(w)
 }
 

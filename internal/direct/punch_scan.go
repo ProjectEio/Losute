@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"losute/internal/direct/wire"
 	"losute/internal/traversal"
 )
 
@@ -21,7 +22,7 @@ func (s *Session) runPunchScan(
 	baseSock net.PacketConn, remote traversal.Offer,
 	txAAD, rxAAD []byte, totalTargets int, budget time.Duration, keepBaseOnMiss bool,
 ) (punchResult, bool) {
-	ports, seqCount := predictPorts(remote.Port, int(remote.Delta), totalTargets, punchSpraySockets/2, randomUint64())
+	ports, seqCount := predictPorts(remote.Port, int(remote.Delta), totalTargets, punchSpraySockets/2, wire.RandomID())
 
 	pool := newPunchPool(p.pair, rxAAD)
 	pool.add(baseSock)

@@ -8,48 +8,64 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 )
 
-// Internal packages are implementation details. Public protocols may
-// depend on one another but cannot pull in the dashboard or platform code.
+// Direct dependencies across all build variants. Empty entries are leaves.
+// Only the composition roots assemble platform, transport and UI packages.
+var dependencies = map[string][]string{
+	"cmd/losute":         {"internal/app", "internal/desktop"},
+	"cmd/losute-android": {"internal/app", "internal/direct", "internal/network/inventory", "internal/vnet"},
+	"internal/app": {
+		"internal/desktop", "internal/direct", "internal/loopback", "internal/network/inventory",
+		"internal/network/stunpool", "internal/profile", "internal/update", "internal/vnet",
+		"pkg/stun", "pkg/tunnel", "web",
+	},
+	"internal/desktop":  {"internal/profile"},
+	"internal/profile":  {},
+	"internal/update":   {},
+	"internal/vnet":     {},
+	"internal/loopback": {"internal/vnet"},
+	"web":               {},
+
+	"internal/direct": {
+		"internal/direct/heartbeat", "internal/direct/pmtu", "internal/direct/signaling", "internal/direct/wire",
+		"internal/loopback", "internal/network", "internal/network/inventory", "internal/network/portmap",
+		"internal/network/stunpool", "internal/profile", "internal/tcpopen", "internal/traversal",
+		"internal/vnet", "pkg/route", "pkg/stun", "pkg/tunnel",
+	},
+	"internal/direct/heartbeat":  {"pkg/route"},
+	"internal/direct/pmtu":       {"internal/direct/wire", "pkg/route"},
+	"internal/direct/signaling":  {"pkg/tunnel"},
+	"internal/direct/wire":       {"pkg/route"},
+	"internal/network":           {"internal/network/inventory", "internal/network/portmap", "internal/network/stunpool", "pkg/stun"},
+	"internal/network/inventory": {},
+	"internal/network/portmap":   {},
+	"internal/network/stunpool":  {"internal/tcpopen", "pkg/stun"},
+	"internal/tcpopen":           {"pkg/stun"},
+	"internal/traversal":         {"pkg/stun"},
+
+	"pkg/fec":                       {},
+	"pkg/netsim":                    {"pkg/netsim/internal/event", "pkg/route"},
+	"pkg/netsim/internal/event":     {},
+	"pkg/route":                     {"pkg/fec", "pkg/route/internal/bottleneck"},
+	"pkg/route/internal/bottleneck": {},
+	"pkg/stun":                      {},
+	"pkg/tunnel":                    {},
+}
+
 func allowed(from, to string) bool {
-	switch {
-	case strings.HasPrefix(to, "cmd/"), from == "web":
-		return false
-	case strings.HasPrefix(from, "cmd/"):
-		return true
-	case strings.HasPrefix(from, "pkg/"):
-		return strings.HasPrefix(to, "pkg/")
-	case from == "internal/app":
-		return true
-	case to == "internal/app" || to == "web":
-		return false
-	}
-	switch from {
-	case "internal/network":
-		return strings.HasPrefix(to, "internal/network/") || to == "pkg/stun"
-	case "internal/direct/wire", "internal/direct/heartbeat":
-		return to == "pkg/route"
-	case "internal/direct/signaling":
-		return to == "pkg/tunnel"
-	case "internal/network/inventory", "internal/network/portmap":
-		return false
-	case "internal/tcpopen", "internal/traversal":
-		return to == "pkg/stun"
-	case "internal/network/stunpool":
-		return to == "internal/tcpopen" || to == "pkg/stun"
-	default:
-		return true
-	}
+	return slices.Contains(dependencies[from], to)
 }
 
 func TestBackendImports(t *testing.T) {
 	root := filepath.Join("..", "..")
 	fset := token.NewFileSet()
 	count := 0
+	seen := make(map[string]bool)
 	check := func(name string) error {
 		source, err := parser.ParseFile(fset, filepath.Join(root, name), nil, parser.ImportsOnly)
 		if err != nil {
@@ -57,6 +73,10 @@ func TestBackendImports(t *testing.T) {
 		}
 		count++
 		from := filepath.ToSlash(filepath.Dir(name))
+		seen[from] = true
+		if _, ok := dependencies[from]; !ok {
+			t.Errorf("package %s has no dependency policy", from)
+		}
 		for _, spec := range source.Imports {
 			path, err := strconv.Unquote(spec.Path.Value)
 			if err != nil {
@@ -88,7 +108,12 @@ func TestBackendImports(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Logf("checked %d Go files across platforms", count)
+	for pkg := range dependencies {
+		if !seen[pkg] {
+			t.Errorf("obsolete dependency policy for %s", pkg)
+		}
+	}
+	t.Logf("checked %d Go files in %d packages across platforms", count, len(seen))
 }
 
 func TestBoundaryExamples(t *testing.T) {
@@ -111,6 +136,12 @@ func TestBoundaryExamples(t *testing.T) {
 		{"pkg/stun", "internal/direct", false},
 		{"pkg/route", "pkg/fec", true},
 		{"internal/direct", "web", false},
+		{"internal/app", "internal/direct/wire", false},
+		{"internal/direct/pmtu", "internal/direct", false},
+		{"pkg/route", "pkg/netsim", false},
+		{"pkg/route/internal/bottleneck", "pkg/route", false},
+		{"pkg/netsim/internal/event", "pkg/route", false},
+		{"internal/unknown", "internal/app", false},
 	} {
 		if allowed(tc.from, tc.to) != tc.want {
 			t.Errorf("unexpected import policy: %+v", tc)

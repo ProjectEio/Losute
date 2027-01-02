@@ -56,7 +56,9 @@ export function PathDiagram({
             </defs>
             <path className="halo" d={d} />
             <path d={d} stroke={'url(#' + prefix + i + ')'} />
-            {(kind === 'main' || kind === 'second' || kind === 'via') && <path d={d} className="trace" />}
+            {(kind === 'main' || kind === 'second' || kind === 'active' || kind === 'via') && (
+              <path d={d} className="trace" />
+            )}
           </g>
         ))}
       </svg>

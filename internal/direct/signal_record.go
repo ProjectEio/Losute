@@ -1,6 +1,8 @@
 package direct
 
-func (w *meshWriter) writeRecord(rec record) {
+import "losute/internal/direct/wire"
+
+func writeRecord(w *wire.Encoder, rec record) {
 	var flags byte
 	if rec.Attached {
 		flags |= recFlagAttached
@@ -23,71 +25,71 @@ func (w *meshWriter) writeRecord(rec record) {
 	if len(rec.Mail) > 0 {
 		flags |= recFlagMail
 	}
-	w.id(rec.ID)
+	w.ID(rec.ID)
 	*w = append(*w, flags, rec.Slot, rec.Want)
-	w.number(rec.Seq)
-	w.number(rec.Beat)
-	w.number(rec.Cursor)
-	w.number(rec.Order)
+	w.Number(rec.Seq)
+	w.Number(rec.Beat)
+	w.Number(rec.Cursor)
+	w.Number(rec.Order)
 	if flags&recFlagBody != 0 {
-		w.blob(rec.Body)
+		w.Blob(rec.Body)
 	}
 	if flags&recFlagAvatar != 0 {
-		w.blob(rec.Avatar)
+		w.Blob(rec.Avatar)
 	}
 	if flags&recFlagLetter != 0 {
-		w.blob(rec.Letter)
+		w.Blob(rec.Letter)
 	}
 	if flags&recFlagMail != 0 {
-		w.number(uint64(len(rec.Mail)))
+		w.Number(uint64(len(rec.Mail)))
 		for id, body := range rec.Mail {
-			w.id(id)
-			w.blob(body)
+			w.ID(id)
+			w.Blob(body)
 		}
 	}
 }
 
-func (r *meshReader) readRecord() record {
+func readRecord(r *wire.Decoder) record {
 	var rec record
-	rec.ID = r.id()
-	flags := r.byte()
-	rec.Slot = r.byte()
-	rec.Want = r.byte()
-	if r.invalid || flags&^0x7f != 0 {
-		r.invalid = true
+	rec.ID = r.ID()
+	flags := r.Byte()
+	rec.Slot = r.Byte()
+	rec.Want = r.Byte()
+	if r.Failed() || flags&^0x7f != 0 {
+		r.Fail()
 		return rec
 	}
 	rec.Attached = flags&recFlagAttached != 0
 	rec.AvatarSet = flags&recFlagAvatarSet != 0
 	rec.Full = flags&recFlagFull != 0
-	rec.Seq = r.number()
-	rec.Beat = r.number()
-	rec.Cursor = r.number()
-	rec.Order = r.number()
+	rec.Seq = r.Number()
+	rec.Beat = r.Number()
+	rec.Cursor = r.Number()
+	rec.Order = r.Number()
 	if flags&recFlagBody != 0 {
-		rec.Body = r.blob(maxProfile)
+		rec.Body = r.Blob(maxProfile)
 	}
 	if flags&recFlagAvatar != 0 {
-		rec.Avatar = r.blob(maxAvatarEnvelope)
+		rec.Avatar = r.Blob(maxAvatarEnvelope)
 	}
 	if flags&recFlagLetter != 0 {
-		rec.Letter = r.blob(maxLetter)
+		rec.Letter = r.Blob(maxLetter)
 	}
 	if flags&recFlagMail != 0 {
-		nm := r.count(maxBatch)
-		if nm == 0 || r.invalid {
-			r.invalid = true
+		nm := r.Count(maxBatch)
+		if nm == 0 || r.Failed() {
+			r.Fail()
 			return rec
 		}
 		rec.Mail = make(map[string][]byte, nm)
 		for range nm {
-			dst := r.id()
-			body := r.blob(maxLetter)
-			if r.invalid {
+			dst := r.ID()
+			body := r.Blob(maxLetter)
+			if r.Failed() {
 				return rec
 			}
 			if _, dup := rec.Mail[dst]; dup {
-				r.invalid = true
+				r.Fail()
 				return rec
 			}
 			rec.Mail[dst] = body

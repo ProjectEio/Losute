@@ -124,11 +124,11 @@ func TestSharedQueueRetainsProvenService(t *testing.T) {
 	v := Sample{Up: true, Name: "udp4", MinRTT: 30, RTT: 110, Jitter: 3}
 	c := Controller{rate: delivered, service: InitialRate, loaded: true, smoothed: v,
 		meter:    sendMeter{period: ReportInterval, rate: delivered},
-		standing: 80, drainTime: ReportInterval, previousQueue: 80}
+		standing: 80, competition: competitionState{drainTime: time.Second}, previousQueue: 80}
 	c.smoothed.Delivery = delivered
 	f := Report{Delivery: delivered, Queue: 80, Standing: 80}
 	probe := c.Update(v, f, 0)
-	if c.service != delivered || probe.Rate <= delivered {
+	if !c.competition.active || c.service != delivered || probe.Rate < delivered {
 		t.Fatalf("did not track measured service: %g, %g", c.service, probe.Rate)
 	}
 	if extra := (probe.Rate - delivered) * (ReportInterval + v.ResponseBudget()).Seconds(); extra > delivered*MaxQueue.Seconds()+1 {
@@ -136,7 +136,7 @@ func TestSharedQueueRetainsProvenService(t *testing.T) {
 	}
 	f.Loss = .01
 	drain := c.Update(v, f, 0)
-	if drain.Rate >= delivered || drain.Rate <= InitialRate || c.drainTime != 0 {
+	if drain.Rate >= delivered || drain.Rate <= InitialRate || c.competition.drainTime != 0 {
 		t.Fatalf("unexpected drain after loss: %+v", drain)
 	}
 }

@@ -8,9 +8,8 @@ func denseSample(rate float64) bool {
 	return rate*MaxQueue.Seconds() >= float64(ReportInterval/MinReportInterval)*float64(MaxPayload+FrameOverhead)
 }
 
-// FeedbackClock chooses the shortest window that covers a round trip
-// in each direction and a useful sample of full-size frames. Quantizing
-// by MinReportInterval avoids rearming the ticker on each RTT fluctuation.
+// FeedbackClock quantizes path reports to avoid rearming the ticker
+// for small RTT changes. Active paths normally allow two response windows.
 type FeedbackClock struct{ previous float64 }
 
 func (c *FeedbackClock) Next(v Sample, f Report) time.Duration {
@@ -33,6 +32,21 @@ func (c *FeedbackClock) Next(v Sample, f Report) time.Duration {
 	if f.Delivery <= previous && !denseSample(f.Delivery) {
 		return ReportInterval
 	}
-	step := max(time.Duration(1), (2*budget+MinReportInterval-1)/MinReportInterval)
+	horizon := 2 * budget
+	if denseSample(min(previous, f.Delivery)) && queueUrgent(v, f) {
+		// Growing queues inflate the measured RTT. Feed back within one
+		// propagation round trip, bounded by the normal reporting limits.
+		horizon = time.Duration(v.MinRTT * float64(time.Millisecond))
+	}
+	step := max(time.Duration(1), (horizon+MinReportInterval-1)/MinReportInterval)
 	return min(ReportInterval, step*MinReportInterval)
+}
+
+// TCP masks transport loss. For datagrams, require a run of losses in
+// addition to excess delay so isolated wireless losses do not change cadence.
+func queueUrgent(v Sample, f Report) bool {
+	if v.MinRTT <= 0 || (!isTCP(v.Name) && f.Burst <= 1) {
+		return false
+	}
+	return f.Queue > max(f.Jitter, cleanJitterMS) || v.RTT-v.MinRTT > max(v.Jitter, cleanJitterMS)
 }

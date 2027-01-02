@@ -85,8 +85,20 @@ func (s *Session) choose(p *peer) {
 }
 
 func (p *peer) freeSlots(name string) int {
-	out := p.paths[name].out
-	return cap(out) - len(out)
+	l := p.paths[name]
+	return cap(l.out) - l.queued()
+}
+
+func (l *path) queued() int { return len(l.out) + len(l.urgent) }
+
+// The two queues share the original writer budget. Only already charged
+// packets can interrupt a pacing sleep, up to one reserved margin.
+func (l *path) enqueue(pkt route.Packet) {
+	out := l.out
+	if pkt.Priority && len(l.urgent) < cap(l.urgent) {
+		out = l.urgent
+	}
+	out <- pkt
 }
 
 func (s *Session) sendDirect(p *peer, data []byte, forwarding bool) error {
@@ -114,7 +126,7 @@ func (s *Session) sendDirect(p *peer, data []byte, forwarding bool) error {
 		}
 		return err
 	}
-	if plan.Flow != 0 && !p.parallel {
+	if !p.parallel && p.demand.Observe(plan, now) {
 		s.enableParallel(p)
 	}
 	p.lastSend = now
@@ -123,7 +135,7 @@ func (s *Session) sendDirect(p *peer, data []byte, forwarding bool) error {
 		s.forwarded++
 	}
 	for _, pkt := range packets {
-		p.paths[pkt.Path].out <- pkt
+		p.paths[pkt.Path].enqueue(pkt)
 	}
 	return nil
 }

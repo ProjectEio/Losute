@@ -8,14 +8,15 @@ import (
 
 // Detach before tearing down the socket or negotiating a replacement. The
 // room lock serializes admission, so this writer now owns the entire tail.
-func (l *livePath) retire(out <-chan route.Packet, staged route.Packet) {
+func (l *livePath) retire(out <-chan route.Packet, pending ...route.Packet) {
 	s, p := l.room, l.peer
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if l.path.out != out {
 		return
 	}
-	l.path.out = nil
+	urgent := l.path.urgent
+	l.path.out, l.path.urgent = nil, nil
 	l.path.sample = route.Sample{Name: l.path.sample.Name}
 	s.choose(p)
 	p.writable.send()
@@ -23,8 +24,13 @@ func (l *livePath) retire(out <-chan route.Packet, staged route.Packet) {
 		return
 	}
 	now := time.Now()
-	if staged.Frame != nil {
-		p.handoff(staged, now)
+	for _, pkt := range pending {
+		if pkt.Frame != nil {
+			p.handoff(pkt, now)
+		}
+	}
+	for len(urgent) > 0 {
+		p.handoff(<-urgent, now)
 	}
 	for len(out) > 0 {
 		p.handoff(<-out, now)

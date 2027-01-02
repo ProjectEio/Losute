@@ -173,11 +173,11 @@ func (s *Session) activate(p *peer) {
 }
 
 func (s *Session) consumeOffers(p *peer, offers map[string]offer) {
+	if len(offers) != 0 {
+		s.acceptParallel(p, offers)
+	}
 	for name, next := range offers {
 		l := p.paths[name]
-		if l == nil && next.advances(offer{}) {
-			l = s.acceptParallel(p, name)
-		}
 		if l == nil || l.ice.State == "unsupported" || !next.advances(l.remote) {
 			continue
 		}

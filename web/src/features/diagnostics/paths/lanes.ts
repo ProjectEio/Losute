@@ -7,7 +7,7 @@ export type Lane = {
   id: string
   title: string
   delay?: number
-  kind: 'main' | 'second' | 'via' | 'idle' | 'off'
+  kind: 'main' | 'second' | 'active' | 'via' | 'idle' | 'off'
   path?: Path
   hops?: [Step, ...Step[]]
 }
@@ -21,6 +21,7 @@ function pathRole(peer: Peer, path: Path): Lane['kind'] {
   if (peer.ViaID) return 'idle'
   if (peer.Plan.Primary === path.Name) return 'main'
   if (peer.Plan.Secondary === path.Name) return 'second'
+  if (path.Delivery > 0) return 'active'
   return 'idle'
 }
 
@@ -59,4 +60,11 @@ export function lanes(p: Peer, room: Room): [Lane, ...Lane[]] {
   return [{ id: 'offline', title: p.OnDemand ? '按需直连' : '正在连接', kind: 'off' }]
 }
 
-export const labels = { main: '主路径', second: '辅路', idle: '备用', off: '暂停', via: '中转' }
+export const labels = {
+  main: '主路径',
+  second: '辅路',
+  active: '并行',
+  idle: '备用',
+  off: '暂停',
+  via: '中转',
+}

@@ -36,6 +36,13 @@
   --end: #ed83aa;
   --tint: #ffe6ef;
 }
+.pathMap .active,
+.pathFacts .active {
+  color: #167065;
+  --start: #64bbab;
+  --end: #47ae99;
+  --tint: #e2f7f3;
+}
 .pathMap .via,
 .pathFacts .via {
   color: #925019;

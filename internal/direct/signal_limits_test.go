@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"losute/internal/direct/signaling"
+	"losute/internal/direct/wire"
 	"losute/internal/traversal"
 )
 
@@ -60,16 +61,16 @@ func TestSignalDuplicateAndLengthChecks(t *testing.T) {
 	if _, ok := decodeSignalResponse(encodeSignalResponse(map[string]record{"a": r, "b": r})); ok {
 		t.Fatal("duplicate member")
 	}
-	versions := meshWriter{2}
+	versions := wire.Encoder{2}
 	for i := range 2 {
-		versions.id(id)
-		versions.number(uint64(i + 1))
+		versions.ID(id)
+		versions.Number(uint64(i + 1))
 	}
 	var delta meshDelta
 	if delta.decode(versions, true) {
 		t.Fatal("duplicate inventory entry")
 	}
-	mail := meshWriter(encodeSignalRequest(record{ID: id, Mail: map[string][]byte{"aaaaaaaaaaaaaaaa": {1}}}))
+	mail := wire.Encoder(encodeSignalRequest(record{ID: id, Mail: map[string][]byte{"aaaaaaaaaaaaaaaa": {1}}}))
 	mail[len(mail)-11] = 2 // Duplicate the only ten-byte letter.
 	mail = append(mail, mail[len(mail)-10:]...)
 	if _, ok := decodeSignalRequest(mail); ok {

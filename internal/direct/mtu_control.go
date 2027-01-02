@@ -12,21 +12,21 @@ import (
 // Keep the control sequence independent from user data, congestion feedback
 // and the peer-wide mesh transfer, which can move between transports.
 func (l *livePath) writeControl(data []byte) error {
-	if l.mtu.envelope == 0 {
+	if !l.mtu.Enabled() {
 		return l.write(data)
 	}
-	if len(data) <= l.mtu.plainLimit() {
+	if len(data) <= l.mtu.PlainLimit() {
 		err := l.write(data)
 		if !errors.Is(err, errDatagramSize) {
 			return err
 		}
 		l.reduceMTU(len(data), time.Now())
-		if len(data) <= l.mtu.plainLimit() {
+		if len(data) <= l.mtu.PlainLimit() {
 			return nil // next heartbeat or mesh retry
 		}
 	}
 	l.controlSeq++
-	parts, err := route.SplitControl(l.controlSeq, data, l.mtu.limit())
+	parts, err := route.SplitControl(l.controlSeq, data, l.mtu.Limit())
 	if err != nil {
 		return err
 	}

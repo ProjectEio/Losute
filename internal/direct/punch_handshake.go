@@ -2,22 +2,13 @@ package direct
 
 import (
 	"crypto/cipher"
-	crand "crypto/rand"
 	"encoding/binary"
 	"net"
 	"net/netip"
 	"time"
-)
 
-func randomUint64() uint64 {
-	var b [8]byte
-	_, _ = crand.Read(b[:])
-	v := binary.BigEndian.Uint64(b[:])
-	if v == 0 {
-		v = 1
-	}
-	return v
-}
+	"losute/internal/direct/wire"
+)
 
 func sealPunch(pair cipher.AEAD, aad []byte, kind byte, cookie uint64) []byte {
 	var msg [9]byte
@@ -64,7 +55,7 @@ func (n *punchNominator) handle(ev punchEvent, deadline *time.Timer, nomTimeout 
 		n.winSock = ev.sock
 		n.winAddr = ev.from
 		n.winUA = net.UDPAddrFromAddrPort(ev.from)
-		n.cookie = randomUint64()
+		n.cookie = wire.RandomID()
 		n.nomPkt = sealPunch(n.pair, n.txAAD, punchNominate, n.cookie)
 		n.nomSentAt = time.Now()
 		_, _ = n.pool.socks[n.winSock].WriteTo(n.nomPkt, n.winUA)

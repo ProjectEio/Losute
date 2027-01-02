@@ -35,6 +35,7 @@ type peer struct {
 	cancel   context.CancelFunc
 	paths    map[string]*path
 	parallel bool
+	demand   route.ChannelDemand
 	picker   route.Selector
 	sbd      route.SharedBottleneck
 	pacer    route.Pacer
@@ -48,6 +49,8 @@ type peer struct {
 }
 
 type path struct {
+	extras []*path // base channel owns consecutive siblings in negotiation order
+
 	mtuEpoch      atomic.Uint64
 	busy          atomic.Bool
 	probeNet      *probeNet
@@ -61,5 +64,5 @@ type path struct {
 	ice           ICEView
 	sample        route.Sample
 	updated       time.Time
-	out           chan route.Packet
+	out, urgent   chan route.Packet
 }

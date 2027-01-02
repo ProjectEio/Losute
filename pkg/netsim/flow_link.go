@@ -1,56 +1,12 @@
 package netsim
 
 import (
-	"container/heap"
 	"math"
 	"math/rand/v2"
 	"time"
 
 	"losute/pkg/route"
 )
-
-// A timestamp and an insertion index form a total order, including when
-// multiple flows enqueue on the same physical FIFO at one clock tick.
-type flowEvent struct {
-	at    time.Time
-	order uint64
-	fn    func()
-}
-
-type flowClock struct {
-	events []flowEvent
-	order  uint64
-}
-
-func (c *flowClock) Len() int { return len(c.events) }
-
-func (c *flowClock) Less(i, j int) bool {
-	a, b := c.events[i], c.events[j]
-	return a.at.Before(b.at) || a.at.Equal(b.at) && a.order < b.order
-}
-
-func (c *flowClock) Swap(i, j int) { c.events[i], c.events[j] = c.events[j], c.events[i] }
-
-func (c *flowClock) Push(v any) { c.events = append(c.events, v.(flowEvent)) }
-
-func (c *flowClock) Pop() any {
-	i := len(c.events) - 1
-	ev := c.events[i]
-	c.events[i] = flowEvent{}
-	c.events = c.events[:i]
-	return ev
-}
-
-func (c *flowClock) add(at time.Time, fn func()) {
-	c.order++
-	heap.Push(c, flowEvent{at, c.order, fn})
-}
-
-func (c *flowClock) runBefore(limit time.Time) {
-	for c.Len() > 0 && (limit.IsZero() || c.events[0].at.Before(limit)) {
-		heap.Pop(c).(flowEvent).fn()
-	}
-}
 
 // Queue in bytes, not predicted departure timestamps. Backlogged frames
 // see the capacity in force when they reach the head of the FIFO.
@@ -99,12 +55,13 @@ func (q *flowFIFO) start(s *flowSim, at time.Time) {
 		done := at.Add(tx)
 		q.busyUntil = done
 		s.propagate(frame, done)
-		s.clock.add(done, func() { q.start(s, done) })
+		s.clock.Add(done, func() { q.start(s, done) })
 		return
 	}
 }
 
 type flowPipe struct {
+	width            int // requested channels including a pending setup, on base pipes only
 	start, refill    time.Time
 	tokens           float64
 	cadence          route.FeedbackClock
@@ -222,5 +179,5 @@ func (s *flowSim) propagate(f *queuedFrame, done time.Time) {
 	} else if lost {
 		return
 	}
-	s.clock.add(arrival, func() { s.receive(p, pkt, app, seq, arrival) })
+	s.clock.Add(arrival, func() { s.receive(p, pkt, app, seq, arrival) })
 }

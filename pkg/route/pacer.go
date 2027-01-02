@@ -7,17 +7,24 @@ import (
 
 var ErrBusy = errors.New("发送排队超过时限")
 
-// Each transport can maintain a second, independently negotiated socket.
-const MaxPaths = 2 * len(names)
+// Bound ICE agents, writers and offer entries per peer, independent of load.
+const MaxChannels = 8
+
+const MaxPaths = MaxChannels * len(names)
+
 const maxPaths = MaxPaths
+
 const MaxQueue = 32 * time.Millisecond
+
 const FrameOverhead = header + Overhead
+
 const Overhead = 84 // AEAD, control header and estimated IP/transport headers
 
 type Packet struct {
 	Path         string
 	Frame        []byte
 	At, Deadline time.Time
+	Priority     bool // due immediately, with serialization charged above queued data
 }
 
 // Keep reservations by channel even if the selector temporarily hides one.
@@ -64,14 +71,14 @@ func (s *Pacer) observe(now time.Time, size int) {
 }
 
 func (s *Pacer) slot(name string, now time.Time) int {
-	for i := range s.paths {
+	for i := range &s.paths {
 		if s.paths[i].name == name {
 			return i
 		}
 	}
 	// Only a newly discovered path needs an expired reservation.
 	free := -1
-	for i := range s.paths {
+	for i := range &s.paths {
 		next := s.paths[i].next
 		if !next.After(now) && (free < 0 || next.Before(s.paths[free].next)) {
 			free = i
@@ -100,13 +107,27 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	s.observe(now, size)
 	p.limitDrainRate(s.admitted)
 	capacity, spare := p.capacity()
-	window := s.admissionWindow(size, capacity, p.draining)
+	dense := len(p.Paths) > 1 && denseSample(s.demand)
+	window := s.admissionWindow(size, capacity, p.draining, dense)
 	window, mice := s.flowWindow(&p, now, size, capacity, window)
 	admission := now.Add(window)
 	slots, available := s.writerSlots(p.Paths, freeSlots, admission, mice)
 	minData, protected := p.shardCounts(len(data), slots, available)
+	// Admission can select a different MTU when the primary queue is
+	// full. Account for the actual mandatory layout, including padding.
+	if minData > 1 {
+		wire := minData * ((len(data)+minData-1)/minData + FrameOverhead)
+		s.bytes += wire - size
+		size = wire
+	}
 	if available < minData {
 		return nil, ErrBusy
+	}
+	// A split datagram already reserves independent transmission times
+	// for its shards. Serializing them again behind a single local clock
+	// would transfer the delay of one writer to all the others.
+	if dense && p.pacing.backlogged && minData == 1 {
+		spare = s.paceParallel(&p, size, capacity, spare)
 	}
 	// Window repairs protect intact datagrams, so only the original
 	// needs mandatory admission. All protection shares the same ledger.
@@ -132,7 +153,11 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	if err == nil {
 		s.accepted += size
 		if p.Flow != 0 {
-			s.remember(&p, now, packets[0].Path)
+			f := s.remember(&p, now, packets[0].Path)
+			f.wait = packets[0].At.Sub(now)
+			for i := 1; i < p.K; i++ {
+				f.wait = max(f.wait, packets[i].At.Sub(now))
+			}
 		}
 		if useWindow {
 			packets = s.windowRepairs(packets, p, now, admission, slots, seq, data, spare)
@@ -155,106 +180,6 @@ func (s *Pacer) commit(batch *Batch, p *Plan, now, admission time.Time, seq uint
 	return packets, err
 }
 
-func (p *Plan) shardCounts(size int, slots [maxPaths]int, available int) (int, int) {
-	limit, common, widest := 0, MaxPayload, 0
-	for i, v := range p.Paths {
-		if slots[i] > 0 {
-			n := v.ShardLimit()
-			if limit == 0 {
-				limit = n
-			}
-			common = min(common, n)
-			widest = max(widest, n)
-		}
-	}
-	if available == 0 {
-		return 1, 1
-	}
-	// Keep data admissible on a wide standby even if the primary or
-	// a repair destination needs more shards than there are free slots.
-	if limit*available < size {
-		limit = widest
-	}
-	return (size + limit - 1) / limit, (size + common - 1) / common
-}
-
-// Decide which writers can start in time before picking the shard width.
-// A wide but busy primary must not force a second MTU layout attempt.
-func (s *Pacer) writerSlots(paths []Sample, free func(string) int, admission time.Time, mice bool) (slots [maxPaths]int, available int) {
-	limit := admission
-	if mice {
-		limit = admission.Add(MaxQueue)
-	}
-	for i := range paths {
-		n := len(Batch{})
-		if free != nil {
-			n = free(paths[i].Name)
-		}
-		if len(paths) > 1 {
-			for _, r := range s.paths {
-				if r.name == paths[i].Name && r.next.After(limit) {
-					n = 0
-					break
-				}
-			}
-		}
-		slots[i] = n
-		available += max(0, n)
-	}
-	return slots, available
-}
-
-func (p *Plan) limitDrainRate(demand float64) {
-	if !p.draining || demand <= 0 {
-		return
-	}
-	// Leave room for the shared queue to drain without raising a negotiated limit.
-	target := demand * .96
-	if p.Ceiling == 0 || target < p.Ceiling {
-		p.Ceiling = target
-	}
-}
-
-// capacity includes every live path. Only paths with short queues can
-// contribute spare bandwidth for repairs.
-func (p *Plan) capacity() (capacity, spare float64) {
-	for i := range p.Paths {
-		v := &p.Paths[i]
-		rate := v.rate()
-		capacity += rate
-		if v.Queue < 20 {
-			spare += rate
-		}
-	}
-	if p.Ceiling > 0 {
-		capacity = min(capacity, p.Ceiling)
-		spare = min(spare, p.Ceiling)
-	}
-	return capacity, spare
-}
-
-func (p *Plan) shedRepairs(seq uint64, payload int, demand, spare float64) bool {
-	// Retain protection for two out of three groups on a rising RTT.
-	if p.Cautious && seq%3 == 0 {
-		return true
-	}
-	wireBytes := p.frames() * (p.shardSize(payload) + FrameOverhead)
-	protectedRate := demand * float64(wireBytes) / float64(payload+FrameOverhead)
-	return protectedRate > spare
-}
-
-func (s *Pacer) admissionWindow(size int, capacity float64, draining bool) time.Duration {
-	if draining {
-		return 8 * time.Millisecond
-	}
-	if s.demand <= capacity {
-		return MaxQueue
-	}
-	// Keep about one inter-datagram interval buffered during overload.
-	gap := time.Duration(float64(size) / s.demand * float64(time.Second))
-	return min(MaxQueue, max(6*time.Millisecond, gap))
-}
-
 func (v *Sample) rate() float64 {
 	if v.Rate <= 0 {
 		return InitialRate
@@ -267,28 +192,4 @@ func (p Plan) frames() int {
 		return 2*p.K + p.M
 	}
 	return p.K + p.M
-}
-
-// AdmissionDelay is a hint for a packet source that can apply backpressure,
-// such as a TUN reader. Wait for the least busy path to fit inside even the
-// short overload window. This reserves nothing and never bypasses Schedule.
-func (s *Pacer) AdmissionDelay(p Plan, now time.Time) time.Duration {
-	if len(p.Paths) == 0 {
-		return 0
-	}
-	earliest := MaxQueue
-	for i := range p.Paths {
-		wait := time.Duration(0)
-		for _, v := range s.paths {
-			if v.name == p.Paths[i].Name {
-				wait = v.next.Sub(now)
-				break
-			}
-		}
-		earliest = min(earliest, wait)
-	}
-	if p.Ceiling > 0 {
-		earliest = max(earliest, s.global.Sub(now))
-	}
-	return min(MaxQueue, max(0, earliest-4*time.Millisecond))
 }

@@ -139,8 +139,7 @@ func (s *Session) admission(dst *peer, now time.Time) (time.Duration, notice) {
 	}
 	if len(p.Plan.Paths) > 0 && p.writable != nil {
 		for i := range p.Plan.Paths {
-			out := p.paths[p.Plan.Paths[i].Name].out
-			if len(out) < writerPause {
+			if p.paths[p.Plan.Paths[i].Name].queued() < writerPause {
 				return p.pacer.AdmissionDelay(p.Plan, now), nil
 			}
 		}

@@ -18,6 +18,17 @@ test('Parallel sockets retain their address family and channel number', async ()
   assert.equal(pathName('udp4#2'), 'UDP · IPv4 · 通道 2')
   assert.equal(pathName('tcp6#2'), 'TCP · IPv6 · 通道 2')
   assert.equal(pathName('tcp4'), 'TCP · IPv4')
+  const { lanes } = await load('features/diagnostics/paths/lanes')
+  const room = network()
+  const peer = room.Peers[0]
+  peer.Paths = [
+    { Name: 'udp4#2', Up: true, Delivery: 2000 },
+    { Name: 'tcp4#2', Up: true, Delivery: 0 },
+  ]
+  assert.deepEqual(
+    lanes(peer, room).map((lane) => lane.kind),
+    ['active', 'idle'],
+  )
 })
 
 test('Lane selection tracks direct, secondary, stalled and inactive paths independently', async () => {

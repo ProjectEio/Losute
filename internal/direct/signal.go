@@ -19,7 +19,30 @@ type offer struct {
 	Punch             traversal.Offer
 }
 
-const maxCandidates = 64
+const (
+	maxCandidates     = 64
+	maxCandidateBytes = 1024
+)
+
+// Candidate lists are immutable prefixes once published. Budget for all
+// channels before publishing the first one, including the envelope tag,
+// varints, generation, flags and an optional late punch descriptor.
+func (o *offer) addCandidate(name, raw string) bool {
+	if len(raw) > maxCandidateBytes || len(o.Candidates) >= maxCandidates || slices.Contains(o.Candidates, raw) {
+		return false
+	}
+	const entryBudget = (maxLetter - 16 - 1) / maxPathEntries
+	const fixed = 1 + 10 + 1 + 2 + 2 + 1 + 9
+	size := fixed + len(name) + len(o.User) + len(o.Password) + 2 + len(raw)
+	for _, c := range o.Candidates {
+		size += 2 + len(c)
+	}
+	if size > entryBudget {
+		return false
+	}
+	o.Candidates = append(o.Candidates, raw)
+	return true
+}
 
 // A poll may skip snapshots. Each one carries a cumulative, immutable
 // prefix, so missing an intermediate response cannot lose a candidate.

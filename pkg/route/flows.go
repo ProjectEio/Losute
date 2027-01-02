@@ -5,14 +5,15 @@ import "time"
 // Keep the table out of the draft copied for each reservation. Only an
 // accepted datagram commits a binding. Two ways share each hash bucket.
 type binding struct {
-	id          uint32
-	path        string
-	last, spill time.Time
+	id                      uint32
+	path                    string
+	last, spill, trialUntil time.Time
 }
 
 type flowlet struct {
 	binding
-	offered, burstUntil time.Time
+	wait                       time.Duration
+	offered, burstUntil, since time.Time
 }
 
 const flowBuckets = 256
@@ -36,15 +37,17 @@ func (t *flowTable) slot(id uint32) *flowlet {
 // Preserve the application's observed cadence for frame bursts. A quiet
 // interval may fund one batch, never a permanent extension of the queue.
 // Returns the effective admission window and whether this datagram qualifies
-// for the FQ-CoDel sparse interactive (mice/VoIP) fast lane (D9/D20).
+// for the FQ-CoDel sparse interactive (mice/VoIP) fast lane.
 func (s *Pacer) flowWindow(p *Plan, now time.Time, size int, capacity float64, window time.Duration) (time.Duration, bool) {
 	gap := MaxQueue
+	pending := false
 	if p.Flow != 0 && s.flows != nil {
 		f := s.flows.slot(p.Flow)
 		if f.id == p.Flow {
 			// Refused offers still belong to the application clock. Congested
 			// writers must not create a fictitious idle period and earn credit.
 			gap = now.Sub(f.offered)
+			pending = now.Sub(f.last) < f.wait
 			f.offered = now
 			credit := f.burstUntil.Sub(now)
 			if gap > window {
@@ -55,7 +58,7 @@ func (s *Pacer) flowWindow(p *Plan, now time.Time, size int, capacity float64, w
 			}
 		}
 	}
-	// FQ-CoDel sparse interactive fast-lane predicate (D9/D20): small packets
+	// FQ-CoDel sparse interactive fast-lane predicate: small packets
 	// (<=320B wire, covering game input, VoIP, DNS, pure ACKs) arriving at a
 	// sparse cadence (>=4ms gap, <=250pps) while competing with larger bulk
 	// traffic (mean > 1.5*size) get dedicated headroom & front-of-pacer priority.
@@ -63,7 +66,7 @@ func (s *Pacer) flowWindow(p *Plan, now time.Time, size int, capacity float64, w
 	if mean == 0 && s.packets > 0 {
 		mean = float64(s.bytes) / float64(s.packets)
 	}
-	mice := size <= 320 && mean > float64(size)*1.5 && gap >= 4*time.Millisecond
+	mice := !pending && size <= 320 && mean > float64(size)*1.5 && gap >= 4*time.Millisecond
 	if mice {
 		return MaxQueue, true
 	}
@@ -80,8 +83,13 @@ func (s *Pacer) flowWindow(p *Plan, now time.Time, size int, capacity float64, w
 }
 
 func (p *Plan) affinityWindow() time.Duration {
-	low, high := p.Paths[0].RTT, p.Paths[0].RTT
-	for _, v := range p.Paths {
+	return affinityWindow(p.Paths)
+}
+
+func affinityWindow(paths []Sample) time.Duration {
+	low, high := paths[0].RTT, paths[0].RTT
+	for i := range paths {
+		v := &paths[i]
 		low = min(low, v.RTT)
 		high = max(high, v.RTT+2*v.Jitter)
 	}
@@ -94,25 +102,30 @@ func (p *Plan) eligible(v Sample) bool {
 	return v.Up && !v.Late && !v.Stalled && !v.tailDrop && v.Queue < queueBudgetMS
 }
 
-func (s *Pacer) remember(p *Plan, now time.Time, path string) {
+func (s *Pacer) remember(p *Plan, now time.Time, path string) *flowlet {
 	if s.flows == nil {
 		s.flows = new(flowTable)
 	}
 	f := s.flows.slot(p.Flow)
 	if f.id != p.Flow {
-		*f = flowlet{binding: binding{id: p.Flow, path: path, last: now}, offered: now}
-		return
+		*f = flowlet{binding: binding{id: p.Flow, path: path, last: now}, offered: now, since: now}
+		return f
 	}
 	// A single spill starts a measurement interval. Only a subsequent
 	// assignment after that interval can move the binding.
-	if !p.bound(f, now, p.affinityWindow()) {
+	lifetime := p.affinityWindow()
+	if now.Sub(f.last) >= lifetime {
+		f.since = now
+	}
+	if !p.bound(f, now, lifetime) {
 		f.binding = binding{id: p.Flow, path: path, last: now}
-		return
+		return f
 	}
 	f.last = now
 	if f.path != path && f.spill.IsZero() {
 		f.spill = now
 	}
+	return f
 }
 
 // Reconsider an active binding only after the writer has actually
@@ -121,9 +134,10 @@ func (p *Plan) bound(f *flowlet, now time.Time, lifetime time.Duration) bool {
 	if now.Sub(f.last) >= lifetime {
 		return false
 	}
-	for _, v := range p.Paths {
+	for i := range p.Paths {
+		v := &p.Paths[i]
 		if v.Name == f.path {
-			return p.eligible(v) && (f.spill.IsZero() || now.Sub(f.spill) < v.ResponseBudget())
+			return p.eligible(*v) && (f.spill.IsZero() || now.Before(f.trialUntil) || now.Sub(f.spill) < v.ResponseBudget())
 		}
 	}
 	return false
@@ -200,9 +214,12 @@ func (s *Pacer) assignFlow(p *Plan, now time.Time, lifetime time.Duration) strin
 		if active[i] == 0 && v.Delivery == 0 && !p.SameBottleneck(0, i) {
 			rate = max(rate, primary.rate()/float64(max(active[0], 1)))
 		}
+		// Compare service over one report and its return trip. Only the
+		// extra response time of the alternate reduces its share.
+		horizon := ReportInterval + primary.ResponseBudget()
 		skew := max(0, v.ResponseBudget()-primary.ResponseBudget())
 		projected := rate * (1 - v.Loss) / float64(active[i]+1)
-		projected *= float64(ReportInterval) / float64(ReportInterval+skew)
+		projected *= float64(horizon) / float64(horizon+skew)
 		if projected > share {
 			share, best = projected, v.Name
 		}

@@ -107,10 +107,11 @@ func TestFlowReservationCommitsOnlyOnSuccess(t *testing.T) {
 	if p.accepted != 0 || p.flows != nil || p.bytes == 0 {
 		t.Fatal("rejected traffic changed reservations or disappeared from demand")
 	}
-	if _, err := p.Schedule(plan, at, 2, payload); err != nil {
+	frames, err := p.Schedule(plan, at, 2, payload)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if p.accepted != len(payload)+FrameOverhead || p.flows.slot(plan.Flow).path != plan.Primary {
+	if p.accepted != WireBytes(frames) || p.flows.slot(plan.Flow).path != plan.Primary {
 		t.Fatal("missing binding or byte debt")
 	}
 	before := p.flows.slot(plan.Flow).binding

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"losute/internal/direct/wire"
 	"losute/internal/tcpopen"
 	"losute/internal/traversal"
 )
@@ -151,7 +152,7 @@ func (a *tcp4Attempt) runScan(ctx context.Context, total int, budget time.Durati
 	if total >= tcpScanTargets {
 		stride = tcpSpraySockets
 	}
-	ports, seqCount := predictPorts(a.remotePunch.Port, int(a.remotePunch.Delta), total, stride, randomUint64())
+	ports, seqCount := predictPorts(a.remotePunch.Port, int(a.remotePunch.Delta), total, stride, wire.RandomID())
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	c, err := a.binding.Scan(ctx, a.remotePunch.Addr, ports, a.verify)
 	cancel()

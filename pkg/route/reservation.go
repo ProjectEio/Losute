@@ -1,73 +1,6 @@
 package route
 
-import (
-	"strings"
-	"time"
-)
-
-// Plain data on one uncapped path needs no ranking. After the slot check
-// in ScheduleInto we only need to honor that writer's outstanding debt.
-func (s *Pacer) singleWriter(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte) ([]Packet, error) {
-	i := s.slot(p.Primary, now)
-	if i < 0 {
-		return nil, ErrBusy
-	}
-	start := now
-	if next := s.paths[i].next; next.After(start) {
-		start = next
-	}
-	if start.After(admission) {
-		return nil, ErrBusy
-	}
-	var packets []Packet
-	if batch != nil {
-		packets = batch[:p.K]
-	} else {
-		packets = make([]Packet, p.K)
-	}
-	tx := time.Duration(float64(p.shardSize(len(data))+FrameOverhead) / p.Paths[0].rate() * float64(time.Second))
-	deadline := now.Add(MaxQueue)
-	next := start
-	for j := range packets {
-		send := next
-		// For shards of one unmetered datagram, avoid a second timer
-		// below a millisecond. The next datagram pays the full time for
-		// all shards, even when their send timestamps coincide.
-		if tx < time.Millisecond || send.After(admission) {
-			send = start
-		}
-		packets[j] = Packet{Path: p.Primary, At: send, Deadline: deadline}
-		next = next.Add(tx)
-	}
-	if err := p.encode(seq, data, packets); err != nil {
-		return nil, err
-	}
-	// Charge the whole datagram. Only an already elapsed interval can
-	// offset that charge, so packet timestamps never precede admission.
-	next = next.Add(-s.catchUp(s.paths[i], p, now, tx))
-	s.paths[i] = reservation{p.Primary, next}
-	s.lastCap, s.global = 0, time.Time{}
-	return packets, nil
-}
-
-// On a coarse clock the adapter can submit a full batch in one tick.
-// Discarding every sub-tick gap makes the next batch wait a second time.
-// Keep at most a quarter millisecond or 64 frame times of unused service
-// on the same active, uncapped path. Never bank time across an idle gap.
-func (s *Pacer) catchUp(prev reservation, p *Plan, now time.Time, tx time.Duration) time.Duration {
-	const maxCredit = time.Millisecond / 4
-	if tx >= maxCredit || !prev.next.Before(now) || prev.name != p.Primary {
-		return 0
-	}
-	if s.demand == 0 || s.lastCap != 0 || p.Brake || p.Cautious || p.draining {
-		return 0
-	}
-	lag := now.Sub(prev.next)
-	if lag >= time.Millisecond {
-		return 0
-	}
-	return min(lag, maxCredit, 64*tx)
-}
+import "time"
 
 // A draft reserves queue slots and time on a copy of the pacer. Failed
 // admission leaves every transport free for the next datagram.
@@ -153,43 +86,9 @@ func (d *draft) addCopies() {
 	}
 }
 
-type candidate struct {
-	path, slot       int
-	start, end, send time.Time
-	score            float64
-}
-
 func (d *draft) reserve(frame []byte, avoid, other string, repair bool) bool {
 	p := &d.plan
-	best, bound := candidate{path: -1}, candidate{path: -1}
-	for j := range p.Paths {
-		v := &p.Paths[j]
-		if v.Name == avoid || v.Name == other || d.slots[j] <= 0 {
-			continue
-		}
-		option, ok := d.candidate(j, repair)
-		if !ok {
-			continue
-		}
-		if !repair && v.Name == d.sticky {
-			bound = option
-		}
-		if best.path < 0 || option.score < best.score {
-			best = option
-		}
-	}
-	// Static RTT skew alone cannot move a flow. Use another channel
-	// only when its predicted lead exceeds the uncertainty of both
-	// arrivals, and the bound writer has real serialization debt.
-	if bound.path >= 0 && bound.path != best.path {
-		fast, sticky := p.Paths[best.path], p.Paths[bound.path]
-		wait := bound.start.Sub(best.start)
-		uncertainty := time.Duration((sticky.Jitter + fast.Jitter) * float64(time.Millisecond))
-		skew := time.Duration(max(0, fast.RTT-sticky.RTT) * float64(time.Millisecond) / 2)
-		if wait <= max(uncertainty+skew, bound.end.Sub(bound.start)) {
-			best = bound
-		}
-	}
+	best := d.selectWriter(avoid, other, repair)
 	if best.path < 0 {
 		return false
 	}
@@ -199,106 +98,7 @@ func (d *draft) reserve(frame []byte, avoid, other string, repair bool) bool {
 	if p.Ceiling > 0 {
 		d.pending.global = best.start.Add(time.Duration(d.size / p.Ceiling * float64(time.Second)))
 	}
-	d.packets = append(d.packets, Packet{name, frame, best.send, d.deadline})
+	d.packets = append(d.packets, Packet{Path: name, Frame: frame, At: best.send, Deadline: d.deadline,
+		Priority: d.mice && p.Flow != 0 && !repair && p.K == 1 && best.start.After(best.send)})
 	return true
-}
-
-// Evaluate the path without changing its slot or charging serialization time.
-func (d *draft) candidate(j int, repair bool) (candidate, bool) {
-	v := &d.plan.Paths[j]
-	if d.size > float64(v.ShardLimit()+FrameOverhead) {
-		return candidate{}, false
-	}
-	slot := d.pending.slot(v.Name, d.now)
-	if slot < 0 {
-		return candidate{}, false
-	}
-	next := d.pending.paths[slot].next
-	if d.pending.paths[slot].name != v.Name {
-		next = time.Time{}
-	}
-	start := d.now
-	if next.After(start) {
-		start = next
-	}
-	if d.pending.global.After(start) {
-		start = d.pending.global
-	}
-	send := start
-	if d.mice && !repair && !start.After(d.admission.Add(MaxQueue)) {
-		// FQ-CoDel sparse mice fast-lane (D9/D20): emit immediately ahead of
-		// bulk pacing debt while still charging the full wire tx time to `end`
-		// so aggregate bytes/s stays strictly conserved.
-		send = d.now
-	} else if start.After(d.admission) {
-		// A low-rate path may need the entire deadline for one shard.
-		// Admit the rest of the same datagram together, retaining debt.
-		if repair || !d.split || len(d.packets) == 0 {
-			return candidate{}, false
-		}
-		send = d.packets[0].At
-		if v.Name != d.packets[0].Path && next.After(send) {
-			send = next
-		}
-		if send.After(d.admission) {
-			return candidate{}, false
-		}
-	}
-	wait := start.Sub(d.now)
-	if repair && !d.plan.canRepair(v, wait, isTCP(v.Name)) {
-		return candidate{}, false
-	}
-	tx := time.Duration(d.size / v.rate() * float64(time.Second))
-	return candidate{
-		path: j, slot: slot, start: start, end: start.Add(tx), send: send,
-		score: d.cost(v, wait, tx, next, repair),
-	}, true
-}
-
-func isTCP(name string) bool { return strings.HasPrefix(name, "tcp") }
-
-// A volatile TCP stream can hold a repair behind a retransmission.
-func (p *Plan) canRepair(v *Sample, wait time.Duration, tcp bool) bool {
-	if v.Queue > 20 || wait > 22*time.Millisecond {
-		return false
-	}
-	volatile := v.Jitter > 20 && v.Jitter > 1.6*p.Paths[0].Jitter
-	return !volatile || p.Duplicate || !tcp
-}
-
-func (d *draft) cost(v *Sample, wait, tx time.Duration, next time.Time, repair bool) float64 {
-	tcp := isTCP(v.Name)
-	// ECF earliest-arrival component: wait + serialization + one-way propagation.
-	arrival := float64(wait+tx)/1e6 + .5*v.RTT
-	score := arrival + 1.3*v.Jitter + v.Queue + v.Loss*110
-	score += 4 * max(0, v.Jitter-d.jitterLimit)
-	if d.spread && (d.pending.demand > v.rate()*.35 || d.pending.demand == 0) {
-		// Under load prefer an idle alternative without a fixed rate cap.
-		slack := min(26*time.Millisecond, 4*tx)
-		score += 1.5 * float64(max(0, next.Sub(d.now)+slack)) / 1e6
-	}
-	if d.preferShort {
-		score += .6 * v.RTT
-		if tcp {
-			score += min(90, 3*v.Jitter+250*v.Loss)
-		}
-	}
-	// Retransmissions can stall all later packets in the same TCP
-	// stream. Also account for volatile paths well above their floor.
-	if tcp && v.Jitter > 8 {
-		score += min(50, 1.2*v.Jitter+80*v.Loss)
-	}
-	if v.MinRTT > 0 && v.Jitter > 12 && v.RTT-v.MinRTT > v.Jitter {
-		score += .7 * (v.RTT - v.MinRTT)
-	}
-	if v.Name == d.plan.Primary {
-		return score
-	}
-	if tcp {
-		score += 8
-	}
-	if repair {
-		score -= 10
-	}
-	return score + 1
 }

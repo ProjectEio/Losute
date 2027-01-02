@@ -42,21 +42,15 @@ type flight struct {
 	padded, waiting bool
 }
 
-func (m *Window) FeedbackInterval(f route.Report) time.Duration {
+// FeedbackInterval relaxes idle heartbeat cadence in large rooms.
+// An active or late path always uses the transport feedback clock.
+func (m *Window) FeedbackInterval(now time.Time, f route.Report, peerCount int) time.Duration {
 	next := m.clock.Next(m.Sample, f)
-	m.period = next
-	return next
-}
-
-// FeedbackIntervalFor relaxes idle heartbeat cadence in large mesh rooms
-// (saving up to 80% idle control traffic at 254 nodes) while preserving
-// crisp 50-150ms feedback for active peers and small rooms.
-func (m *Window) FeedbackIntervalFor(now time.Time, f route.Report, peerCount int) time.Duration {
-	next := m.clock.Next(m.Sample, f)
-	if peerCount > 8 && f.Delivery == 0 && m.Sample.Up && !m.Sample.Late &&
-		!m.lastData.IsZero() && now.Sub(m.lastData) >= route.PathIdle ||
-		peerCount > 8 && f.Delivery == 0 && m.Sample.Up && !m.Sample.Late &&
-			m.lastData.IsZero() && now.Sub(m.start) >= route.PathIdle {
+	last := m.lastData
+	if last.IsZero() {
+		last = m.start
+	}
+	if peerCount > 8 && f.Delivery == 0 && m.Sample.Up && !m.Sample.Late && now.Sub(last) >= route.PathIdle {
 		if peerCount > 32 {
 			next = IdleInterval
 		} else {
@@ -75,7 +69,7 @@ func (m *Window) Written(at time.Time) {
 }
 
 // RefreshMinRTT applies a PROBE_RTT-calibrated minimum RTT floor confirmed
-// by the congestion controller during continuous-traffic route handovers (D3).
+// by the congestion controller during continuous-traffic route handovers.
 func (m *Window) RefreshMinRTT(minRTT float64) {
 	if minRTT > 0 && m.Sample.Up {
 		m.Sample.MinRTT = minRTT

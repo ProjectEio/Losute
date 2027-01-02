@@ -6,35 +6,36 @@ import (
 	"io"
 	"time"
 
+	"losute/internal/direct/pmtu"
 	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
 
 var errDatagramSize = errors.New("UDP datagram did not fit")
 
-func (l *path) mtuFor(conn io.ReadWriteCloser, network string, overhead int) pathMTU {
+func (l *path) mtuFor(conn io.ReadWriteCloser, network string, overhead int) pmtu.Search {
 	if network != "udp4" && network != "udp6" {
-		return pathMTU{}
+		return pmtu.Search{}
 	}
 	enabled := l.probeNet != nil && !l.probeNet.disabled.Load()
 	if c, ok := conn.(*directUDPConn); ok {
 		enabled = enableDF(c.conn, false)
 	}
 	if !enabled {
-		return pathMTU{}
+		return pmtu.Search{}
 	}
-	return newPathMTU(network == "udp6", overhead, l.mtuEpoch.Load())
+	return pmtu.New(network == "udp6", overhead, l.mtuEpoch.Load())
 }
 
 // Only the writer mutates the search. Network and endpoint callbacks
 // invalidate its epoch, including any unacknowledged padded datagram.
 func (l *livePath) syncMTU() {
 	m := &l.mtu
-	if m.envelope == 0 {
+	if !m.Enabled() {
 		return
 	}
-	if epoch := l.path.mtuEpoch.Load(); epoch != m.epoch {
-		*m = newPathMTU(l.network == "udp6", l.peer.pair.Overhead(), epoch)
+	if epoch := l.path.mtuEpoch.Load(); epoch != m.Epoch() {
+		*m = pmtu.New(l.network == "udp6", l.peer.pair.Overhead(), epoch)
 		l.publishMTU()
 	}
 }
@@ -44,8 +45,8 @@ func (l *livePath) publishMTU() {
 	s := l.room
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	l.path.ice.PathMTU = l.mtu.low
-	if size := l.mtu.limit(); size != l.path.sample.ShardBytes {
+	l.path.ice.PathMTU = l.mtu.Confirmed()
+	if size := l.mtu.Limit(); size != l.path.sample.ShardBytes {
 		l.path.sample.ShardBytes = size
 		s.choose(l.peer)
 	}
@@ -53,12 +54,12 @@ func (l *livePath) publishMTU() {
 
 func (l *livePath) probeMTU(now time.Time) error {
 	m := &l.mtu
-	if m.envelope == 0 || !l.beats.Sample.Up || l.beats.Sample.Late {
+	if !m.Enabled() || !l.beats.Sample.Up || l.beats.Sample.Late {
 		return nil
 	}
-	previous, limit := m.low, m.limit()
-	n := m.probe(now, l.beats.Timeout())
-	if previous != m.low || limit != m.limit() {
+	previous, limit := m.Confirmed(), m.Limit()
+	n := m.Probe(now, l.beats.Timeout())
+	if previous != m.Confirmed() || limit != m.Limit() {
 		l.publishMTU()
 	}
 	if n == 0 {
@@ -67,12 +68,12 @@ func (l *livePath) probeMTU(now time.Time) error {
 	data := make([]byte, n)
 	data[0] = wire.MTUProbe
 	binary.BigEndian.PutUint16(data[1:], uint16(n))
-	binary.BigEndian.PutUint64(data[3:], m.token)
+	binary.BigEndian.PutUint64(data[3:], m.Token())
 	if err := l.write(data); err != nil {
 		if !errors.Is(err, errDatagramSize) {
 			return err
 		}
-		m.reject(now)
+		m.Reject(now)
 		l.publishMTU()
 	}
 	return nil
@@ -93,7 +94,7 @@ func (l *livePath) mtuControl(data []byte, now time.Time) error {
 	}
 	if len(data) == wire.MTUHeader {
 		l.syncMTU()
-		if l.mtu.confirm(length, token, now) {
+		if l.mtu.Confirm(length, token, now) {
 			l.publishMTU()
 		}
 	}
@@ -110,8 +111,8 @@ func (l *livePath) moveLarge(pkt route.Packet, now time.Time) {
 
 func (l *livePath) reduceMTU(length int, now time.Time) {
 	m := &l.mtu
-	if m.envelope != 0 {
-		m.shrink(length+m.envelope, now)
+	if m.Enabled() {
+		m.TooLarge(length, now)
 		l.publishMTU()
 	}
 }

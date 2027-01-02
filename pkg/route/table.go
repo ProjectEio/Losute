@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/bits"
+	"strconv"
 	"strings"
 )
 
@@ -15,10 +16,30 @@ var names = [...]string{"udp4", "udp6", "tcp4", "tcp6"}
 
 // The channel suffix is local to one hop. Routing announcements only
 // need the transport and address family, so a socket swap is not a new route.
-const ParallelSuffix = "#2"
-
 func NetworkOf(channel string) string {
-	return strings.TrimSuffix(channel, ParallelSuffix)
+	network, _, _ := strings.Cut(channel, "#")
+	return network
+}
+
+func ChannelName(network string, index int) string {
+	if index == 1 {
+		return network
+	}
+	return network + "#" + strconv.Itoa(index)
+}
+
+// A transport has exactly one canonical spelling per channel. Reject aliases
+// before the name is used as an authentication context or a map key.
+func ParseChannel(name string) (network string, index int) {
+	network, suffix, numbered := strings.Cut(name, "#")
+	if !numbered {
+		return network, 1
+	}
+	index, err := strconv.Atoi(suffix)
+	if err != nil || index < 2 || index > MaxChannels || suffix[0] < '1' {
+		return "", 0
+	}
+	return network, index
 }
 
 func (n Transport) String() string { return names[n] }

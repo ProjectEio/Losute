@@ -32,7 +32,7 @@ func (s *flowSim) media(t FlowTraffic, begin, end time.Time) {
 			if !at.Before(end) {
 				break
 			}
-			s.clock.add(at, func() {
+			s.clock.Add(at, func() {
 				s.voiceSent++
 				s.emit(flowPacket{at: at, flow: voiceFlow}, voice)
 			})
@@ -52,7 +52,7 @@ func (s *flowSim) media(t FlowTraffic, begin, end time.Time) {
 		if i%interval == 0 && t.VideoIFrameKB > 0 {
 			kb = t.VideoIFrameKB
 		}
-		s.clock.add(at, func() {
+		s.clock.Add(at, func() {
 			for left := int(kb * 1000); left > 0; left -= len(chunk) {
 				s.emit(flowPacket{at: at, flow: videoFlow}, chunk[:min(left, len(chunk))])
 			}

@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// D3: Continuous-traffic asymmetric propagation handover (forward +35ms, reverse +5ms)
+// Continuous-traffic asymmetric propagation handover (forward +35ms, reverse +5ms)
 // must be causally distinguished by PROBE_RTT, recalibrate floorOffset & MinRTT,
 // restore throughput, and snap back down immediately when the route returns to low OWD.
 func TestProbeRTTAsymmetricHandoverCalibration(t *testing.T) {
@@ -36,8 +36,8 @@ func TestProbeRTTAsymmetricHandoverCalibration(t *testing.T) {
 		c.Sent(now, int(send*ReportInterval.Seconds()))
 		c.Feedback(now, shifted, Report{Delivery: send, Queue: 35, Standing: 35}, 0)
 	}
-	if c.floorOffset < 25 || c.CalibratedMinRTT() < 55 {
-		t.Fatalf("PROBE_RTT failed to calibrate asymmetric handover: floorOffset=%.1f calMinRTT=%.1f", c.floorOffset, c.CalibratedMinRTT())
+	if c.calibration.standingFloor < 25 || c.CalibratedMinRTT() < 55 {
+		t.Fatalf("PROBE_RTT failed to calibrate asymmetric handover: floorOffset=%.1f calMinRTT=%.1f", c.calibration.standingFloor, c.CalibratedMinRTT())
 	}
 	if c.rate < preRate*.5 {
 		t.Fatalf("rate stayed collapsed after asymmetric calibration: pre=%.0f post=%.0f", preRate, c.rate)
@@ -47,12 +47,12 @@ func TestProbeRTTAsymmetricHandoverCalibration(t *testing.T) {
 	now = now.Add(ReportInterval)
 	c.Sent(now, int(c.rate*ReportInterval.Seconds()))
 	v := c.Feedback(now, base, Report{Delivery: c.rate, Queue: 0, Standing: 0}, 0)
-	if c.floorOffset != 0 || v.MinRTT > 24.5 {
-		t.Fatalf("floors did not snap back down on route improvement: floorOffset=%.1f minRTT=%.1f", c.floorOffset, v.MinRTT)
+	if c.calibration.standingFloor != 0 || v.MinRTT > 24.5 {
+		t.Fatalf("floors did not snap back down on route improvement: floorOffset=%.1f minRTT=%.1f", c.calibration.standingFloor, v.MinRTT)
 	}
 }
 
-// D15: External CUBIC standing queue activates TCP-friendly AIMD and exits cleanly
+// External CUBIC standing queue activates TCP-friendly AIMD and exits cleanly
 // once the external queue clears; a solo shrinking bufferbloat queue never triggers it.
 func TestCompetitiveModeFairnessAndSoloBufferbloat(t *testing.T) {
 	// 1. Solo shrinking bufferbloat must NOT enter competitive mode.
@@ -65,7 +65,7 @@ func TestCompetitiveModeFairnessAndSoloBufferbloat(t *testing.T) {
 		now = now.Add(ReportInterval)
 		solo.Sent(now, int(solo.rate*ReportInterval.Seconds()))
 		solo.Feedback(now, v, Report{Delivery: 8e5, Queue: st, Standing: st}, 0)
-		if solo.competitive {
+		if solo.competition.active {
 			t.Fatalf("solo shrinking bufferbloat falsely entered competitive mode at standing=%.1f", st)
 		}
 	}
@@ -85,7 +85,7 @@ func TestCompetitiveModeFairnessAndSoloBufferbloat(t *testing.T) {
 		comp.Feedback(now, Sample{Name: "udp4", Up: true, RTT: 30 + st, MinRTT: 30, Jitter: 4},
 			Report{Delivery: min(comp.rate, 1e6), Queue: st + 6, Standing: st}, 0)
 	}
-	if !comp.competitive {
+	if !comp.competition.active {
 		t.Fatal("failed to enter competitive mode against persistent standing queue")
 	}
 	beforeLoss := comp.rate
@@ -103,12 +103,12 @@ func TestCompetitiveModeFairnessAndSoloBufferbloat(t *testing.T) {
 		comp.Feedback(now, Sample{Name: "udp4", Up: true, RTT: 34, MinRTT: 30, Jitter: 3},
 			Report{Delivery: comp.rate, Queue: 4, Standing: 4}, 0)
 	}
-	if comp.competitive {
+	if comp.competition.active {
 		t.Fatal("failed to exit competitive mode after standing queue cleared")
 	}
 }
 
-// D5/D17 + Fast-Feedback Cliff Bug: multi-tick draining at 50ms cadence must never
+// multi-tick draining at 50ms cadence must never
 // recursively ratchet c.service down to our own lowered drain rate.
 func TestVolatileCliffDrainNoDeathSpiral(t *testing.T) {
 	var c Controller
@@ -118,7 +118,7 @@ func TestVolatileCliffDrainNoDeathSpiral(t *testing.T) {
 	// Learn 50 Mbps peak.
 	c.rate = 6e6
 	c.smoothed = v
-	c.peakRate, c.peakAt = 6e6, now
+	c.peak.rate, c.peak.at = 6e6, now
 	// Cliff to 5 Mbps (625 KB/s) with 150ms queue across 4 consecutive 50ms ticks.
 	const cliffCap = 625000.0
 	for i := range 4 {
@@ -133,7 +133,7 @@ func TestVolatileCliffDrainNoDeathSpiral(t *testing.T) {
 	}
 }
 
-// D18: App-limited keepalive traffic (<60% of pacing rate, zero queue) must not
+// App-limited keepalive traffic (<60% of pacing rate, zero queue) must not
 // overwrite recent loaded delivery history with tiny keepalive samples.
 func TestAppLimitedKeepalivePreservesHistory(t *testing.T) {
 	var c Controller
@@ -157,7 +157,7 @@ func TestAppLimitedKeepalivePreservesHistory(t *testing.T) {
 	}
 }
 
-// D9/D20: Sparse interactive mice/VoIP datagrams jump ahead of bulk pacer queue
+// Sparse interactive mice/VoIP datagrams jump ahead of bulk pacer queue
 // while preserving total wire byte accounting on the path.
 func TestSparseMiceFastLanePriority(t *testing.T) {
 	var s Pacer
@@ -193,7 +193,7 @@ func TestSparseMiceFastLanePriority(t *testing.T) {
 	}
 }
 
-// D10/D21a: A flow pinned to a slower-RTT healthy UDP path must stay pinned
+// A flow pinned to a slower-RTT healthy UDP path must stay pinned
 // rather than snapping back to a lower-RTT sibling path on every packet.
 func TestMultipathSkewPinningNoStaticRTTSnapBack(t *testing.T) {
 	var s Pacer

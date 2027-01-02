@@ -3,7 +3,6 @@ package direct
 import (
 	"context"
 	"net/netip"
-	"slices"
 	"time"
 
 	"github.com/pion/ice/v4"
@@ -128,12 +127,8 @@ func (s *Session) gather(p *peer, l *path, user string, raw string) {
 	}
 	if raw == "" {
 		o.Complete = true
-	} else {
-		if len(o.Candidates) >= maxCandidates || slices.Contains(o.Candidates, raw) {
-			return
-		}
-		// Previous snapshots may still be marshaled outside the lock.
-		o.Candidates = append(o.Candidates, raw)
+	} else if !o.addCandidate(l.ice.Network, raw) {
+		return
 	}
 	if l.publishable() {
 		p.dirty++
