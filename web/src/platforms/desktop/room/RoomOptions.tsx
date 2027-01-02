@@ -1,4 +1,4 @@
-import { ChannelExpiry } from '@/features/invitations/ChannelExpiry'
+import { ChannelDetails } from '@/features/invitations/ChannelDetails'
 import type { Room } from '@/core/model/room'
 import { useInvitation } from '@/features/invitations/useInvitation'
 import { Dialog } from '@/shared/ui/Dialog'
@@ -20,7 +20,7 @@ export function RoomOptions({ room, close }: { room: Room; close: () => void }) 
               <input aria-label="当前邀请码" value={room.Code} readOnly onFocus={(e) => e.target.select()} />
             </label>
           )}
-          <ChannelExpiry room={room} />
+          <ChannelDetails room={room} />
           {error && (
             <p className="warning" role="alert">
               {error}
@@ -30,7 +30,7 @@ export function RoomOptions({ room, close }: { room: Room; close: () => void }) 
         <footer>
           {room.Code && (
             <button type="button" disabled={busy} onClick={() => void stop()}>
-              关闭邀请通道
+              暂停本机值守
             </button>
           )}
           <button type="button" onClick={close}>

@@ -68,6 +68,7 @@ func (o offer) advances(prev offer) bool {
 }
 
 type hello struct {
+	Entry     entryRole
 	Name, MAC string
 	Networks  transports
 	RelayKey  []byte

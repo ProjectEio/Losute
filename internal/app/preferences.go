@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"losute/internal/app/settings"
+	"losute/internal/desktop"
 	"losute/internal/direct"
 )
 
@@ -27,8 +28,8 @@ func (a *app) saveSettings(r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if err := storeJSON(a.configFile, p); err != nil {
-		return errors.New("无法保存本地设置")
+	if err := a.persistPreferences(p, desktop.SetAutoStart); err != nil {
+		return err
 	}
 	changed := p.ProfileChanged(a.prefs)
 	avatar := a.avatar
@@ -45,5 +46,24 @@ func (a *app) saveSettings(r *http.Request) error {
 	a.avatar = avatar
 	a.prefs, a.settingsWarning = p, ""
 	a.mu.Unlock()
+	return nil
+}
+
+func (a *app) persistPreferences(next settings.Preferences, setStartup func(bool) error) error {
+	changed := next.AutoStart != a.prefs.AutoStart
+	if changed {
+		if a.mobile != nil {
+			return errors.New("仅 Windows 支持开机自启")
+		}
+		if setStartup(next.AutoStart) != nil {
+			return errors.New("无法更改开机自启，请检查 Windows 任务计划程序")
+		}
+	}
+	if err := storeJSON(a.configFile, next); err != nil {
+		if changed && setStartup(a.prefs.AutoStart) != nil {
+			return errors.New("无法保存设置或还原启动项，请检查 Windows 任务计划程序")
+		}
+		return errors.New("无法保存本地设置")
+	}
 	return nil
 }

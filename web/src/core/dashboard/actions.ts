@@ -16,9 +16,10 @@ export function createActions(submit: Submit, setPreference: (change: Preference
     saveProfile: ({ nickname, hidden, photo }: ProfileChange, report?: Report) =>
       submit('settings', { Nickname: nickname, HideAvatar: hidden, Photo: photo }, report),
     setSystemAccess: (enabled: boolean) => setPreference({ Wintun: enabled }),
+    setAutoStart: (enabled: boolean) => setPreference({ AutoStart: enabled }),
     setAutoOpen: (enabled: boolean) => setPreference({ AutoOpen: enabled }),
-    host: (name: string, provider: InviteProvider, report?: Report, code?: string, server?: string) =>
-      submit('room', { Action: 'host', Name: name, Provider: provider, Code: code, Server: server }, report),
+    host: (name: string, provider: InviteProvider, report?: Report, server?: string) =>
+      submit('room', { Action: 'host', Name: name, Provider: provider, Server: server }, report),
     join: (name: string, code: string, report?: Report) =>
       submit('room', { Action: 'join', Name: name, Code: code }, report),
     reconnect: (name?: string, report?: Report) =>

@@ -1,4 +1,4 @@
-import { ChannelExpiry } from '@/features/invitations/ChannelExpiry'
+import { ChannelDetails } from '@/features/invitations/ChannelDetails'
 import { useState } from 'react'
 import { Share2 } from 'lucide-react'
 import type { Room } from '@/core/model/room'
@@ -36,10 +36,10 @@ export function InvitationSheet({
         </dl>
       )}
       {room.Code && <ReadyInvitation room={room} report={report} />}
-      <ChannelExpiry room={room} />
+      <ChannelDetails room={room} />
       {room.Code && (
         <button className="mStopInvite" disabled={busy} onClick={() => ask(true)}>
-          关闭邀请通道
+          暂停本机值守
         </button>
       )}
       <StatusLine message={error || room.InviteError} />
@@ -50,7 +50,7 @@ export function InvitationSheet({
         </button>
       </footer>
       {confirmStop && (
-        <Confirm title="关闭邀请通道？" label="关闭通道" close={() => ask(false)} accept={stop} />
+        <Confirm title="暂停本机值守？" label="暂停值守" close={() => ask(false)} accept={stop} />
       )}
     </Dialog>
   )

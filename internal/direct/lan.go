@@ -36,7 +36,7 @@ type switchboard struct {
 	outgoing, incoming, forwarding stormGuard
 }
 
-// The hardware address never leaves the host. A private per-process seed
+// The hardware address never leaves the host. A private local seed
 // yields a locally administered unicast address for this invitation only.
 func roomMAC(key string, identity [32]byte) string {
 	mac := sha256.Sum256(append([]byte("losute/mac/"+key), identity[:]...))
@@ -52,7 +52,7 @@ func (s *Session) start() error {
 		Broadcast: s.lan.addr(255),
 	}
 	s.startDiscovery()
-	if err := s.refresh(allowBootstrap); err != nil {
+	if err := s.bootstrap(); err != nil {
 		return err
 	}
 	if s.opts.Access == "" {

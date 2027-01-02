@@ -30,6 +30,7 @@ func (a *app) roomAction(r *http.Request) error {
 	if err := decoder.Decode(&req); err != nil {
 		return errors.New("无效的组网参数，请刷新后再试")
 	}
+	a.interruptRecovery(req.Action)
 	a.actions.Lock()
 	defer a.actions.Unlock()
 	if a.ctx.Err() != nil {
@@ -45,6 +46,9 @@ func (a *app) roomAction(r *http.Request) error {
 			return a.reconnect(req.Name)
 		case "forget":
 			return a.forgetRecent()
+		case "leave":
+			a.deactivateRecent()
+			return nil
 		default:
 			return a.enter(req)
 		}

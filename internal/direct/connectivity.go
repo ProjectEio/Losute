@@ -129,6 +129,7 @@ func (s *Session) watchNetwork() {
 		}
 		if force || !next.Equal(s.plan.Load().Snapshot) {
 			s.startMeasurements(s.installNetwork(next))
+			s.entryRetry.send()
 			s.wake.send()
 		}
 	}

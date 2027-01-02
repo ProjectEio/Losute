@@ -78,13 +78,14 @@ export type Room = {
   ID: string
   Name: string
   Code: string
-  InviteExpiresAt?: number
+  ServingInvite: boolean
   Provider: InviteProvider
   Warning: string
   InviteError: string
   PublicSignal:
     | ''
     | 'opening'
+    | 'retrying'
     | 'checking'
     | 'ready'
     | 'dns'

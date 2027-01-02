@@ -13,6 +13,8 @@ type app struct {
 	updates                     *update.Client
 	mobile                      *Mobile
 	cancelRoom                  context.CancelFunc
+	resume                      *recovery
+	recoveryError               string
 	windowsName                 string
 	windowsAvatar               []byte
 	windowsAvatarOnce           sync.Once

@@ -12,11 +12,7 @@ import { LobbyHeader } from './LobbyHeader'
 export function Lobby() {
   const { state } = useControls()
   const lobby = useLobby()
-  const { busy, joining, join, code, fill, submit, submitting, error, report, inviteField } = lobby
-  const failed = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (error) failed.current?.scrollIntoView({ block: 'nearest' })
-  }, [error])
+  const { busy, joining, join, code, fill, submit, submitting, report, inviteField } = lobby
   return (
     <div className="mLobby">
       <LobbyHeader />
@@ -58,17 +54,9 @@ export function Lobby() {
             <span>接入模式</span>
             <ModePicker />
           </div>
-          {joining && code.trim().startsWith('L2.') && (
-            <button type="button" disabled={busy} onClick={lobby.reopen}>
-              用此令牌重建房间
-            </button>
-          )}
+          {joining && code.trim().startsWith('L2.') && <small>若房间无人在线，将用原令牌恢复房间。</small>}
         </fieldset>
-        {error && (
-          <div ref={failed}>
-            <StatusLine message={error} clear={() => report('')} />
-          </div>
-        )}
+        <EntryError lobby={lobby} />
         <button className="primary mConnect" disabled={busy}>
           {submitting ? <Busy /> : <Sparkles />}
           {submitting ? '连接中…' : joining ? '加入网络' : '创建网络'}
@@ -76,6 +64,24 @@ export function Lobby() {
         </button>
       </form>
     </div>
+  )
+}
+
+function EntryError({ lobby }: { lobby: ReturnType<typeof useLobby> }) {
+  const { state } = useControls()
+  const { error, report } = lobby
+  const failed = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (error) failed.current?.scrollIntoView({ block: 'nearest' })
+  }, [error])
+  return (
+    <>
+      {(error || state.RecoveryError) && (
+        <div ref={failed}>
+          <StatusLine message={error || state.RecoveryError} clear={error ? () => report('') : undefined} />
+        </div>
+      )}
+    </>
   )
 }
 

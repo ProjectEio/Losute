@@ -10,21 +10,22 @@ export function Lobby() {
   const { state } = useControls()
   const lobby = useLobby()
   const { joining, join, name, code, fill, busy, submit, submitting, error, report, inviteField } = lobby
+  const blocked = busy || state.Recovering
   return (
     <div className="entry">
       <MeshHero name={name || state.Profile.Name} joining={joining} tunnel={state.Wintun} android={false} />
-      <RecentBanner lobby={lobby} />
+      <Startup lobby={lobby} />
       <div className="lobby">
         <div className="lobbyTabs">
-          <button disabled={busy} onClick={() => join(false)} aria-pressed={!joining}>
+          <button disabled={blocked} onClick={() => join(false)} aria-pressed={!joining}>
             创建网络
           </button>
-          <button disabled={busy} onClick={() => join(true)} aria-pressed={joining}>
+          <button disabled={blocked} onClick={() => join(true)} aria-pressed={joining}>
             加入网络
           </button>
         </div>
         <form onSubmit={submit}>
-          <fieldset disabled={busy}>
+          <fieldset disabled={blocked}>
             {!joining && lobby.servers.length > 1 && (
               <label className="row">
                 信令服务器
@@ -59,15 +60,11 @@ export function Lobby() {
               </label>
             ) : null}
             <AccessPicker />
-            {joining && code.trim().startsWith('L2.') && (
-              <button type="button" disabled={busy} onClick={lobby.reopen}>
-                用此令牌重建房间
-              </button>
-            )}
+            {joining && code.trim().startsWith('L2.') && <small>若房间无人在线，将用原令牌恢复房间。</small>}
           </fieldset>
           <StatusLine message={error} clear={() => report('')} />
           <footer>
-            <button className="primary" disabled={busy}>
+            <button className="primary" disabled={blocked}>
               <Sparkles />
               {submitting ? '连接中…' : joining ? '加入' : '创建'}
               <ArrowRight />
@@ -76,6 +73,28 @@ export function Lobby() {
         </form>
       </div>
     </div>
+  )
+}
+
+function Startup({ lobby }: { lobby: ReturnType<typeof useLobby> }) {
+  const { state, actions, busy } = useControls()
+  return (
+    <>
+      {state.Recovering ? (
+        <div className="recentBanner">
+          <div className="resumeMessage" role="status">
+            <b>正在返回 {state.Recent?.Subnet}</b>
+            <small>{state.RecoveryError ? state.RecoveryError + '，稍后重试' : '正在连接上次的房间'}</small>
+          </div>
+          <button type="button" disabled={busy} onClick={() => void actions.leave()}>
+            取消恢复
+          </button>
+        </div>
+      ) : (
+        <RecentBanner lobby={lobby} />
+      )}
+      {state.RecoveryError && !state.Recovering && <StatusLine message={state.RecoveryError} />}
+    </>
   )
 }
 

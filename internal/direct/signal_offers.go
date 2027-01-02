@@ -9,9 +9,9 @@ import (
 	"losute/pkg/route"
 )
 
-// Peer revision 5 identifies independently authenticated channels per transport.
+// Revision 6 carries invitation duty inside the encrypted member card.
 // Signaling servers forward opaque profiles and do not negotiate it.
-const peerRevision byte = 5
+const peerRevision byte = 6
 
 func encodeHello(h hello) []byte {
 	w := make(wire.Encoder, 0, 16+len(h.Name)+len(h.MAC)+len(h.RelayKey))
@@ -19,7 +19,7 @@ func encodeHello(h hello) []byte {
 	w.Text(h.MAC)
 	w = append(w, byte(h.Networks))
 	w.Blob(h.RelayKey)
-	return append(w, peerRevision)
+	return append(w, peerRevision, h.Entry.State, h.Entry.Next)
 }
 
 func decodeHello(raw []byte) (hello, bool) {
@@ -29,7 +29,11 @@ func decodeHello(raw []byte) (hello, bool) {
 	h.MAC = r.Text(32)
 	h.Networks = transports(r.Byte())
 	h.RelayKey = r.Blob(64)
-	if r.Byte() != peerRevision || !r.Done() {
+	if r.Byte() != peerRevision {
+		return hello{}, false
+	}
+	h.Entry = entryRole{State: r.Byte(), Next: r.Byte()}
+	if !r.Done() || h.Entry.State > serving || h.Entry.Next > maxMembers || h.Entry.Next != 0 && h.Entry.State != serving {
 		return hello{}, false
 	}
 	return h, true

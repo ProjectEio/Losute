@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ProjectEio/LosuteServer/channel"
 	"github.com/pion/ice/v4"
 
 	"losute/internal/direct/directory"
@@ -50,7 +51,11 @@ type Session struct {
 	inviteCtx                 context.Context
 	publicSignal, inviteError string
 	signalHTTP                int
-	inviteExpires             time.Time
+	pendingHost               *channel.Host
+	vacant                    bool
+	entry                     entryRole
+	entryChange               notice
+	entryRetry                notice
 	peers                     map[string]*peer
 	messages                  []Message
 	warning                   string
@@ -79,7 +84,11 @@ func newSession(parent context.Context, o Options) (*Session, error) {
 	if len(o.Networks) == 0 {
 		o.Networks = []ice.NetworkType{ice.NetworkTypeUDP6, ice.NetworkTypeUDP4, ice.NetworkTypeTCP6, ice.NetworkTypeTCP4}
 	}
-	s := &Session{profileRevision: 1, opts: o, peers: map[string]*peer{}, wake: make(notice, 1), punchSem: make(chan struct{}, punchConcurrency)}
+	s := &Session{
+		profileRevision: 1, opts: o, peers: map[string]*peer{},
+		wake: make(notice, 1), entryChange: make(notice, 1), entryRetry: make(notice, 1),
+		punchSem: make(chan struct{}, punchConcurrency),
+	}
 	if err := s.configureNetwork(o); err != nil {
 		return nil, err
 	}
@@ -106,17 +115,20 @@ func Host(ctx context.Context, o Options, provider tunnel.Provider) (*Session, e
 	if publish && o.LoopbackOnly {
 		return nil, errors.New("本机测试模式不开放公网邀请")
 	}
+	if publish && o.Reopen != "" {
+		i, err := ParseInvitation(o.Reopen, false, o.Servers...)
+		if err != nil {
+			return nil, err
+		}
+		return i.Join(ctx, o)
+	}
 	s, err := newSession(ctx, o)
 	if err != nil {
 		return nil, err
 	}
-	if publish && o.Reopen != "" {
-		s.invite, err = ParseInvitation(o.Reopen, false, o.Servers...)
-	} else {
-		s.invite, err = newInvitation(o.Access == System && o.OpenDevice == nil)
-		if publish && len(o.Servers) > 0 {
-			s.invite.server = o.Servers[0]
-		}
+	s.invite, err = newInvitation(o.Access == System && o.OpenDevice == nil)
+	if publish && len(o.Servers) > 0 {
+		s.invite.server = o.Servers[0]
 	}
 	if err != nil {
 		s.Close()
@@ -124,10 +136,7 @@ func Host(ctx context.Context, o Options, provider tunnel.Provider) (*Session, e
 	}
 	s.book = directory.New(s.id, s.wake)
 	s.invite.provider = provider
-	// A busy or unreachable server must not take down the network.
-	if publish {
-		s.publicSignal = "opening"
-	} else {
+	if !publish {
 		err = s.openDirectory(provider)
 	}
 	if err == nil {
@@ -137,19 +146,17 @@ func Host(ctx context.Context, o Options, provider tunnel.Provider) (*Session, e
 		s.Close()
 		return nil, err
 	}
-	if publish {
-		s.inviteMu.Lock()
-		s.workers.Go(func() {
-			defer s.inviteMu.Unlock()
-			if err := s.openDirectory(provider); err != nil {
-				s.mu.Lock()
-				s.publicSignal, s.inviteError = "", err.Error()
-				s.mu.Unlock()
-			}
-		})
+	s.runSession()
+	return s, nil
+}
+
+func (s *Session) runSession() {
+	if s.invite.provider.Public() {
+		if err := s.openChannel(); err != nil {
+			s.inviteError = err.Error()
+		}
 	}
 	s.workers.Go(s.run)
-	return s, nil
 }
 
 func (i Invitation) Join(ctx context.Context, o Options) (*Session, error) {
@@ -165,7 +172,7 @@ func (i Invitation) Join(ctx context.Context, o Options) (*Session, error) {
 		s.Close()
 		return nil, err
 	}
-	s.workers.Go(s.run)
+	s.runSession()
 	return s, nil
 }
 
@@ -175,4 +182,7 @@ func (s *Session) Close() {
 	s.inviteMu.Lock()
 	defer s.inviteMu.Unlock()
 	s.workers.Wait()
+	if s.pendingHost != nil {
+		s.pendingHost.Close()
+	}
 }

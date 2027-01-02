@@ -60,6 +60,9 @@ export async function open(t, room = null, options = {}) {
     Android: android,
     Wintun: false,
     AutoOpen: false,
+    AutoStart: false,
+    Recovering: false,
+    RecoveryError: '',
     Profile: { Name: 'Android', WindowsName: 'Android', Version: 1, Custom: false, Hidden: false },
     SettingsWarning: '',
     Room: room,
@@ -94,6 +97,7 @@ export async function open(t, room = null, options = {}) {
       if ('Nickname' in body) state.Profile.Name = body.Nickname || state.Profile.WindowsName
       if ('HideAvatar' in body) state.Profile.Hidden = body.HideAvatar
       if ('Wintun' in body) state.Wintun = body.Wintun
+      if ('AutoStart' in body) state.AutoStart = body.AutoStart
       if ('AutoOpen' in body) state.AutoOpen = body.AutoOpen
       return route.fulfill({ status: 204 })
     }

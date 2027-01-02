@@ -14,6 +14,17 @@ import (
 func (a *app) leave() {
 	room := a.room
 	a.deactivateRecent()
+	a.releaseRoom(room)
+}
+
+// Shutting down Losute keeps the active record for the next launch.
+func (a *app) closeRoom() {
+	room := a.room
+	a.publishRoom(nil, a.recent)
+	a.releaseRoom(room)
+}
+
+func (a *app) releaseRoom(room *direct.Session) {
 	if room != nil {
 		room.Close()
 		if a.mobile != nil {
@@ -23,12 +34,16 @@ func (a *app) leave() {
 }
 
 func (a *app) enter(req roomRequest) error {
+	return a.enterContext(a.ctx, req)
+}
+
+func (a *app) enterContext(parent context.Context, req roomRequest) error {
 	if req.Action != "host" && req.Action != "join" {
 		return errors.New("请先创建或加入网络")
 	}
 	opts := roomOptions(a.prefs)
 	opts.Name = req.Name
-	opts.Identity = a.identity
+	opts.Identity = a.roomIdentity(req.Code)
 	if err := a.inviteOptions(req, &opts); err != nil {
 		return err
 	}
@@ -46,7 +61,7 @@ func (a *app) enter(req roomRequest) error {
 			return err
 		}
 	}
-	ctx, cancel := context.WithCancel(a.ctx)
+	ctx, cancel := context.WithCancel(parent)
 	a.mu.Lock()
 	a.cancelRoom = cancel
 	a.mu.Unlock()
@@ -74,7 +89,13 @@ func (a *app) enter(req roomRequest) error {
 	if err != nil {
 		return err
 	}
-	a.publishRoom(room, req.savedSession(room))
+	if err := ctx.Err(); err != nil {
+		room.Close()
+		return err
+	}
+	saved := req.savedSession(room)
+	saved.Identity = opts.Identity
+	a.publishRoom(room, saved)
 	joined = true
 	return nil
 }
@@ -97,4 +118,11 @@ func (req roomRequest) savedSession(room *direct.Session) *savedSession {
 		rec.Code = strings.TrimSpace(req.Code)
 	}
 	return &rec
+}
+
+func (a *app) roomIdentity(code string) [32]byte {
+	if saved := a.recent; saved != nil && saved.Code != "" && saved.Code == strings.TrimSpace(code) && saved.Identity != [32]byte{} {
+		return saved.Identity
+	}
+	return a.identity
 }

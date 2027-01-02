@@ -48,7 +48,8 @@ func Run() error {
 		return err
 	}
 	d.CheckUpdates()
-	err = desktop.Run(d.a.ctx, d.base, d.key, d.autoOpen)
+	silent := len(os.Args) == 2 && os.Args[1] == "--autostart"
+	err = desktop.Run(d.a.ctx, d.base, d.key, d.autoOpen && !silent)
 	d.a.quit()
 	return errors.Join(err, d.Wait())
 }
@@ -75,6 +76,7 @@ func (d *Dashboard) URL() string { return d.base + "/#room?" + d.key }
 func (d *Dashboard) Wait() error { <-d.stopped; return d.err }
 func (d *Dashboard) Disconnect() {
 	a := d.a
+	a.interruptRecovery("leave")
 	a.mu.Lock()
 	if a.cancelRoom != nil {
 		a.cancelRoom()
@@ -114,12 +116,15 @@ func Start(parent context.Context, dir, displayName string, mobile *Mobile) (*Da
 	rand.Read(a.identity[:])
 	d := &Dashboard{a: a, base: "http://" + ln.Addr().String(), key: rand.Text(), autoOpen: prefs.AutoOpen, stopped: make(chan struct{})}
 	server := &http.Server{Handler: a.handler(d.key), ReadTimeout: 6 * time.Second, WriteTimeout: 3 * time.Minute, IdleTimeout: 30 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+	a.resumeOnStart()
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(ln); cancel() }()
 	go func() {
 		defer close(d.stopped)
 		<-ctx.Done()
-		d.Disconnect()
+		a.actions.Lock()
+		a.closeRoom()
+		a.actions.Unlock()
 		shutdown, done := context.WithTimeout(context.Background(), 3*time.Second)
 		defer done()
 		if server.Shutdown(shutdown) != nil {

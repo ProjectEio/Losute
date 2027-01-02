@@ -86,7 +86,7 @@ func (s *Session) snapshot() (publication, []outgoingLetter) {
 	h := &pub.desc
 	h.RelayKey = s.private.PublicKey().Bytes()
 	h.Name, h.MAC = s.opts.Name, s.lan.view.MAC
-	h.Networks = s.networks
+	h.Networks, h.Entry = s.networks, s.entry
 	pub.Want = s.lan.preferred()
 	return pub, letters
 }
