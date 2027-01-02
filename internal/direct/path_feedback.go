@@ -161,6 +161,9 @@ func (l *livePath) feedback(data []byte) error {
 	l.lastReport = seq
 	feedback := wire.DecodeReport(data[9:])
 	now := time.Now()
+	if l.path.busy.Swap(false) {
+		l.controller.NoteBusy()
+	}
 	sample := l.controller.Feedback(now, l.beats.Sample, feedback, feedback.RelayCap)
 	if calibrated := l.controller.CalibratedMinRTT(); calibrated > l.beats.Sample.MinRTT {
 		l.beats.RefreshMinRTT(calibrated)

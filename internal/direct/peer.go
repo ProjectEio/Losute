@@ -49,6 +49,7 @@ type peer struct {
 
 type path struct {
 	mtuEpoch      atomic.Uint64
+	busy          atomic.Bool
 	probeNet      *probeNet
 	stopSetup     context.CancelFunc
 	plan          *network.Plan

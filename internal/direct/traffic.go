@@ -107,6 +107,11 @@ func (s *Session) sendDirect(p *peer, data []byte, forwarding bool) error {
 	packets, err := p.pacer.ScheduleInto(&s.batch, plan, now, p.seq, data, p.freeSlots)
 	if err != nil {
 		p.Dropped++
+		if errors.Is(err, route.ErrBusy) {
+			if lp := p.paths[plan.Primary]; lp != nil {
+				lp.busy.Store(true)
+			}
+		}
 		return err
 	}
 	if plan.Flow != 0 && !p.parallel {
