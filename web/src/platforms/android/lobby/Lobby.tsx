@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react'
-import { ArrowRight, RotateCcw, Sparkles, X } from 'lucide-react'
+import { ArrowRight, Sparkles } from 'lucide-react'
 import { useControls } from '@/core/dashboard/controls'
 import { MeshHero } from '@/features/lobby/MeshHero'
+import { RecentBanner, RecoveryHint, ServerPicker } from '@/features/lobby/LobbyControls'
 import { useLobby } from '@/features/lobby/useLobby'
 import { StatusLine } from '@/shared/ui/StatusLine'
 import { Busy } from '../ui/Title'
@@ -18,7 +19,7 @@ export function Lobby() {
       <LobbyHeader />
       <MeshHero name={state.Profile.Name} joining={joining} tunnel={state.Wintun} android />
 
-      <RecentBanner lobby={lobby} />
+      <RecentBanner lobby={lobby} variant="android" recoveringContent={<Busy />} />
 
       <div className="mJoinTabs" role="group" aria-label="组网方式">
         {['创建网络', '加入网络'].map((title, i) => (
@@ -36,25 +37,14 @@ export function Lobby() {
 
       <form className="mLobbyForm" noValidate onSubmit={submit}>
         <fieldset disabled={busy}>
-          {!joining && lobby.servers.length > 1 && (
-            <label className="mFormRow">
-              信令服务器
-              <select value={lobby.server} onChange={(e) => lobby.choose(e.target.value)}>
-                {lobby.servers.map((id) => (
-                  <option key={id} value={id}>
-                    {id}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+          <ServerPicker lobby={lobby} className="mFormRow" />
 
           {joining && <InviteField code={code} input={inviteField} change={fill} report={report} />}
           <div className="mFormRow">
             <span>接入模式</span>
             <ModePicker />
           </div>
-          {joining && code.trim().startsWith('L2.') && <small>若房间无人在线，将用原令牌恢复房间。</small>}
+          <RecoveryHint joining={joining} code={code} />
         </fieldset>
         <EntryError lobby={lobby} />
         <button className="primary mConnect" disabled={busy}>
@@ -82,39 +72,5 @@ function EntryError({ lobby }: { lobby: ReturnType<typeof useLobby> }) {
         </div>
       )}
     </>
-  )
-}
-
-function RecentBanner({ lobby }: { lobby: ReturnType<typeof useLobby> }) {
-  const { summary, recovering, quickReconnect, forgetRecent, busy } = lobby
-  if (!summary) return null
-  return (
-    <div className="mRecent">
-      <button
-        type="button"
-        className="mRecentMain"
-        aria-label="重连"
-        disabled={busy}
-        onClick={quickReconnect}
-      >
-        <span className="mRecentPill">{recovering ? <Busy /> : summary.title}</span>
-        <span className="mRecentInfo">
-          <b>{summary.detail}</b>
-        </span>
-        <span className="mRecentTag">
-          <RotateCcw />
-          重连
-        </span>
-      </button>
-      <button
-        type="button"
-        className="icon mDismissRecent"
-        aria-label="清除上次会话"
-        disabled={busy}
-        onClick={forgetRecent}
-      >
-        <X />
-      </button>
-    </div>
   )
 }

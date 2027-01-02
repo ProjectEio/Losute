@@ -1,7 +1,8 @@
-import { ArrowRight, KeyRound, RotateCcw, Sparkles, X } from 'lucide-react'
+import { ArrowRight, KeyRound, Sparkles } from 'lucide-react'
 import { useControls } from '@/core/dashboard/controls'
 import { Avatar } from '@/features/profile/Avatar'
 import { MeshHero } from '@/features/lobby/MeshHero'
+import { RecentBanner, RecoveryHint, ServerPicker } from '@/features/lobby/LobbyControls'
 import { useLobby } from '@/features/lobby/useLobby'
 import { StatusLine } from '@/shared/ui/StatusLine'
 import { AccessPicker } from '../settings/AccessPicker'
@@ -26,18 +27,7 @@ export function Lobby() {
         </div>
         <form onSubmit={submit}>
           <fieldset disabled={blocked}>
-            {!joining && lobby.servers.length > 1 && (
-              <label className="row">
-                信令服务器
-                <select value={lobby.server} onChange={(e) => lobby.choose(e.target.value)}>
-                  {lobby.servers.map((id) => (
-                    <option key={id} value={id}>
-                      {id}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+            <ServerPicker lobby={lobby} className="row" />
 
             <NicknameField lobby={lobby} />
             {joining ? (
@@ -60,7 +50,7 @@ export function Lobby() {
               </label>
             ) : null}
             <AccessPicker />
-            {joining && code.trim().startsWith('L2.') && <small>若房间无人在线，将用原令牌恢复房间。</small>}
+            <RecoveryHint joining={joining} code={code} />
           </fieldset>
           <StatusLine message={error} clear={() => report('')} />
           <footer>
@@ -124,33 +114,6 @@ function NicknameField({ lobby }: { lobby: ReturnType<typeof useLobby> }) {
         required
         maxLength={24}
       />
-    </div>
-  )
-}
-
-function RecentBanner({ lobby }: { lobby: ReturnType<typeof useLobby> }) {
-  const { summary, recovering, quickReconnect, forgetRecent, busy } = lobby
-  if (!summary) return null
-  return (
-    <div className="recentBanner">
-      <button type="button" className="recentMain" aria-label="重连" disabled={busy} onClick={quickReconnect}>
-        <span className="recentPill">{recovering ? '恢复中' : summary.title}</span>
-        <span className="recentDetail">{summary.detail}</span>
-        <span className="recentTag">
-          <RotateCcw />
-          重连
-        </span>
-      </button>
-      <button
-        type="button"
-        className="icon recentDismiss"
-        title="清除上次会话"
-        aria-label="清除上次会话"
-        disabled={busy}
-        onClick={forgetRecent}
-      >
-        <X />
-      </button>
     </div>
   )
 }

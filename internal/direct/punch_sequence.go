@@ -88,20 +88,15 @@ type sendOp struct {
 }
 
 func sequenceOps(remote traversal.Offer, ascending bool, sockets int) []sendOp {
-	var ops []sendOp
+	count, sockCount := punchSeqDiagB, 1
 	if ascending {
-		targets := seqDiagonalTargets(remote.Port, int(remote.Delta), true, punchSeqDiagA)
-		ops = make([]sendOp, 0, len(targets)*sockets)
-		for sockIdx := range sockets {
-			for _, port := range targets {
-				ops = append(ops, sendOp{sock: sockIdx, port: port})
-			}
-		}
-	} else {
-		targets := seqDiagonalTargets(remote.Port, int(remote.Delta), false, punchSeqDiagB)
-		ops = make([]sendOp, 0, len(targets))
+		count, sockCount = punchSeqDiagA, sockets
+	}
+	targets := seqDiagonalTargets(remote.Port, int(remote.Delta), ascending, count)
+	ops := make([]sendOp, 0, len(targets)*sockCount)
+	for sock := range sockCount {
 		for _, port := range targets {
-			ops = append(ops, sendOp{sock: 0, port: port})
+			ops = append(ops, sendOp{sock: sock, port: port})
 		}
 	}
 	return ops
