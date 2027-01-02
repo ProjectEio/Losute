@@ -1,6 +1,9 @@
 package fec
 
-import "encoding/binary"
+import (
+	"encoding/binary"
+	"slices"
+)
 
 const (
 	// MaxWindowSpan is the maximum number of consecutive source packets
@@ -8,17 +11,15 @@ const (
 	MaxWindowSpan = 32
 	winRingSize   = 64
 	winRingMask   = winRingSize - 1
-	maxActiveEqs  = 32
+	maxActiveEqs  = MaxWindowSpan
+	MaxRepairID   = 255 - MaxWindowSpan
 )
 
-// WindowCoeff returns the deterministic, guaranteed non-zero GF(2^8) Cauchy
-// coefficient for (repairID, seq). For any sliding window of span <= 32
-// consecutive sequences and distinct repairIDs in [1..223], every square
-// submatrix is invertible (MDS), guaranteeing recovery of any r lost packets
-// (including consecutive Gilbert-Elliott bursts) from any r repair frames.
+// WindowCoeff uses disjoint Cauchy row and column indices. The MDS
+// property holds for distinct repairs covering the same lost symbols.
 func WindowCoeff(repairID byte, seq uint64) byte {
 	y := byte(seq & (MaxWindowSpan - 1))
-	x := byte(MaxWindowSpan + (int(repairID-1) % (255 - MaxWindowSpan)))
+	x := byte(MaxWindowSpan + (int(repairID-1) % MaxRepairID))
 	return gfInv(x ^ y)
 }
 
@@ -37,17 +38,16 @@ func EncodeWindowRepair(repairID byte, seqs []uint64, packets [][]byte) []byte {
 		}
 	}
 	out := make([]byte, 2+maxLen)
-	var lenBuf [2]byte
 	for i, p := range packets {
-		c := WindowCoeff(repairID, seqs[i])
-		binary.BigEndian.PutUint16(lenBuf[:], uint16(len(p)))
-		out[0] ^= gfMul(lenBuf[0], c)
-		out[1] ^= gfMul(lenBuf[1], c)
-		if len(p) > 0 {
-			gfAddMulSlice(out[2:2+len(p)], p, c)
-		}
+		addSource(out, p, WindowCoeff(repairID, seqs[i]))
 	}
 	return out
+}
+
+func addSource(dst, src []byte, c byte) {
+	dst[0] ^= gfMul(byte(len(src)>>8), c)
+	dst[1] ^= gfMul(byte(len(src)), c)
+	gfAddMulSlice(dst[2:2+len(src)], src, c)
 }
 
 type winSource struct {
@@ -64,295 +64,148 @@ type winEq struct {
 // WindowDecoder recovers single and multi-packet burst erasures from
 // systematic cross-packet GF(2^8) Cauchy sliding-window repair frames.
 type WindowDecoder struct {
-	known   [winRingSize]winSource
-	maxSeq  uint64
-	eqs     []winEq
-	Scratch []byte
+	known  [winRingSize]winSource
+	maxSeq uint64
+	eqs    [maxActiveEqs]winEq
+	rows   [maxActiveEqs][]byte
+	count  int
 }
 
-func (d *WindowDecoder) getKnown(seq uint64) ([]byte, bool) {
-	s := &d.known[seq&winRingMask]
-	if s.seq != seq || seq == 0 {
-		return nil, false
-	}
-	return s.data, true
+func (d *WindowDecoder) first() uint64 {
+	return max(d.maxSeq, winRingSize) - winRingSize + 1
 }
 
-// ObserveSource records an intact or recovered source packet into the sliding
-// ring, reusing slot backing buffers to keep steady-state allocations near zero.
+func (d *WindowDecoder) knownAt(seq uint64) bool {
+	return d.known[seq&winRingMask].seq == seq
+}
+
+// A late packet outside the ring must not evict a newer source at the same index.
 func (d *WindowDecoder) ObserveSource(seq uint64, payload []byte) {
-	if seq == 0 {
+	if seq < d.first() || d.knownAt(seq) {
 		return
 	}
-	if seq > d.maxSeq {
-		d.maxSeq = seq
-	}
+	d.maxSeq = max(d.maxSeq, seq)
 	slot := &d.known[seq&winRingMask]
 	slot.seq = seq
-	if cap(slot.data) < len(payload) {
-		slot.data = make([]byte, len(payload))
-	} else {
-		slot.data = slot.data[:len(payload)]
-	}
-	copy(slot.data, payload)
+	slot.data = append(slot.data[:0], payload...)
 }
 
-// ObserveRepair ingests a GF(2^8) repair frame covering [lo..hi] and invokes
-// emit for every newly recovered missing source packet (including multi-packet
-// burst recoveries via Gaussian elimination and cascading peeling).
-func (d *WindowDecoder) ObserveRepair(repairID byte, lo, hi uint64, body []byte, emit func(seq uint64, payload []byte)) int {
-	if lo == 0 || hi < lo || hi-lo+1 > MaxWindowSpan || len(body) < 2 {
+// ObserveRepair stores one independent equation. The callback borrows the
+// recovered bytes until it returns.
+func (d *WindowDecoder) ObserveRepair(id byte, lo, hi uint64, body []byte, emit func(uint64, []byte)) int {
+	if id == 0 || id > MaxRepairID || lo < d.first() || hi < lo || hi-lo >= MaxWindowSpan || len(body) <= 2 {
 		return 0
 	}
-	if hi > d.maxSeq {
-		d.maxSeq = hi
+	d.maxSeq = max(d.maxSeq, hi)
+	for _, eq := range d.eqs[:d.count] {
+		if eq.repairID == id && eq.lo == lo && eq.hi == hi {
+			return 0
+		}
 	}
-	cp := make([]byte, len(body))
-	copy(cp, body)
-	d.eqs = append(d.eqs, winEq{lo: lo, hi: hi, repairID: repairID, body: cp})
-	if len(d.eqs) > maxActiveEqs {
-		d.eqs = d.eqs[len(d.eqs)-maxActiveEqs:]
+	if d.count == len(d.eqs) {
+		old := d.eqs[0]
+		d.count--
+		copy(d.eqs[:], d.eqs[1:])
+		d.eqs[d.count] = old
 	}
+	eq := &d.eqs[d.count]
+	*eq = winEq{lo: lo, hi: hi, repairID: id, body: append(eq.body[:0], body...)}
+	d.count++
 	return d.Solve(emit)
 }
 
-// Solve attempts to resolve pending repair equations against newly arrived or
-// recovered source packets.
-func (d *WindowDecoder) Solve(emit func(seq uint64, payload []byte)) int {
-	if len(d.eqs) == 0 {
-		return 0
+func (d *WindowDecoder) pending(eq *winEq) bool {
+	if eq.lo < d.first() {
+		return false
 	}
-	recovered := 0
-	for {
-		progress := false
-		keep := d.eqs[:0]
-		for _, eq := range d.eqs {
-			if d.maxSeq > winRingSize-8 && eq.lo < d.maxSeq-(winRingSize-8) {
-				continue
-			}
-			var miss [MaxWindowSpan]uint64
-			nMiss := 0
-			for seq := eq.lo; seq <= eq.hi; seq++ {
-				if _, ok := d.getKnown(seq); !ok {
-					miss[nMiss] = seq
-					nMiss++
-				}
-			}
-			if nMiss == 0 {
-				continue
-			}
-			if nMiss == 1 {
-				if payload, ok := d.recoverSingle(eq, miss[0]); ok {
-					d.ObserveSource(miss[0], payload)
-					if emit != nil {
-						emit(miss[0], payload)
-					}
-					recovered++
-					progress = true
-					continue
-				}
-				continue
-			}
-			keep = append(keep, eq)
+	missing := false
+	for offset := range eq.hi - eq.lo + 1 {
+		seq := eq.lo + offset
+		if !d.knownAt(seq) {
+			missing = true
+		} else if len(d.known[seq&winRingMask].data)+2 > len(eq.body) {
+			return false
 		}
-		d.eqs = keep
-		if progress {
-			continue
-		}
-		// Multi-packet burst recovery: Cauchy GF(2^8) Gauss-Jordan elimination.
-		if n := d.solveBurst(emit); n > 0 {
-			recovered += n
-			continue
-		}
-		break
 	}
-	return recovered
+	return missing
 }
 
-func (d *WindowDecoder) recoverSingle(eq winEq, missingSeq uint64) ([]byte, bool) {
-	buf := make([]byte, len(eq.body))
-	copy(buf, eq.body)
-	var lenBuf [2]byte
-	for seq := eq.lo; seq <= eq.hi; seq++ {
-		if seq == missingSeq {
-			continue
+// Retain the backing buffers of retired equations for the next window.
+func (d *WindowDecoder) compact() int {
+	keep, width := 0, 0
+	for i := range d.count {
+		if d.pending(&d.eqs[i]) {
+			width = max(width, len(d.eqs[i].body))
+			d.eqs[keep], d.eqs[i] = d.eqs[i], d.eqs[keep]
+			keep++
 		}
-		src, ok := d.getKnown(seq)
-		if !ok {
-			return nil, false
-		}
+	}
+	d.count = keep
+	return width
+}
+
+// Each possible missing sequence in the live ring has exactly one column.
+// Shorter equations implicitly pad the protected payload with zero bytes.
+func (d *WindowDecoder) buildRow(i, width int) {
+	eq := &d.eqs[i]
+	n := winRingSize + width
+	row := slices.Grow(d.rows[i][:0], n)[:n]
+	d.rows[i] = row
+	clear(row)
+	body := row[winRingSize:]
+	copy(body, eq.body)
+	for offset := range eq.hi - eq.lo + 1 {
+		seq := eq.lo + offset
 		c := WindowCoeff(eq.repairID, seq)
-		binary.BigEndian.PutUint16(lenBuf[:], uint16(len(src)))
-		buf[0] ^= gfMul(lenBuf[0], c)
-		buf[1] ^= gfMul(lenBuf[1], c)
-		if len(src) > 0 && 2+len(src) <= len(buf) {
-			gfAddMulSlice(buf[2:2+len(src)], src, c)
+		if d.knownAt(seq) {
+			addSource(body, d.known[seq&winRingMask].data, c)
+		} else {
+			row[seq-d.first()] = c
 		}
 	}
-	inv := gfInv(WindowCoeff(eq.repairID, missingSeq))
-	if inv != 1 {
-		tbl := &gfMulTable[inv]
-		for i := range buf {
-			buf[i] = tbl[buf[i]]
-		}
-	}
-	origLen := int(binary.BigEndian.Uint16(buf[:2]))
-	if origLen > len(buf)-2 {
-		return nil, false
-	}
-	return buf[2 : 2+origLen], true
 }
 
-func (d *WindowDecoder) solveBurst(emit func(seq uint64, payload []byte)) int {
-	if len(d.eqs) < 2 {
+// Solve emits only uniquely determined symbols. In reduced row echelon
+// form those are exactly the pivot rows with no remaining free variables.
+func (d *WindowDecoder) Solve(emit func(uint64, []byte)) int {
+	if d.count == 0 {
 		return 0
 	}
-	// Collect up to 8 distinct unknown sequences across active equations.
-	const maxUnknowns = 8
-	var unknowns [maxUnknowns]uint64
-	uCount := 0
-	addUnknown := func(seq uint64) int {
-		for i := range uCount {
-			if unknowns[i] == seq {
-				return i
-			}
-		}
-		if uCount >= maxUnknowns {
-			return -1
-		}
-		unknowns[uCount] = seq
-		uCount++
-		return uCount - 1
+	width := d.compact()
+	for i := range d.count {
+		d.buildRow(i, width)
 	}
-
-	// Select equations whose unknowns fit inside the bounded system.
-	var selEqs []winEq
-	maxBody := 0
-	for _, eq := range d.eqs {
-		fits := true
-		prevCount := uCount
-		for seq := eq.lo; seq <= eq.hi; seq++ {
-			if _, ok := d.getKnown(seq); !ok {
-				if addUnknown(seq) < 0 {
-					fits = false
-					break
-				}
-			}
-		}
-		if !fits {
-			uCount = prevCount
-			continue
-		}
-		selEqs = append(selEqs, eq)
-		if len(eq.body) > maxBody {
-			maxBody = len(eq.body)
-		}
-	}
-	if len(selEqs) < 2 || uCount < 2 {
-		return 0
-	}
-
-	rows := len(selEqs)
-	mat := make([][]byte, rows)
-	rhs := make([][]byte, rows)
-	var lenBuf [2]byte
-	for r, eq := range selEqs {
-		row := make([]byte, uCount)
-		vec := make([]byte, maxBody)
-		copy(vec, eq.body)
-		for seq := eq.lo; seq <= eq.hi; seq++ {
-			c := WindowCoeff(eq.repairID, seq)
-			if src, ok := d.getKnown(seq); ok {
-				binary.BigEndian.PutUint16(lenBuf[:], uint16(len(src)))
-				vec[0] ^= gfMul(lenBuf[0], c)
-				vec[1] ^= gfMul(lenBuf[1], c)
-				if len(src) > 0 && 2+len(src) <= len(vec) {
-					gfAddMulSlice(vec[2:2+len(src)], src, c)
-				}
-			} else {
-				for col := range uCount {
-					if unknowns[col] == seq {
-						row[col] = c
-						break
-					}
-				}
-			}
-		}
-		mat[r], rhs[r] = row, vec
-	}
-
-	// Reduced Row Echelon Form (Gauss-Jordan) over GF(2^8).
-	pivRow := 0
-	for col := 0; col < uCount && pivRow < rows; col++ {
-		found := -1
-		for r := pivRow; r < rows; r++ {
-			if mat[r][col] != 0 {
-				found = r
-				break
-			}
-		}
-		if found < 0 {
-			continue
-		}
-		if found != pivRow {
-			mat[pivRow], mat[found] = mat[found], mat[pivRow]
-			rhs[pivRow], rhs[found] = rhs[found], rhs[pivRow]
-		}
-		if p := mat[pivRow][col]; p != 1 {
-			inv := gfInv(p)
-			tbl := &gfMulTable[inv]
-			for c := col; c < uCount; c++ {
-				mat[pivRow][c] = tbl[mat[pivRow][c]]
-			}
-			for i := range rhs[pivRow] {
-				rhs[pivRow][i] = tbl[rhs[pivRow][i]]
-			}
-		}
-		for r := range rows {
-			if r == pivRow || mat[r][col] == 0 {
-				continue
-			}
-			f := mat[r][col]
-			for c := col; c < uCount; c++ {
-				mat[r][c] ^= gfMul(f, mat[pivRow][c])
-			}
-			gfAddMulSlice(rhs[r], rhs[pivRow], f)
-		}
-		pivRow++
-	}
-
-	// Extract every isolated unknown (row with exactly one non-zero entry == 1).
+	rank := reduceRows(d.rows[:d.count], winRingSize)
 	recovered := 0
-	for r := range rows {
-		col := -1
-		single := true
-		for c := range uCount {
-			if mat[r][c] != 0 {
-				if col >= 0 {
-					single = false
-					break
-				}
-				col = c
-			}
-		}
-		if !single || col < 0 || mat[r][col] != 1 {
+	for _, row := range d.rows[:rank] {
+		col := isolated(row[:winRingSize])
+		n := int(binary.BigEndian.Uint16(row[winRingSize:]))
+		if col < 0 || n == 0 || n > width-2 {
 			continue
 		}
-		seq := unknowns[col]
-		if _, already := d.getKnown(seq); already {
-			continue
-		}
-		origLen := int(binary.BigEndian.Uint16(rhs[r][:2]))
-		if origLen > len(rhs[r])-2 {
-			continue
-		}
-		payload := make([]byte, origLen)
-		copy(payload, rhs[r][2:2+origLen])
-		d.ObserveSource(seq, payload)
+		seq := d.first() + uint64(col)
+		data := row[winRingSize+2 : winRingSize+2+n]
+		d.ObserveSource(seq, data)
 		if emit != nil {
-			emit(seq, payload)
+			emit(seq, data)
 		}
 		recovered++
 	}
+	if recovered > 0 {
+		d.compact()
+	}
 	return recovered
+}
+
+func isolated(row []byte) int {
+	col := -1
+	for i, v := range row {
+		if v != 0 {
+			if col >= 0 {
+				return -1
+			}
+			col = i
+		}
+	}
+	return col
 }

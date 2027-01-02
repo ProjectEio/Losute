@@ -1,6 +1,7 @@
 package route
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -109,7 +110,7 @@ func TestFailedOffersDoNotCreateBurstCredit(t *testing.T) {
 	for i := range 200 {
 		now = now.Add(100 * time.Microsecond)
 		_, err := s.ScheduleInto(nil, plan, now, uint64(i+2), payload, func(string) int { return 0 })
-		if err != ErrBusy {
+		if !errors.Is(err, ErrBusy) {
 			t.Fatal(err)
 		}
 	}

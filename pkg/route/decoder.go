@@ -11,11 +11,6 @@ import (
 
 const seenBits = 2048
 
-type recoveredDatagram struct {
-	seq  uint64
-	data []byte
-}
-
 // Completed packets cost one bit. Only groups awaiting additional shards
 // retain a block, and all layouts share one sequence lifetime.
 type Decoder struct {
@@ -23,7 +18,7 @@ type Decoder struct {
 	seen      [seenBits / 64]uint64
 	window    [seenBits]*block
 	winFEC    *fec.WindowDecoder
-	recovered []recoveredDatagram
+	recovered []Datagram
 }
 
 type block struct {
@@ -38,7 +33,7 @@ var blocks = sync.Pool{New: func() any { return new(block) }}
 
 type Datagram struct {
 	Data      []byte
-	Seq       uint64 // source packet sequence number (set on intact & window-recovered packets)
+	Seq       uint64
 	Recovered int
 	owner     *block
 }
@@ -51,9 +46,9 @@ func (d *Decoder) DrainRecovered() (Datagram, bool) {
 	}
 	item := d.recovered[0]
 	copy(d.recovered, d.recovered[1:])
-	d.recovered[len(d.recovered)-1] = recoveredDatagram{}
+	d.recovered[len(d.recovered)-1] = Datagram{}
 	d.recovered = d.recovered[:len(d.recovered)-1]
-	return Datagram{Data: item.data, Seq: item.seq, Recovered: 1}, true
+	return item, true
 }
 
 func (d *Decoder) recordRecovered(seq uint64, payload []byte) {
@@ -62,7 +57,9 @@ func (d *Decoder) recordRecovered(seq uint64, payload []byte) {
 	}
 	d.advance(seq)
 	d.markSeen(seq)
-	d.recovered = append(d.recovered, recoveredDatagram{seq: seq, data: slices.Clone(payload)})
+	b := blocks.Get().(*block)
+	b.buf = append(b.buf[:0], payload...)
+	d.recovered = append(d.recovered, Datagram{Data: b.buf[:len(payload):len(payload)], Seq: seq, Recovered: 1, owner: b})
 }
 
 // Release ends the caller's ownership. The data must not be used after this.
@@ -144,7 +141,7 @@ func (d *Decoder) Take(frame []byte) Datagram {
 		span := int(frame[11])
 		repairID := frame[12]
 		body := frame[header:]
-		if seq == 0 || span < 1 || span > fec.MaxWindowSpan || uint64(span) > seq || repairID == 0 || len(body) != 2+maxLen {
+		if seq == 0 || span < 1 || span > fec.MaxWindowSpan || uint64(span) > seq || repairID == 0 || repairID > fec.MaxRepairID || maxLen == 0 || len(body) != 2+maxLen {
 			return Datagram{}
 		}
 		if d.winFEC == nil {
@@ -203,7 +200,7 @@ func (d *Decoder) Take(frame []byte) Datagram {
 	}
 	d.markSeen(seq)
 	*slot = nil
-	return Datagram{Data: out, Recovered: missing, owner: b}
+	return Datagram{Data: out, Seq: seq, Recovered: missing, owner: b}
 }
 
 func (b *block) add(index int, shard []byte) ([]byte, int) {

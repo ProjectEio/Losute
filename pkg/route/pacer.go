@@ -107,34 +107,14 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	if available < minData {
 		return nil, ErrBusy
 	}
-	// Systematic cross-packet sliding-window RLC FEC (D8b): when the packet
-	// fits the path MTU intact (minData == 1), send it unsplit (zero 28%
-	// intra-packet split bloat) and emit periodic GF(2^8) repair frames.
-	useWindowFEC := p.WindowFEC && minData == 1 && !p.draining && p.Paths[0].Queue < 8 && len(data)+2 <= p.Paths[0].ShardLimit()
-	if useWindowFEC {
-		wantRepair := (p.M > 0 || p.Duplicate) && (s.admitted == 0 || s.admitted < spare*0.92)
-		winLoss, winBurst := p.Paths[0].Loss, p.Paths[0].Burst
-		winLimit := p.Paths[0].ShardLimit()
-		p.K, p.M, p.Duplicate = 1, 0, false
-		packets, err := s.commit(batch, &p, now, admission, seq, data, slots, 1)
-		if err != nil {
-			return nil, err
-		}
-		s.accepted += size
-		if p.Flow != 0 {
-			s.remember(&p, now, packets[0].Path)
-		}
-		if s.winFEC == nil {
-			s.winFEC = new(windowEncoder)
-		}
-		s.winFEC.record(seq, data)
-		if wantRepair {
-			f1, f2 := s.winFEC.nextRepair(winLoss, winBurst, winLimit)
-			if len(f1) > 0 {
-				packets = s.attachWindowRepairs(packets, &p, now, freeSlots, f1, f2)
-			}
-		}
-		return packets, nil
+	// Window repairs protect intact datagrams, so only the original
+	// needs mandatory admission. All protection shares the same ledger.
+	primary := p.Paths[0]
+	useWindow := p.WindowFEC && (p.M > 0 || p.Duplicate) && minData == 1 &&
+		!p.Brake && !p.draining && !primary.tailDrop && primary.Queue < 4 &&
+		len(data)+2 <= primary.ShardLimit()
+	if useWindow {
+		p.dropRedundancy()
 	}
 	if p.M > 0 || p.Duplicate {
 		p.K = max(p.K, protected)
@@ -152,6 +132,9 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 		s.accepted += size
 		if p.Flow != 0 {
 			s.remember(&p, now, packets[0].Path)
+		}
+		if useWindow {
+			packets = s.windowRepairs(packets, p, now, admission, slots, seq, data, spare)
 		}
 	}
 	return packets, err

@@ -175,38 +175,38 @@ func (c *RSCoder) recoverMany(shards, out [][]byte, available []byte) error {
 }
 
 func invertAugmented(aug [][]byte) error {
-	n := len(aug)
-	for col := range n {
-		pivot := -1
-		for r := col; r < n; r++ {
-			if aug[r][col] != 0 {
-				pivot = r
-				break
-			}
-		}
-		if pivot < 0 {
-			return errors.New("fec: singular matrix")
-		}
-		if pivot != col {
-			aug[col], aug[pivot] = aug[pivot], aug[col]
-		}
-		invPivot := gfInv(aug[col][col])
-		for c := col; c < 2*n; c++ {
-			aug[col][c] = gfMul(aug[col][c], invPivot)
-		}
-		for r := range n {
-			if r == col {
-				continue
-			}
-			factor := aug[r][col]
-			if factor == 0 {
-				continue
-			}
-			for c := col; c < 2*n; c++ {
-				aug[r][c] ^= gfMul(factor, aug[col][c])
-			}
-		}
+	if reduceRows(aug, len(aug)) != len(aug) {
+		return errors.New("fec: singular matrix")
 	}
-
 	return nil
+}
+
+// reduceRows applies the same GF(256) elimination to the coefficient
+// columns and their appended data. Rectangular windows can be rank deficient.
+func reduceRows(rows [][]byte, columns int) int {
+	rank := 0
+	for col := 0; col < columns && rank < len(rows); col++ {
+		pivot := rank
+		for pivot < len(rows) && rows[pivot][col] == 0 {
+			pivot++
+		}
+		if pivot == len(rows) {
+			continue
+		}
+		rows[rank], rows[pivot] = rows[pivot], rows[rank]
+		src := rows[rank][col:]
+		if src[0] != 1 {
+			scale := &gfMulTable[gfInv(src[0])]
+			for i, b := range src {
+				src[i] = scale[b]
+			}
+		}
+		for r, row := range rows {
+			if r != rank && row[col] != 0 {
+				gfAddMulSlice(row[col:], src, row[col])
+			}
+		}
+		rank++
+	}
+	return rank
 }

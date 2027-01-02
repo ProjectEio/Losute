@@ -278,7 +278,7 @@ func (g *UplinkGuard) Apply(at time.Time, p Plan) Plan {
 	p.draining = at.Before(g.drain)
 	if g.Active(at) {
 		if !at.Before(g.strictUntil) && p.M > 0 && p.K > 1 {
-			p.M, p.Duplicate = 1, false
+			p.M, p.Duplicate, p.WindowFEC = 1, false, false
 		} else {
 			p.dropRedundancy()
 		}

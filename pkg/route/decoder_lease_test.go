@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"testing"
+
+	"losute/pkg/fec"
 )
 
 func TestDecoderLeaseSurvivesRetirement(t *testing.T) {
@@ -70,5 +72,32 @@ func BenchmarkDecoderFEC(b *testing.B) {
 				pkt.Release()
 			}
 		})
+	}
+}
+
+// A new pair advances by a whole coefficient period. The same encoded
+// equations can therefore be reused while each pair has fresh sequence IDs.
+func BenchmarkDecoderWindowBurst(b *testing.B) {
+	var enc windowEncoder
+	a, z := bytes.Repeat([]byte{1}, 1100), bytes.Repeat([]byte{2}, 1200)
+	seqs := []uint64{1, 2}
+	src := [][]byte{a, z}
+	first, last := enc.encodeFrame(seqs, src), enc.encodeFrame(seqs, src)
+	var d Decoder
+	b.ReportAllocs()
+	b.SetBytes(int64(len(a) + len(z)))
+	for seq := uint64(2); b.Loop(); seq += fec.MaxWindowSpan {
+		binary.BigEndian.PutUint64(first, seq)
+		binary.BigEndian.PutUint64(last, seq)
+		if p := d.Take(first); len(p.Data) != 0 {
+			b.Fatal("rank deficient")
+		}
+		x := d.Take(last)
+		y, ok := d.DrainRecovered()
+		if !ok || x.Seq != seq-1 || y.Seq != seq || !bytes.Equal(x.Data, a) || !bytes.Equal(y.Data, z) {
+			b.Fatal("lost or corrupt burst")
+		}
+		x.Release()
+		y.Release()
 	}
 }

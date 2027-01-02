@@ -25,6 +25,15 @@ func TestCrossPacketWindowFECRecoversGilbertBurst(t *testing.T) {
 			Burst:      3,
 			Rate:       50e6 / 8,
 			ShardBytes: 1414,
+		}, {
+			Name:       "udp6",
+			Up:         true,
+			RTT:        24,
+			MinRTT:     24,
+			Jitter:     6,
+			Loss:       0.01,
+			Rate:       50e6 / 8,
+			ShardBytes: 1414,
 		}},
 	}
 
@@ -83,6 +92,30 @@ func TestCrossPacketWindowFECRecoversGilbertBurst(t *testing.T) {
 		seq := uint64(i + 1)
 		if !bytes.Equal(delivered[seq], originals[i]) {
 			t.Fatalf("seq %d missing or corrupted after cross-packet burst recovery", seq)
+		}
+	}
+}
+
+func TestWindowRepairHonorsWriterAndRateLimits(t *testing.T) {
+	now := time.Unix(200, 0)
+	main := Sample{Name: "udp4", Up: true, Rate: 1e6, Loss: .21, ShardBytes: 1200}
+	alt := Sample{Name: "udp6", Up: true, Rate: 1e6, ShardBytes: 400}
+	plan := Plan{Primary: main.Name, K: 2, M: 2, WindowFEC: true, Ceiling: 1e6, Paths: []Sample{main, alt}}
+	for _, slots := range []int{1, 2, 3} {
+		var s Pacer
+		var batch Batch
+		var end time.Time
+		for seq := uint64(1); seq <= 2; seq++ {
+			packets, err := s.ScheduleInto(&batch, plan, now, seq, make([]byte, 800), func(string) int { return slots })
+			if err != nil || len(packets) != 1+(int(seq)-1)*(slots-1) {
+				t.Fatalf("slots %d, seq %d: %d frames, %v", slots, seq, len(packets), err)
+			}
+			for _, pkt := range packets {
+				if pkt.Path != main.Name || pkt.At.Before(end) {
+					t.Fatalf("invalid path budget: %v at %v before %v", pkt.Path, pkt.At, end)
+				}
+				end = pkt.At.Add(time.Duration(float64(len(pkt.Frame)+Overhead) / plan.Ceiling * float64(time.Second)))
+			}
 		}
 	}
 }

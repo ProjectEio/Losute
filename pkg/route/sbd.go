@@ -98,35 +98,37 @@ func (s *SharedBottleneck) Observe(now time.Time, samples []Sample) {
 		updated[i] = true
 	}
 
-	for i := 0; i < s.nTracks; i++ {
+	for i := range s.nTracks {
 		for j := i + 1; j < s.nTracks; j++ {
-			if !updated[i] && !updated[j] {
-				continue
-			}
-			if !now.IsZero() && (now.Sub(s.tracks[i].lastAt) > 2*time.Second || now.Sub(s.tracks[j].lastAt) > 2*time.Second) {
-				s.coupled[i][j], s.coupled[j][i] = false, false
-				s.hits[i][j], s.misses[i][j] = 0, 0
-				continue
-			}
-			if s.correlate(&s.tracks[i], &s.tracks[j]) {
-				s.misses[i][j] = 0
-				if s.hits[i][j] < 6 {
-					s.hits[i][j]++
-				}
-				if s.hits[i][j] >= 2 {
-					s.coupled[i][j], s.coupled[j][i] = true, true
-				}
-			} else {
-				s.misses[i][j]++
-				if s.hits[i][j] > 0 {
-					s.hits[i][j]--
-				}
-				if s.misses[i][j] >= 3 {
-					s.coupled[i][j], s.coupled[j][i] = false, false
-					s.hits[i][j] = 0
-				}
+			if updated[i] || updated[j] {
+				s.updatePair(now, i, j)
 			}
 		}
+	}
+}
+
+func (s *SharedBottleneck) updatePair(now time.Time, i, j int) {
+	a, b := &s.tracks[i], &s.tracks[j]
+	if !now.IsZero() && (now.Sub(a.lastAt) > 2*time.Second || now.Sub(b.lastAt) > 2*time.Second) {
+		s.coupled[i][j], s.coupled[j][i] = false, false
+		s.hits[i][j], s.misses[i][j] = 0, 0
+		return
+	}
+	if s.correlate(a, b) {
+		s.misses[i][j] = 0
+		s.hits[i][j] = min(6, s.hits[i][j]+1)
+		if s.hits[i][j] >= 2 {
+			s.coupled[i][j], s.coupled[j][i] = true, true
+		}
+		return
+	}
+	s.misses[i][j] = min(3, s.misses[i][j]+1)
+	if s.hits[i][j] > 0 {
+		s.hits[i][j]--
+	}
+	if s.misses[i][j] >= 3 {
+		s.coupled[i][j], s.coupled[j][i] = false, false
+		s.hits[i][j] = 0
 	}
 }
 
@@ -182,40 +184,14 @@ func (s *SharedBottleneck) Apply(p *Plan) {
 	if n == 0 {
 		return
 	}
-	var group [maxPaths]uint8
-	for i := range n {
-		group[i] = uint8(i + 1)
-	}
-	for i := 0; i < n; i++ {
-		for j := i + 1; j < n; j++ {
-			if s.Coupled(p.Paths[i].Name, p.Paths[j].Name) {
-				old, dst := group[j], group[i]
-				for k := range n {
-					if group[k] == old {
-						group[k] = dst
-					}
-				}
-			}
-		}
-	}
+	group := s.groups(p.Paths)
 	p.SharedGroup = group
 	if n < 2 {
 		return
 	}
-
-	allSame := true
-	for i := 1; i < n; i++ {
-		if group[i] != group[0] {
-			allSame = false
-			break
-		}
-	}
-	if allSame {
-		// Duplicating across two paths sharing the exact same bottleneck
-		// doubles queue pressure with zero path diversity.
+	if allSameGroup(group[:n]) {
 		p.Duplicate = false
 	}
-
 	// Compute coupled ceiling: for each equivalence class of >=2 paths
 	// experiencing queuing, cap its combined budget near measured delivery
 	// while preserving full capacity of any independent (disjoint) paths.
@@ -251,4 +227,31 @@ func (s *SharedBottleneck) Apply(p *Plan) {
 			p.Ceiling = aggregateCap
 		}
 	}
+}
+
+func allSameGroup(group []uint8) bool {
+	for _, id := range group[1:] {
+		if id != group[0] {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *SharedBottleneck) groups(paths []Sample) (group [maxPaths]uint8) {
+	for i := range paths {
+		group[i] = uint8(i + 1)
+		for j := range i {
+			if !s.Coupled(paths[i].Name, paths[j].Name) {
+				continue
+			}
+			old := group[i]
+			for k := range i + 1 {
+				if group[k] == old {
+					group[k] = group[j]
+				}
+			}
+		}
+	}
+	return group
 }

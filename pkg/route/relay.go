@@ -127,16 +127,16 @@ type RelayBudget struct {
 	tokens           float64
 }
 
-func (b *RelayBudget) refill(now time.Time, kbps int) (rate, burst float64) {
-	rate = float64(kbps) * 125
-	burst = max(4096., rate*.05)
+func (b *RelayBudget) refill(now time.Time, kbps int) float64 {
+	rate := b.SoftCap(kbps)
+	burst := max(4096., rate*.05)
 	if b.at.IsZero() {
 		b.tokens = burst
 	} else if dt := now.Sub(b.at).Seconds(); dt > 0 {
 		b.tokens = min(burst, b.tokens+dt*rate)
 	}
 	b.at = now
-	return rate, burst
+	return rate
 }
 
 // SoftCap returns the steady byte/s limit for a positive kbps cap (0 if unlimited).
@@ -152,7 +152,7 @@ func (b *RelayBudget) Wait(now time.Time, size, kbps int) time.Duration {
 	if kbps <= 0 || size <= 0 {
 		return 0
 	}
-	rate, _ := b.refill(now, kbps)
+	rate := b.refill(now, kbps)
 	if b.tokens >= float64(size) {
 		return 0
 	}
@@ -168,7 +168,7 @@ func (b *RelayBudget) Take(now time.Time, size, kbps int) bool {
 	if kbps < 0 || size < 0 {
 		return false
 	}
-	rate, _ := b.refill(now, kbps)
+	rate := b.refill(now, kbps)
 	if b.tokens < float64(size) {
 		// Soft deficit pause: wait only until tokens refill for this frame
 		// (bounded by one ReportInterval) instead of a 450ms hard blackout.

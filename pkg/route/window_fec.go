@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	winEncoderRing = 32
+	winEncoderRing = fec.MaxWindowSpan
 	winEncoderMask = winEncoderRing - 1
 	winRepairSpan  = 12
 )
@@ -68,8 +68,7 @@ func windowRepairCadence(loss float64, burst int) (stride, copies int) {
 	}
 }
 
-func (w *windowEncoder) nextRepair(loss float64, burst int, limit int) (frame []byte, extra []byte) {
-	stride, copies := windowRepairCadence(loss, burst)
+func (w *windowEncoder) nextRepair(stride, copies, limit int) (frame []byte, extra []byte) {
 	if w.sinceRep < stride || w.count == 0 {
 		return nil, nil
 	}
@@ -79,7 +78,8 @@ func (w *windowEncoder) nextRepair(loss float64, burst int, limit int) (frame []
 	maxLen := 0
 	n := 0
 	lo := w.lastSeq - uint64(span) + 1
-	for seq := lo; seq <= w.lastSeq; seq++ {
+	for i := range span {
+		seq := lo + uint64(i)
 		e := &w.ring[seq&winEncoderMask]
 		if e.seq != seq || len(e.data)+2 > limit {
 			// Stop before any oversized or missing entry so the contiguous
@@ -105,7 +105,7 @@ func (w *windowEncoder) nextRepair(loss float64, burst int, limit int) (frame []
 }
 
 func (w *windowEncoder) encodeFrame(seqs []uint64, pkts [][]byte) []byte {
-	w.repairID = byte(int(w.repairID)%223 + 1)
+	w.repairID = w.repairID%fec.MaxRepairID + 1
 	body := fec.EncodeWindowRepair(w.repairID, seqs, pkts)
 	if len(body) < 2 {
 		return nil
@@ -121,71 +121,56 @@ func (w *windowEncoder) encodeFrame(seqs []uint64, pkts [][]byte) []byte {
 	return frame
 }
 
-// attachWindowRepairs paces up to two cross-packet RLC repair frames onto a
-// disjoint UDP alternate (when available and uncongested) or onto the primary
-// path strictly within MaxQueue, so FEC never inflates link queues.
-func (s *Pacer) attachWindowRepairs(packets []Packet, p *Plan, now time.Time, freeSlots func(string) int, frames ...[]byte) []Packet {
-	for _, f := range frames {
-		if len(f) == 0 {
-			continue
-		}
-		size := float64(len(f) + FrameOverhead)
-		targetIdx := -1
-		var targetStart time.Time
-
-		// Prefer a disjoint UDP path that does not share the primary's bottleneck.
-		for j := 1; j < len(p.Paths); j++ {
-			v := p.Paths[j]
-			if isTCP(v.Name) || v.Late || v.Queue >= 8 || p.SameBottleneck(0, j) {
-				continue
-			}
-			slot := s.slot(v.Name, now)
-			if slot < 0 {
-				continue
-			}
-			if freeSlots != nil && freeSlots(v.Name) <= 1 {
-				continue
-			}
-			st := maxTime(now, s.paths[slot].next)
-			if st.Sub(now) <= MaxQueue/2 {
-				targetIdx = j
-				targetStart = st
-				break
-			}
-		}
-		if targetIdx < 0 {
-			// Fall back to primary path only if it has clean queue headroom.
-			v := p.Paths[0]
-			slot := s.slot(v.Name, now)
-			if slot >= 0 && v.Queue < 8 && (freeSlots == nil || freeSlots(v.Name) > 1) {
-				st := maxTime(now, s.paths[slot].next)
-				if st.Sub(now) <= MaxQueue*3/4 {
-					targetIdx = 0
-					targetStart = st
-				}
-			}
-		}
-		if targetIdx < 0 {
-			continue
-		}
-		v := p.Paths[targetIdx]
-		slot := s.slot(v.Name, now)
-		rate := v.rate()
-		tx := time.Duration(size / rate * float64(time.Second))
-		s.paths[slot] = reservation{name: v.Name, next: targetStart.Add(tx)}
-		packets = append(packets, Packet{
-			Path:     v.Name,
-			Frame:    f,
-			At:       targetStart,
-			Deadline: now.Add(MaxQueue),
-		})
+// Reserve each optional repair through the same path MTU, writer slots,
+// deadline and aggregate rate ceiling as data. The data reservation has
+// already committed, including the first writer slot.
+func (s *Pacer) windowRepairs(packets []Packet, p Plan, now, admission time.Time, slots [maxPaths]int, seq uint64, data []byte, spare float64) []Packet {
+	if s.winFEC == nil {
+		s.winFEC = new(windowEncoder)
 	}
-	return packets
-}
-
-func maxTime(a, b time.Time) time.Time {
-	if b.After(a) {
-		return b
+	s.winFEC.record(seq, data)
+	primary := p.Paths[0]
+	stride, copies := windowRepairCadence(primary.Loss, primary.Burst)
+	if s.winFEC.sinceRep < stride || s.admitted*(1+1/float64(stride)) > spare*.85 {
+		return packets
 	}
-	return a
+
+	source := 0
+	for i, v := range p.Paths {
+		if v.Name == packets[0].Path {
+			source = i
+			slots[i]--
+			break
+		}
+	}
+	disjoint := false
+	for i, v := range p.Paths {
+		if isTCP(v.Name) || v.Late || v.Queue >= 8 || (i != source && p.SameBottleneck(source, i)) {
+			slots[i] = 0
+		}
+		if i != source && slots[i] > 0 && v.Queue < 6 {
+			disjoint = true
+		}
+	}
+	if !disjoint && (s.admitted == 0 || s.admitted >= spare*.45) {
+		copies = 1
+	}
+	first, second := s.winFEC.nextRepair(stride, copies, primary.ShardLimit())
+	d := draft{
+		pending: *s, plan: p, slots: slots, packets: packets,
+		now: now, admission: admission, deadline: now.Add(MaxQueue),
+		jitterLimit: max(18, 1.5*primary.Jitter),
+	}
+	for _, frame := range [...][]byte{first, second} {
+		if len(frame) == 0 {
+			break
+		}
+		d.size = float64(len(frame) + Overhead)
+		if !d.reserve(frame, "", "", true) {
+			break
+		}
+		d.pending.accepted += int(d.size)
+	}
+	*s = d.pending
+	return d.packets
 }

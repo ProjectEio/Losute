@@ -59,3 +59,26 @@ func TestWindowFECSingleAndBurstRecovery(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowBoundaries(t *testing.T) {
+	const last = ^uint64(0)
+	var d WindowDecoder
+	seqs := []uint64{last - 1, last}
+	packets := [][]byte{{1, 2, 3}, {4, 5}}
+	body := EncodeWindowRepair(1, seqs, packets)
+	emit := func(seq uint64, data []byte) {
+		if seq != last || !bytes.Equal(data, packets[1]) {
+			t.Fatalf("bad reconstruction at ring boundary %d %x", seq, data)
+		}
+	}
+	for range 2 {
+		if d.ObserveRepair(1, last-1, last, body, emit) != 0 || d.count != 1 {
+			t.Fatal("duplicate repair counted as independent")
+		}
+	}
+	d.ObserveSource(last-1, packets[0])
+	d.ObserveSource(last-1-winRingSize, packets[1])
+	if d.Solve(emit) != 1 || d.Solve(emit) != 0 {
+		t.Fatal("late source evicted a live entry or replayed a result")
+	}
+}
