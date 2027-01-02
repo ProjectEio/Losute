@@ -47,14 +47,14 @@ func TestQuietFlowKeepsOneBurst(t *testing.T) {
 	now = now.Add(plan.affinityWindow() + time.Millisecond)
 	s.flowWindow(&plan, now, 1200, 1e6, time.Millisecond)
 	s.remember(&plan, now, plan.Primary)
-	if got := s.flowWindow(&plan, now, 1200, 1e6, time.Millisecond); got != MaxQueue {
+	if got, _ := s.flowWindow(&plan, now, 1200, 1e6, time.Millisecond); got != MaxQueue {
 		t.Fatalf("quiet interval gave %v, want %v", got, MaxQueue)
 	}
 	s.remember(&plan, now.Add(time.Microsecond), plan.Primary)
-	if got := s.flowWindow(&plan, now.Add(2*time.Microsecond), 1200, 1e6, time.Millisecond); got != MaxQueue-2*time.Microsecond {
+	if got, _ := s.flowWindow(&plan, now.Add(2*time.Microsecond), 1200, 1e6, time.Millisecond); got != MaxQueue-2*time.Microsecond {
 		t.Fatalf("burst shrank or renewed, got %v", got)
 	}
-	if got := s.flowWindow(&plan, now.Add(MaxQueue), 1200, 1e6, time.Millisecond); got != time.Millisecond {
+	if got, _ := s.flowWindow(&plan, now.Add(MaxQueue), 1200, 1e6, time.Millisecond); got != time.Millisecond {
 		t.Fatal("expired burst credit", got)
 	}
 }

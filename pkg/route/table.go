@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"math"
 	"math/bits"
+	"strings"
 )
 
 // A four-byte row also carries the primary ICE protocol on this edge.
@@ -11,6 +12,14 @@ import (
 type Transport uint8
 
 var names = [...]string{"udp4", "udp6", "tcp4", "tcp6"}
+
+// The channel suffix is local to one hop. Routing announcements only
+// need the transport and address family, so a socket swap is not a new route.
+const ParallelSuffix = "#2"
+
+func NetworkOf(channel string) string {
+	return strings.TrimSuffix(channel, ParallelSuffix)
+}
 
 func (n Transport) String() string { return names[n] }
 

@@ -59,7 +59,7 @@ func (e *Export) Source(slot byte, advertised *Tree) {
 }
 
 func (e *Export) Direct(dst byte, leg Leg, network string) {
-	idx := slices.Index(names[:], network)
+	idx := slices.Index(names[:], NetworkOf(network))
 	if idx < 0 {
 		return
 	}

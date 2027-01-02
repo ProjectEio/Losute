@@ -35,35 +35,48 @@ func (t *flowTable) slot(id uint32) *flowlet {
 
 // Preserve the application's observed cadence for frame bursts. A quiet
 // interval may fund one batch, never a permanent extension of the queue.
-func (s *Pacer) flowWindow(p *Plan, now time.Time, size int, capacity float64, window time.Duration) time.Duration {
-	if p.Flow == 0 || s.flows == nil {
-		return window
-	}
-	f := s.flows.slot(p.Flow)
+// Returns the effective admission window and whether this datagram qualifies
+// for the FQ-CoDel sparse interactive (mice/VoIP) fast lane (D9/D20).
+func (s *Pacer) flowWindow(p *Plan, now time.Time, size int, capacity float64, window time.Duration) (time.Duration, bool) {
 	gap := MaxQueue
-	if f.id == p.Flow {
-		// Refused offers still belong to the application clock. Congested
-		// writers must not create a fictitious idle period and earn credit.
-		gap = now.Sub(f.offered)
-		f.offered = now
-		credit := f.burstUntil.Sub(now)
-		if gap > window {
-			f.burstUntil = now.Add(min(MaxQueue, gap))
-		}
-		if !p.draining {
-			window = max(window, credit)
+	if p.Flow != 0 && s.flows != nil {
+		f := s.flows.slot(p.Flow)
+		if f.id == p.Flow {
+			// Refused offers still belong to the application clock. Congested
+			// writers must not create a fictitious idle period and earn credit.
+			gap = now.Sub(f.offered)
+			f.offered = now
+			credit := f.burstUntil.Sub(now)
+			if gap > window {
+				f.burstUntil = now.Add(min(MaxQueue, gap))
+			}
+			if !p.draining {
+				window = max(window, credit)
+			}
 		}
 	}
-	if gap < window || p.draining || window == MaxQueue {
-		return window
+	// FQ-CoDel sparse interactive fast-lane predicate (D9/D20): small packets
+	// (<=320B wire, covering game input, VoIP, DNS, pure ACKs) arriving at a
+	// sparse cadence (>=4ms gap, <=250pps) while competing with larger bulk
+	// traffic (mean > 1.5*size) get dedicated headroom & front-of-pacer priority.
+	mean := s.mean
+	if mean == 0 && s.packets > 0 {
+		mean = float64(s.bytes) / float64(s.packets)
+	}
+	mice := size <= 320 && mean > float64(size)*1.5 && gap >= 4*time.Millisecond
+	if mice {
+		return MaxQueue, true
+	}
+	if p.Flow == 0 || s.flows == nil || gap < window || p.draining || window == MaxQueue {
+		return window, false
 	}
 	if float64(size) < s.mean {
 		// Budget for one typical packet and a maximum-size packet
 		// straddling the boundary. The writer still charges every byte.
 		quantum := time.Duration((s.mean + float64(FrameOverhead+MaxPayload)) / capacity * float64(time.Second))
-		return min(MaxQueue, window+quantum)
+		return min(MaxQueue, window+quantum), false
 	}
-	return window
+	return window, false
 }
 
 func (p *Plan) affinityWindow() time.Duration {
@@ -78,7 +91,7 @@ func (p *Plan) affinityWindow() time.Duration {
 }
 
 func (p *Plan) eligible(v Sample) bool {
-	return !v.Late && v.Queue < queueBudgetMS && (!isTCP(v.Name) || v.Name == p.Primary)
+	return v.Up && !v.Late && !v.Stalled && !v.tailDrop && v.Queue < queueBudgetMS
 }
 
 func (s *Pacer) remember(p *Plan, now time.Time, path string) {
@@ -117,8 +130,30 @@ func (p *Plan) bound(f *flowlet, now time.Time, lifetime time.Duration) bool {
 }
 
 func (s *Pacer) stickyPath(p *Plan, now time.Time) string {
+	return s.stickyPathFor(p, now, false)
+}
+
+func (s *Pacer) stickyPathFor(p *Plan, now time.Time, mice bool) string {
 	if p.Flow == 0 || len(p.Paths) < 2 {
 		return ""
+	}
+	if mice {
+		// Sparse interactive flows (game/VoIP) prefer the lowest-latency
+		// eligible UDP path rather than load-balancing onto high-RTT secondaries.
+		best := ""
+		bestScore := 1e18
+		for _, v := range p.Paths {
+			if isTCP(v.Name) || !p.eligible(v) {
+				continue
+			}
+			score := v.RTT + 2*v.Jitter + v.Queue
+			if score < bestScore {
+				bestScore, best = score, v.Name
+			}
+		}
+		if best != "" {
+			return best
+		}
 	}
 	lifetime := p.affinityWindow()
 	if s.flows != nil {
@@ -130,11 +165,13 @@ func (s *Pacer) stickyPath(p *Plan, now time.Time) string {
 	if s.flows == nil {
 		return ""
 	}
-	if s.demand > 0 && s.demand <= p.Paths[0].rate() {
-		return p.Primary
-	}
-	// For a new saturated flow, minimize the projected active-flow count
-	// per unit of useful capacity. The selector order breaks exact ties.
+	return s.assignFlow(p, now, lifetime)
+}
+
+// Assign whole flows to writers. Equal-rate sockets get equal shares,
+// including TCP-only pairs. Penalize time lost to path skew over one
+// feedback horizon. Established flows do not migrate on a rate update.
+func (s *Pacer) assignFlow(p *Plan, now time.Time, lifetime time.Duration) string {
 	var active [maxPaths]int
 	for i := range s.flows {
 		for j := range s.flows[i] {
@@ -152,11 +189,20 @@ func (s *Pacer) stickyPath(p *Plan, now time.Time) string {
 	}
 	best := ""
 	var share float64
+	primary := p.Paths[0]
 	for i, v := range p.Paths {
-		if isTCP(v.Name) || !p.eligible(v) {
+		if !p.eligible(v) {
 			continue
 		}
-		projected := v.rate() * (1 - v.Loss) / float64(active[i]+1)
+		rate := v.rate()
+		// An unused socket starts with a conservative pacing rate. Give
+		// it a share of new flows so it can measure its actual delivery.
+		if active[i] == 0 && v.Delivery == 0 && !p.SameBottleneck(0, i) {
+			rate = max(rate, primary.rate()/float64(max(active[0], 1)))
+		}
+		skew := max(0, v.ResponseBudget()-primary.ResponseBudget())
+		projected := rate * (1 - v.Loss) / float64(active[i]+1)
+		projected *= float64(ReportInterval) / float64(ReportInterval+skew)
 		if projected > share {
 			share, best = projected, v.Name
 		}

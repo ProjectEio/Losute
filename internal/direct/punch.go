@@ -102,8 +102,8 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 
 func (s *Session) runPunchStrategy(p *peer, l *path, gen int, baseSock net.PacketConn, localPunch, remotePunch traversal.Offer, strategy traversal.UDPStrategy) (punchResult, bool) {
 	epoch := binary.BigEndian.AppendUint64(nil, uint64(gen))
-	txAAD := append([]byte("punch:"+s.id+p.ID), epoch...)
-	rxAAD := append([]byte("punch:"+p.ID+s.id), epoch...)
+	txAAD := append([]byte("punch:"+s.id+p.ID+l.ice.Network), epoch...)
+	rxAAD := append([]byte("punch:"+p.ID+s.id+l.ice.Network), epoch...)
 
 	var res punchResult
 	var hit bool

@@ -7,7 +7,9 @@ import (
 
 var ErrBusy = errors.New("发送排队超过时限")
 
-const maxPaths = 4
+// Each transport can maintain a second, independently negotiated socket.
+const MaxPaths = 2 * len(names)
+const maxPaths = MaxPaths
 const MaxQueue = 32 * time.Millisecond
 const FrameOverhead = header + Overhead
 const Overhead = 84 // AEAD, control header and estimated IP/transport headers
@@ -18,8 +20,7 @@ type Packet struct {
 	At, Deadline time.Time
 }
 
-// A peer has at most four transports (UDP/TCP over IPv4/IPv6). Keep the
-// reservations by path name even if the selector temporarily hides one.
+// Keep reservations by channel even if the selector temporarily hides one.
 type reservation struct {
 	name string
 	next time.Time
@@ -100,9 +101,9 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	p.limitDrainRate(s.admitted)
 	capacity, spare := p.capacity()
 	window := s.admissionWindow(size, capacity, p.draining)
-	window = s.flowWindow(&p, now, size, capacity, window)
+	window, mice := s.flowWindow(&p, now, size, capacity, window)
 	admission := now.Add(window)
-	slots, available := s.writerSlots(p.Paths, freeSlots, admission)
+	slots, available := s.writerSlots(p.Paths, freeSlots, admission, mice)
 	minData, protected := p.shardCounts(len(data), slots, available)
 	if available < minData {
 		return nil, ErrBusy
@@ -127,7 +128,7 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 		p.dropRedundancy()
 		p.K = minData
 	}
-	packets, err := s.commit(batch, &p, now, admission, seq, data, slots, minData)
+	packets, err := s.commit(batch, &p, now, admission, seq, data, slots, minData, mice)
 	if err == nil {
 		s.accepted += size
 		if p.Flow != 0 {
@@ -140,16 +141,16 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	return packets, err
 }
 
-func (s *Pacer) commit(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int, minData int) ([]Packet, error) {
-	if len(p.Paths) == 1 && p.K == minData && p.M == 0 && p.Ceiling == 0 && p.Paths[0].Name == p.Primary {
+func (s *Pacer) commit(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int, minData int, mice bool) ([]Packet, error) {
+	if !mice && len(p.Paths) == 1 && p.K == minData && p.M == 0 && p.Ceiling == 0 && p.Paths[0].Name == p.Primary {
 		return s.singleWriter(batch, p, now, admission, seq, data)
 	}
-	packets, err := s.schedule(batch, p, now, admission, seq, data, slots)
+	packets, err := s.scheduleFor(batch, p, now, admission, seq, data, slots, mice)
 	// Only optional protection can be discarded after admission.
 	if errors.Is(err, ErrBusy) && p.K > minData {
 		p.dropRedundancy()
 		p.K = minData
-		return s.schedule(batch, p, now, admission, seq, data, slots)
+		return s.scheduleFor(batch, p, now, admission, seq, data, slots, mice)
 	}
 	return packets, err
 }
@@ -179,7 +180,11 @@ func (p *Plan) shardCounts(size int, slots [maxPaths]int, available int) (int, i
 
 // Decide which writers can start in time before picking the shard width.
 // A wide but busy primary must not force a second MTU layout attempt.
-func (s *Pacer) writerSlots(paths []Sample, free func(string) int, admission time.Time) (slots [maxPaths]int, available int) {
+func (s *Pacer) writerSlots(paths []Sample, free func(string) int, admission time.Time, mice bool) (slots [maxPaths]int, available int) {
+	limit := admission
+	if mice {
+		limit = admission.Add(MaxQueue)
+	}
 	for i := range paths {
 		n := len(Batch{})
 		if free != nil {
@@ -187,7 +192,7 @@ func (s *Pacer) writerSlots(paths []Sample, free func(string) int, admission tim
 		}
 		if len(paths) > 1 {
 			for _, r := range s.paths {
-				if r.name == paths[i].Name && r.next.After(admission) {
+				if r.name == paths[i].Name && r.next.After(limit) {
 					n = 0
 					break
 				}

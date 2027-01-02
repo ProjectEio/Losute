@@ -35,12 +35,16 @@ type livePath struct {
 	receiver                     route.Receiver
 	controller                   route.Controller
 	serial, lastReport, checkSeq uint64
+	received                     uint64
+	validating                   bool
+	validateAfter                time.Time
 	period                       time.Duration
 }
 
 func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network string, gen int, rtt float64) {
 	// ICE has already checked the pair. No additional RTT before first data.
-	initial := route.Sample{Name: network, Up: true, RTT: rtt, MinRTT: rtt, Rate: route.InitialRate}
+	channel := l.ice.Network
+	initial := route.Sample{Name: channel, Up: true, RTT: rtt, MinRTT: rtt, Rate: route.InitialRate}
 	mtu := l.mtuFor(c, network, p.pair.Overhead())
 	initial.ShardBytes = mtu.limit()
 	if network == "tcp4" || network == "tcp6" {
@@ -52,6 +56,9 @@ func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network stri
 		p.writable = make(notice, 1)
 	}
 	l.out, l.sample, l.updated = out, initial, time.Time{}
+	// A new companion must carry a full-size authenticated ping before
+	// receiving data. A tiny ICE check alone cannot establish that.
+	l.sample.Stalled = channel != network
 	l.ice.PathMTU = 0
 	p.writable.send()
 	s.choose(p)
@@ -60,9 +67,9 @@ func (s *Session) transport(p *peer, l *path, c io.ReadWriteCloser, network stri
 
 	epoch := binary.BigEndian.AppendUint64(nil, uint64(gen))
 	link := livePath{
-		room: s, peer: p, path: l, conn: c, network: network, generation: gen,
-		tx:    append([]byte("direct:"+s.id+p.ID+network), epoch...),
-		rx:    append([]byte("direct:"+p.ID+s.id+network), epoch...),
+		room: s, peer: p, path: l, conn: c, network: network, generation: gen, validating: channel != network,
+		tx:    append([]byte("direct:"+s.id+p.ID+channel), epoch...),
+		rx:    append([]byte("direct:"+p.ID+s.id+channel), epoch...),
 		beats: heartbeat.New(time.Now(), initial),
 		mtu:   mtu,
 	}
@@ -292,6 +299,7 @@ func (l *livePath) handle(data []byte) error {
 		frame := data[wire.DataHeader:]
 		seq := binary.BigEndian.Uint64(data[1:])
 		sent := int64(binary.BigEndian.Uint64(data[9:]))
+		l.received++
 		l.receiver.Observe(seq, sent, len(frame)+route.Overhead, time.Now())
 		s.receive(p, frame)
 	}

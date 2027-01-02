@@ -16,6 +16,9 @@ func (s *Session) activatePath(p *peer, l *path, n ice.NetworkType, gen int, sta
 	l.ice.State = "connected"
 	l.ice.LocalType, l.ice.RemoteType = localType, remoteType
 	l.ice.SetupMS = time.Since(start).Milliseconds()
+	if p.parallel && l.ice.Network == n.String() {
+		s.startParallel(p, n)
+	}
 	s.mu.Unlock()
 	s.transport(p, l, conn, n.String(), gen, rttMS)
 	return "restart"

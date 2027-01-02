@@ -34,6 +34,7 @@ type peer struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	paths    map[string]*path
+	parallel bool
 	picker   route.Selector
 	sbd      route.SharedBottleneck
 	pacer    route.Pacer

@@ -31,6 +31,8 @@ type IceStatus = {
   RemoteType: string
   Complete: boolean
   SetupMS: number
+  SentFrames: number
+  ReceivedFrames: number
   PathMTU?: number
   ShardBytes?: number
   Gateway: string

@@ -17,6 +17,7 @@ function transportDetails(x: Status) {
         <br />
         {types[x.LocalType] || x.LocalType} → {types[x.RemoteType] || x.RemoteType}
         {'　建连'} {x.SetupMS} ms
+        {'　数据帧 发 / 收 '} {x.SentFrames} / {x.ReceivedFrames}
         {x.PathMTU && '　已验证路径 MTU ' + x.PathMTU + ' B'}
         {x.ShardBytes && '　单片载荷 ' + x.ShardBytes + ' B'}
       </>

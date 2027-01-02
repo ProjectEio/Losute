@@ -13,6 +13,13 @@ const vite = await createServer({
 after(() => vite.close())
 const load = (id) => vite.ssrLoadModule('/src/' + id + '.ts')
 
+test('Parallel sockets retain their address family and channel number', async () => {
+  const { pathName } = await load('features/diagnostics/format')
+  assert.equal(pathName('udp4#2'), 'UDP · IPv4 · 通道 2')
+  assert.equal(pathName('tcp6#2'), 'TCP · IPv6 · 通道 2')
+  assert.equal(pathName('tcp4'), 'TCP · IPv4')
+})
+
 test('Lane selection tracks direct, secondary, stalled and inactive paths independently', async () => {
   const { lanes } = await load('features/diagnostics/paths/lanes')
   const room = network()

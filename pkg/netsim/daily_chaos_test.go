@@ -116,6 +116,12 @@ func TestDailyComplexityAndChaosMatrix(t *testing.T) {
 			{5.0, []FlowLink{{Name: "udp4", CapMbps: 5, MaxQueueMs: 150, BaseOWDMs: 15, JitterMs: 3, ReportInterval: 50 * time.Millisecond}}, FlowTraffic{OfferMbps: 48, BulkFlows: 2, BulkBytes: 1200}},
 			{8.0, []FlowLink{{Name: "udp4", CapMbps: 50, MaxQueueMs: 150, BaseOWDMs: 15, JitterMs: 3, ReportInterval: 50 * time.Millisecond}}, FlowTraffic{OfferMbps: 48, BulkFlows: 2, BulkBytes: 1200}},
 		}, nil},
+
+		{"Asymmetric-Handover-D3", false, []FlowPhase{
+			{2.5, []FlowLink{{Name: "udp4", CapMbps: 50, MaxQueueMs: 120, BaseOWDMs: 12, ReverseOWDMs: 12, JitterMs: 3}}, FlowTraffic{OfferMbps: 42, BulkFlows: 4, BulkBytes: 1200, MiceHz: 60, MiceBytes: 80}},
+			{7.5, []FlowLink{{Name: "udp4", CapMbps: 50, MaxQueueMs: 120, BaseOWDMs: 47, ReverseOWDMs: 17, JitterMs: 3}}, FlowTraffic{OfferMbps: 42, BulkFlows: 4, BulkBytes: 1200, MiceHz: 60, MiceBytes: 80}},
+			{10.0, []FlowLink{{Name: "udp4", CapMbps: 50, MaxQueueMs: 120, BaseOWDMs: 12, ReverseOWDMs: 12, JitterMs: 3}}, FlowTraffic{OfferMbps: 42, BulkFlows: 4, BulkBytes: 1200, MiceHz: 60, MiceBytes: 80}},
+		}, nil},
 	}
 
 	for i, tc := range cases {

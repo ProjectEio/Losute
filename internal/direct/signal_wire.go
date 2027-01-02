@@ -2,11 +2,13 @@ package direct
 
 import (
 	"crypto/cipher"
+
+	"losute/pkg/route"
 )
 
 const (
 	signalWireVersion = 1
-	maxPathEntries    = 4 // One per family and transport.
+	maxPathEntries    = route.MaxPaths
 )
 
 func (w *meshWriter) str(s string) {

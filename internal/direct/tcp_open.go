@@ -77,7 +77,7 @@ func (s *Session) openTCP6(p *peer, l *path, gen int, local, remote offer) (tcpO
 	if !from.IsValid() || !to.IsValid() || from == to {
 		return tcpOpenResult{}, "tcp-no-peer"
 	}
-	verify, take := s.tcpVerifier(p, "tcp6", gen, local.User, remote.User)
+	verify, take := s.tcpVerifier(p, l.ice.Network, gen, local.User, remote.User)
 	_, setup, stop := s.startSetup(p, l, gen)
 	ctx, cancel := context.WithTimeout(setup, 6*time.Second)
 	c, err := tcpopen.Dial6(ctx, from, to, verify)

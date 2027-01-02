@@ -14,6 +14,7 @@ import (
 	"github.com/pion/transport/v5"
 	"github.com/pion/transport/v5/stdnet"
 	"losute/internal/vnet"
+	"losute/pkg/route"
 	"losute/pkg/tunnel"
 )
 
@@ -403,7 +404,7 @@ func testLivePayloadBlackhole(t *testing.T, persistent bool) {
 		a.device.tx <- packet
 		time.Sleep(35 * time.Millisecond)
 		p := a.remote(b)
-		if p.Plan.Primary == "tcp4" && p.Paths[0].Up && p.Paths[0].Stalled {
+		if route.NetworkOf(p.Plan.Primary) == "tcp4" && p.Paths[0].Up && p.Paths[0].Stalled {
 			break
 		}
 		if time.Since(start) > 4*time.Second {
@@ -429,13 +430,19 @@ func testLivePayloadBlackhole(t *testing.T, persistent bool) {
 		before := link.drops.Load()
 		time.Sleep(6400 * time.Millisecond)
 		p := a.remote(b)
-		if p.Plan.Primary != "tcp4" || !p.Paths[0].Stalled || link.drops.Load() < before+3 {
+		if route.NetworkOf(p.Plan.Primary) != "tcp4" || !p.Paths[0].Stalled || link.drops.Load() < before+3 {
 			t.Fatalf("premature retry during long outage, drops=%d paths=%+v", link.drops.Load()-before, p.Paths)
 		}
 	}
 	start = time.Now()
 	link.outage.Store(false)
-	waitFor(t, func() bool { return a.remote(b).Plan.Primary == "udp4" })
+	waitFor(t, func() bool {
+		v := a.remote(b)
+		// Either UDP socket may win after recovery. Require the original
+		// blackholed socket to pass its own data-sized check as well.
+		return route.NetworkOf(v.Plan.Primary) == "udp4" && v.Paths[0].Up && !v.Paths[0].Stalled
+	})
+	t.Logf("recovered primary %s", a.remote(b).Plan.Primary)
 	if time.Since(start) > 4*time.Second {
 		t.Fatal("missed the data-sized recovery probe")
 	}

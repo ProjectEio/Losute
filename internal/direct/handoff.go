@@ -16,7 +16,7 @@ func (l *livePath) retire(out <-chan route.Packet, staged route.Packet) {
 		return
 	}
 	l.path.out = nil
-	l.path.sample = route.Sample{Name: l.network}
+	l.path.sample = route.Sample{Name: l.path.sample.Name}
 	s.choose(p)
 	p.writable.send()
 	if p.ctx.Err() != nil {

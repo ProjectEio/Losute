@@ -5,11 +5,12 @@ import (
 	"net/netip"
 
 	"losute/internal/traversal"
+	"losute/pkg/route"
 )
 
-// Peer revision 3 includes standing delay and relay capacity in every ping.
+// Peer revision 4 identifies independently authenticated channels per transport.
 // Signaling servers forward opaque profiles and do not negotiate it.
-const peerRevision byte = 3
+const peerRevision byte = 4
 
 func encodeHello(h hello) []byte {
 	w := make(meshWriter, 0, 16+len(h.Name)+len(h.MAC)+len(h.RelayKey))
@@ -89,16 +90,22 @@ func decodeOffers(raw []byte) (map[string]offer, bool) {
 	offers := make(map[string]offer, n)
 	for range n {
 		name := r.str(32)
+		network := route.NetworkOf(name)
+		switch network {
+		case "udp4", "udp6", "tcp4", "tcp6":
+		default:
+			return nil, false
+		}
 		gen := r.number()
 		flags := r.byte()
 		if flags&^(offerComplete|offerPunch|offerOpenTCP) != 0 || gen > uint64(int(^uint(0)>>1)) ||
-			flags&offerOpenTCP != 0 && name != "tcp4" && name != "tcp6" {
+			flags&offerOpenTCP != 0 && network != "tcp4" && network != "tcp6" {
 			return nil, false
 		}
 		user := r.str(256)
 		pass := r.str(256)
 		nc := r.count(maxCandidates)
-		if r.invalid || name == "" {
+		if r.invalid {
 			return nil, false
 		}
 		cands := make([]string, nc)

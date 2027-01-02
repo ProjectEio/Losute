@@ -14,19 +14,20 @@ import (
 // Paths with the same positive SharedGroup contend for a single FIFO queue
 // (modeling IPv4+IPv6 sharing one cellular radio or ISP uplink).
 type FlowLink struct {
-	Name        string
-	CapMbps     float64
-	MaxQueueMs  float64
-	BaseOWDMs   float64
-	JitterMs    float64
-	SpikeProb   float64
-	SpikeMs     float64
-	RandomLoss  float64
-	BurstEnter  float64
-	BurstStay   float64
-	IsTCP       bool
-	SharedGroup int
-	MTU         int
+	Name         string
+	CapMbps      float64
+	MaxQueueMs   float64
+	BaseOWDMs    float64
+	ReverseOWDMs float64 // optional reverse-path propagation OWD (defaults to BaseOWDMs when 0)
+	JitterMs     float64
+	SpikeProb    float64
+	SpikeMs      float64
+	RandomLoss   float64
+	BurstEnter   float64
+	BurstStay    float64
+	IsTCP        bool
+	SharedGroup  int
+	MTU          int
 
 	// Zero-queue Token-Bucket carrier policer (hard throttle without queuing).
 	PolicerMbps    float64
@@ -240,7 +241,11 @@ func (s *flowSim) feedback(p *flowPipe, at time.Time) {
 	s.clock.add(next, func() { s.feedback(p, next) })
 	// A report reaches the sender only after traversing the reverse link.
 	l := p.instant(at)
-	ready := at.Add(delayMS(l.BaseOWDMs + l.FeedbackDelayMs + p.probes.Float64()*l.JitterMs))
+	revOWD := l.ReverseOWDMs
+	if revOWD <= 0 {
+		revOWD = l.BaseOWDMs
+	}
+	ready := at.Add(delayMS(revOWD + l.FeedbackDelayMs + p.probes.Float64()*l.JitterMs))
 	lost := l.FeedbackLoss > 0 && p.probes.Float64() < l.FeedbackLoss
 	s.clock.add(ready, func() {
 		if !at.After(p.updated) {
@@ -313,6 +318,9 @@ func (s *flowSim) emit(app flowPacket, payload []byte) {
 	packets, err := s.pacer.ScheduleInto(&s.batch, plan, app.at, s.seq, payload, nil)
 	if err != nil {
 		s.rejected++
+		if p := s.links[plan.Primary]; p != nil {
+			p.ctrl.NoteBusy()
+		}
 		return
 	}
 	s.meta[s.seq] = app

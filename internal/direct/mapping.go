@@ -7,6 +7,7 @@ import (
 
 	"losute/internal/network"
 	"losute/internal/network/stunpool"
+	"losute/pkg/route"
 	"losute/pkg/stun"
 )
 
@@ -59,8 +60,10 @@ func (s *Session) recordObservation(plan *network.Plan, v6 bool, view stun.Mappi
 	} else if view.Changes != 0 {
 		s.mappingChanged = time.Now()
 		for _, p := range s.peers {
-			if l := p.paths["udp4"]; l != nil && l.out == nil {
-				l.changed.send()
+			for name, l := range p.paths {
+				if route.NetworkOf(name) == "udp4" && l.out == nil {
+					l.changed.send()
+				}
 			}
 		}
 	}
@@ -108,8 +111,9 @@ func (s *Session) wakeUnconnectedIPv4(plan *network.Plan) {
 		return
 	}
 	for _, p := range s.peers {
-		for _, name := range []string{"udp4", "tcp4"} {
-			if l := p.paths[name]; l != nil && l.out == nil {
+		for name, l := range p.paths {
+			n := route.NetworkOf(name)
+			if (n == "udp4" || n == "tcp4") && l.out == nil {
 				l.changed.send()
 			}
 		}

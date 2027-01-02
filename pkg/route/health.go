@@ -128,13 +128,19 @@ func (c *Controller) Feedback(now time.Time, base Sample, f Report, capBps float
 // Only a recently acknowledged rate can survive a brief outage of the
 // same transport. Empty reports, heartbeats and writes cannot renew it.
 func (c *Controller) timedUpdate(now time.Time, base Sample, f Report, capBps float64) Sample {
+	c.now = now
 	if now.Sub(c.lastGood) >= PathIdle || base.Name != c.smoothed.Name {
 		c.resume = 0
 	}
 	v := c.Update(base, f, capBps)
 	if v.Up && v.Delivery > 0 && !v.Stalled {
 		c.lastGood = now
-		c.resume = min(v.Rate, v.Delivery)
+		confirmed := min(v.Rate, v.Delivery)
+		if !v.tailDrop && v.Queue < 20 {
+			c.resume = confirmed
+		} else if c.resume == 0 {
+			c.resume = confirmed
+		}
 	}
 	return v
 }

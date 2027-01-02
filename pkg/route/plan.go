@@ -258,8 +258,10 @@ func (p *Plan) protect() {
 			p.WindowFEC = true
 		}
 	}
-	// The earliest copy wins when stripe delays diverge.
-	if p.raceShards(loss) {
+	// The earliest copy wins when stripe delays diverge. Cross-packet WindowFEC
+	// keeps every datagram intact on its own path, so low-loss RTT skew does not
+	// need to fall back to 100% per-packet duplication.
+	if p.raceShards(loss) && (!p.WindowFEC || loss >= .04 || burst >= 2 || main.Jitter > 10) {
 		p.K, p.M, p.WindowFEC = 1, 1, false
 		p.Duplicate = len(p.Paths) >= 3 && main.Jitter > 12 && loss >= .08 && p.Paths[2].Queue < 10
 	}

@@ -135,7 +135,11 @@ func (p *flowPipe) probe(at time.Time) route.Sample {
 	v.Up = l.CapMbps > 0
 	v.ShardBytes = l.MTU
 	if v.Up {
-		rtt := 2*l.BaseOWDMs + millis(p.fifo.wait(at, l.CapMbps)) + p.probes.Float64()*l.JitterMs
+		revOWD := l.ReverseOWDMs
+		if revOWD <= 0 {
+			revOWD = l.BaseOWDMs
+		}
+		rtt := l.BaseOWDMs + revOWD + millis(p.fifo.wait(at, l.CapMbps)) + p.probes.Float64()*l.JitterMs
 		if p.probes.Float64() < l.SpikeProb {
 			rtt += l.SpikeMs
 		}

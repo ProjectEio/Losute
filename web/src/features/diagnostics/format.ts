@@ -1,6 +1,11 @@
 import type { Plan } from '@/core/model/network'
 
-export const pathName = (n: string) => (n ? n.slice(0, 3).toUpperCase() + ' · IPv' + n.slice(-1) : '—')
+export function pathName(n: string) {
+  if (!n) return '—'
+  const [, channel] = n.split('#')
+  const label = n.slice(0, 3).toUpperCase() + ' · IPv' + n.slice(3, 4)
+  return channel ? label + ' · 通道 ' + channel : label
+}
 
 export function fec(p: Plan) {
   if (!p.Primary) return '—'

@@ -72,24 +72,29 @@ func (s *Pacer) catchUp(prev reservation, p *Plan, now time.Time, tx time.Durati
 // A draft reserves queue slots and time on a copy of the pacer. Failed
 // admission leaves every transport free for the next datagram.
 type draft struct {
-	pending                    Pacer
-	plan                       Plan
-	now, admission, deadline   time.Time
-	packets                    []Packet
-	slots                      [maxPaths]int
-	size, jitterLimit          float64
-	spread, preferShort, split bool
-	sticky                     string
+	pending                          Pacer
+	plan                             Plan
+	now, admission, deadline         time.Time
+	packets                          []Packet
+	slots                            [maxPaths]int
+	size, jitterLimit                float64
+	spread, preferShort, split, mice bool
+	sticky                           string
 }
 
 func (s *Pacer) schedule(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int) ([]Packet, error) {
-	sticky := s.stickyPath(p, now)
+	return s.scheduleFor(batch, p, now, admission, seq, data, slots, false)
+}
+
+func (s *Pacer) scheduleFor(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int, mice bool) ([]Packet, error) {
+	sticky := s.stickyPathFor(p, now, mice)
 	d := draft{
 		pending: *s, plan: *p, slots: slots, now: now, admission: admission, deadline: now.Add(MaxQueue),
 		size: float64(p.shardSize(len(data)) + FrameOverhead), jitterLimit: max(18, 1.5*p.Paths[0].Jitter),
 		spread:      len(p.Paths) > 1 && p.frames() == 1 && p.Flow == 0,
 		split:       p.K > 1 && len(data) > p.Paths[0].ShardLimit(),
 		preferShort: p.Cautious && s.demand < .45*p.Paths[0].rate(),
+		mice:        mice,
 		sticky:      sticky,
 	}
 	if batch != nil {
@@ -173,14 +178,15 @@ func (d *draft) reserve(frame []byte, avoid, other string, repair bool) bool {
 			best = option
 		}
 	}
-	// Keep the current flow on its writer while arrival intervals
-	// overlap. Spill only if even the late estimate on the other writer
-	// beats the early estimate on this one, or this writer is unavailable.
+	// Static RTT skew alone cannot move a flow. Use another channel
+	// only when its predicted lead exceeds the uncertainty of both
+	// arrivals, and the bound writer has real serialization debt.
 	if bound.path >= 0 && bound.path != best.path {
 		fast, sticky := p.Paths[best.path], p.Paths[bound.path]
-		lead := float64(bound.end.Sub(best.end))/float64(time.Millisecond) + (sticky.RTT-fast.RTT)/2
-		withinBudget := bound.end.Sub(d.now)+time.Duration(sticky.RTT*float64(time.Millisecond)/2) <= MaxQueue
-		if bound.start.Equal(d.now) || withinBudget || lead <= sticky.Jitter+fast.Jitter {
+		wait := bound.start.Sub(best.start)
+		uncertainty := time.Duration((sticky.Jitter + fast.Jitter) * float64(time.Millisecond))
+		skew := time.Duration(max(0, fast.RTT-sticky.RTT) * float64(time.Millisecond) / 2)
+		if wait <= max(uncertainty+skew, bound.end.Sub(bound.start)) {
 			best = bound
 		}
 	}
@@ -219,7 +225,12 @@ func (d *draft) candidate(j int, repair bool) (candidate, bool) {
 		start = d.pending.global
 	}
 	send := start
-	if start.After(d.admission) {
+	if d.mice && !repair && !start.After(d.admission.Add(MaxQueue)) {
+		// FQ-CoDel sparse mice fast-lane (D9/D20): emit immediately ahead of
+		// bulk pacing debt while still charging the full wire tx time to `end`
+		// so aggregate bytes/s stays strictly conserved.
+		send = d.now
+	} else if start.After(d.admission) {
 		// A low-rate path may need the entire deadline for one shard.
 		// Admit the rest of the same datagram together, retaining debt.
 		if repair || !d.split || len(d.packets) == 0 {

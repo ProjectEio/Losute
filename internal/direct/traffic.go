@@ -59,8 +59,8 @@ func (s *Session) refreshPressure(now time.Time) {
 
 func (s *Session) choose(p *peer) {
 	samples := p.Paths[:0]
-	for _, n := range s.opts.Networks {
-		samples = append(samples, p.paths[n.String()].sample)
+	for _, l := range s.peerPaths(p) {
+		samples = append(samples, l.sample)
 	}
 	p.Paths = samples
 	old := p.Plan.Primary
@@ -108,6 +108,9 @@ func (s *Session) sendDirect(p *peer, data []byte, forwarding bool) error {
 	if err != nil {
 		p.Dropped++
 		return err
+	}
+	if plan.Flow != 0 && !p.parallel {
+		s.enableParallel(p)
 	}
 	p.lastSend = now
 	if forwarding {

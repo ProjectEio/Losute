@@ -61,7 +61,7 @@ func (s *Session) openTCP4(p *peer, l *path, gen int, localUser, remoteUser stri
 		return none, state
 	}
 
-	verify, take := s.tcpVerifier(p, "tcp4", gen, localUser, remoteUser)
+	verify, take := s.tcpVerifier(p, l.ice.Network, gen, localUser, remoteUser)
 	attempt := tcp4Attempt{
 		binding: b, localPunch: localPunch, remotePunch: remotePunch,
 		peerEP: netip.AddrPortFrom(remotePunch.Addr, remotePunch.Port),

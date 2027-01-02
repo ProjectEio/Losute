@@ -25,7 +25,7 @@ func (s *Session) maintain(p *peer, l *path, n ice.NetworkType) {
 			l.plan = s.plan.Load()
 		}
 		l.local = offer{}
-		l.ice = ICEView{Network: n.String(), Generation: gen, State: "gathering"}
+		l.ice = ICEView{Network: l.ice.Network, Generation: gen, State: "gathering"}
 		s.mu.Unlock()
 
 		started := time.Now()

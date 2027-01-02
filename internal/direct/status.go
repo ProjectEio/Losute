@@ -101,11 +101,7 @@ func (s *Session) peerView(p *peer, now time.Time, space *viewSpace) PeerView {
 	view.Plan = s.guard.Apply(now, p.Plan)
 	view.Plan.Paths = nil // The selector owns this scratch slice. Paths above is the public snapshot.
 	view.ICE = takeViews(&space.ice, len(p.paths))[:0]
-	for _, n := range s.opts.Networks {
-		l := p.paths[n.String()]
-		if l == nil {
-			continue
-		}
+	for n, l := range s.peerPaths(p) {
 		iv := l.ice
 		if l.out != nil {
 			iv.ShardBytes = l.sample.ShardLimit()

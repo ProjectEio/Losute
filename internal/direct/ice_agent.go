@@ -16,13 +16,14 @@ type ICEView struct {
 	Complete                              bool
 	LocalType, RemoteType                 string
 	SetupMS                               int64
+	SentFrames, ReceivedFrames            uint64
 	Gateway                               string
 	TCPMapping                            string
 	PathMTU                               int `json:",omitempty"`
 	ShardBytes                            int `json:",omitempty"`
 }
 
-// One independently nominated pair per transport and address family.
+// A channel owns its nominated ICE pair and local socket.
 func (s *Session) newAgent(n ice.NetworkType, l *path, gen int) (*ice.Agent, func(), error) {
 	cleanup := func() {}
 	kinds := []ice.CandidateType{ice.CandidateTypeHost}

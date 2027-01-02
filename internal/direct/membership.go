@@ -3,8 +3,6 @@ package direct
 import (
 	"context"
 	"time"
-
-	"losute/pkg/route"
 )
 
 type peerEvent struct {
@@ -170,20 +168,16 @@ func (s *Session) activate(p *peer) {
 	p.OnDemand = false
 	p.paths = make(map[string]*path, len(s.opts.Networks))
 	for _, network := range s.opts.Networks {
-		name := network.String()
-		l := &path{sample: route.Sample{Name: name}, changed: make(notice, 1), ice: ICEView{Network: name, State: "gathering"}}
-		p.paths[name] = l
-		if p.networks&transportBit(network) == 0 {
-			l.ice.State = "unsupported"
-			continue
-		}
-		s.workers.Go(func() { s.maintain(p, l, network) })
+		s.startPath(p, network, network.String())
 	}
 }
 
 func (s *Session) consumeOffers(p *peer, offers map[string]offer) {
 	for name, next := range offers {
 		l := p.paths[name]
+		if l == nil && next.advances(offer{}) {
+			l = s.acceptParallel(p, name)
+		}
 		if l == nil || l.ice.State == "unsupported" || !next.advances(l.remote) {
 			continue
 		}

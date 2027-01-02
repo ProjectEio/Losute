@@ -14,6 +14,10 @@ func (l *livePath) heartbeat(tick *time.Ticker) error {
 	now := time.Now()
 	l.syncMTU()
 	frameBytes := l.controller.CheckSize(now)
+	if l.validating && !now.Before(l.validateAfter) {
+		frameBytes = l.beats.Sample.ShardLimit() + route.ShardHeader
+		l.validateAfter = now.Add(l.beats.Timeout())
+	}
 	wasUp := l.beats.Sample.Up
 	seq := l.beats.Ping(now, frameBytes > 0)
 	if wasUp && !l.beats.Sample.Up {
@@ -40,7 +44,7 @@ func (l *livePath) heartbeat(tick *time.Ticker) error {
 	b = wire.AppendReport(b, report)
 	b = s.appendLinks(b, p, now)
 	book := s.book
-	active := p.Plan.Primary == l.network
+	active := p.Plan.Primary == l.path.sample.Name
 	busy := len(l.path.out) > 0 || now.Sub(p.lastSend) < idleAfter || l.path.sample.Queue > 8
 	budget := syncBudget(busy)
 	s.mu.Unlock()
@@ -106,7 +110,7 @@ func (l *livePath) expired(now time.Time) bool {
 	if m.Sample.Up {
 		return false
 	}
-	alternate := p.ViaID != "" || p.Plan.Primary != "" && p.Plan.Primary != l.network
+	alternate := p.ViaID != "" || p.Plan.Primary != "" && p.Plan.Primary != l.path.sample.Name
 	if s.book != nil && !alternate {
 		return false
 	}
@@ -125,6 +129,8 @@ func (l *livePath) expired(now time.Time) bool {
 }
 
 func (l *livePath) update(at time.Time, sample route.Sample) {
+	l.path.ice.SentFrames, l.path.ice.ReceivedFrames = l.serial, l.received
+	sample.Stalled = sample.Stalled || l.validating
 	if !sample.Stalled {
 		l.checkSeq = 0
 	}
@@ -156,6 +162,9 @@ func (l *livePath) feedback(data []byte) error {
 	feedback := wire.DecodeReport(data[9:])
 	now := time.Now()
 	sample := l.controller.Feedback(now, l.beats.Sample, feedback, feedback.RelayCap)
+	if calibrated := l.controller.CalibratedMinRTT(); calibrated > l.beats.Sample.MinRTT {
+		l.beats.RefreshMinRTT(calibrated)
+	}
 	l.room.mu.Lock()
 	l.room.backpressure.ObserveDownstreamCap(l.peer.slot, feedback.RelayCap, now)
 	l.room.readLinks(l.peer, links, now)
@@ -185,6 +194,7 @@ func (l *livePath) pong(data []byte) {
 		return
 	}
 	if checked {
+		l.validating = false
 		l.controller.CheckPassed()
 		l.checkSeq = 0
 	}

@@ -74,6 +74,15 @@ func (m *Window) Written(at time.Time) {
 	m.idleSince = time.Time{}
 }
 
+// RefreshMinRTT applies a PROBE_RTT-calibrated minimum RTT floor confirmed
+// by the congestion controller during continuous-traffic route handovers (D3).
+func (m *Window) RefreshMinRTT(minRTT float64) {
+	if minRTT > 0 && m.Sample.Up {
+		m.Sample.MinRTT = minRTT
+		m.idleSince = time.Time{}
+	}
+}
+
 func (m *Window) observeMinimum(now time.Time, rtt float64) {
 	v := &m.Sample
 	if v.MinRTT == 0 || rtt < v.MinRTT {
