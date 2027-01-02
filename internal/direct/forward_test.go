@@ -375,7 +375,9 @@ func TestDepartureInvalidatesStaleNeighborRoutes(t *testing.T) {
 	a.book = directory.New(a.id, nil)
 	p := a.peers[c.id]
 	p.ctx, p.cancel = context.WithCancel(a.ctx)
-	a.book.Update(directory.Record{ID: p.ID, Seq: 1, Want: p.slot, Body: []byte{1}})
+	if _, err := a.book.Update(directory.Record{ID: p.ID, Seq: 1, Want: p.slot, Body: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
 	left := 0
 	a.opts.OnPeerEvent = func(joined bool, name, ip string) {
 		if joined || name != p.Name || !a.mu.TryLock() {

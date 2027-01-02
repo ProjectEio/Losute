@@ -96,6 +96,7 @@ func (p Preferences) Name(fallback string) string {
 	}
 	return fallback
 }
+
 func (p Preferences) Picture(fallback func() []byte) []byte {
 	if p.HideAvatar {
 		return nil

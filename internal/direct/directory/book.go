@@ -1,9 +1,17 @@
 package directory
 
 import (
+	"errors"
 	"hash/crc32"
 	"sync"
 	"time"
+)
+
+// A failed renewal needs registration. A full roster cannot admit a new ID.
+var (
+	ErrExpired = errors.New("成员租期已过，重新注册")
+	ErrFull    = errors.New("房间已满")
+	ErrInvalid = errors.New("无效的成员请求")
 )
 
 type letter struct {
@@ -56,22 +64,22 @@ func (h *Book) reserve(want byte, id string) byte {
 
 // Each request owns its reply map. Version counters and immutable
 // ciphertext are shared between invitation and mesh updates.
-func (h *Book) Update(in Record) map[string]Record {
+func (h *Book) Update(in Record) (map[string]Record, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := time.Now()
 	h.expire(now)
 	if len(in.Body) == 0 && in.Cursor == 0 {
 		h.forget(in.ID)
-		return map[string]Record{}
+		return map[string]Record{}, nil
 	}
 	r, known := h.records[in.ID]
 	if !known {
 		if in.Cursor != 0 {
-			return map[string]Record{}
+			return nil, ErrExpired
 		}
 		if len(h.records) >= maxMembers {
-			return nil
+			return nil, ErrFull
 		}
 		h.revision++
 		h.roster = h.revision
@@ -93,7 +101,7 @@ func (h *Book) Update(in Record) map[string]Record {
 	for dst, body := range in.Mail {
 		h.storeLetter(meshMail{From: in.ID, To: dst, Seq: in.Seq, Body: body}, "", nil)
 	}
-	return h.snapshot(r, in.Cursor, known)
+	return h.snapshot(r, in.Cursor, known), nil
 }
 
 func (h *Book) expire(now time.Time) {
@@ -192,11 +200,11 @@ func (h *Book) Size() (int, uint64) {
 }
 
 // Admit validates an external request. A neighbor cannot update our own seat.
-func (h *Book) Admit(in Record) (map[string]Record, bool) {
+func (h *Book) Admit(in Record) (map[string]Record, error) {
 	if in.ID == h.self || !in.ValidRequest() {
-		return nil, false
+		return nil, ErrInvalid
 	}
-	return h.Update(in), true
+	return h.Update(in)
 }
 
 // Expire evicts stale members without publishing explicit departures.

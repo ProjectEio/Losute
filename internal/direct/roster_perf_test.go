@@ -28,8 +28,15 @@ func BenchmarkRoomRefresh(b *testing.B) {
 				b.Fatal(err)
 			}
 			h := directory.New(s.id, nil)
+			publish := func(rec directory.Record) map[string]directory.Record {
+				records, err := h.Update(rec)
+				if err != nil {
+					b.Fatal(err)
+				}
+				return records
+			}
 			registration := s.publication().Record
-			h.Update(registration)
+			publish(registration)
 			for i := 1; i < n; i++ {
 				other := session()
 				other.invite = s.invite
@@ -38,10 +45,10 @@ func BenchmarkRoomRefresh(b *testing.B) {
 				pair := other.derivePair(s.id, s.private.PublicKey().Bytes(), s.invite.secret)
 				payload := encodeOffers(map[string]offer{"udp4": {User: "member", Generation: 1, Password: "member-password-0123456789", Complete: true}})
 				r.Mail = map[string][]byte{s.id: sealBinary(pair, "offers:"+r.ID+s.id, payload)}
-				h.Update(r)
+				publish(r)
 			}
 			pub := publication{invite: s.invite}
-			seat, ms, err := s.decodeMembership(pub, h.Update(registration))
+			seat, ms, err := s.decodeMembership(pub, publish(registration))
 			if err != nil || len(ms) != n-1 {
 				b.Fatal(err, len(ms))
 			}
@@ -49,12 +56,12 @@ func BenchmarkRoomRefresh(b *testing.B) {
 				s.addPeer(id, m).updateMember(m)
 			}
 			// A join followed by a departure forces a full roster at this cursor.
-			h.Update(directory.Record{ID: "transient", Body: []byte{1}})
+			publish(directory.Record{ID: "transient", Body: []byte{1}})
 			h.Depart("transient")
 			self := directory.Record{ID: s.id, Cursor: seat.Cursor}
 			b.ReportAllocs()
 			for b.Loop() {
-				_, members, err := s.decodeMembership(pub, h.Update(self))
+				_, members, err := s.decodeMembership(pub, publish(self))
 				if err != nil || len(members) != n-1 {
 					b.Fatal(err, len(members))
 				}

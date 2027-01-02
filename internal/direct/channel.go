@@ -2,9 +2,7 @@ package direct
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
-	"net/http"
 	"time"
 
 	"github.com/ProjectEio/LosuteServer/channel"
@@ -46,10 +44,7 @@ func (s *Session) openChannel() error {
 	s.workers.Go(func() {
 		stop := context.AfterFunc(ctx, h.Close)
 		timer := time.AfterFunc(h.Lifetime, h.Close)
-		_ = h.Serve(func(req []byte) []byte {
-			status, body := signaling.Respond(book, req)
-			return append(binary.BigEndian.AppendUint16(nil, uint16(status)), body...)
-		})
+		_ = h.Serve(signaling.ChannelHandler(book))
 		timer.Stop()
 		stop()
 		s.mu.Lock()
@@ -67,25 +62,16 @@ func (s *Session) openChannel() error {
 	return nil
 }
 
-func (i Invitation) remote(ctx context.Context, rec directory.Record) (map[string]directory.Record, error) {
+func (i Invitation) exchange(ctx context.Context, rec directory.Record) (map[string]directory.Record, error) {
+	if !i.provider.Public() {
+		return signaling.ExchangeLocal(ctx, i.base, i.provider, i.token, rec)
+	}
 	data, err := channel.Exchange(ctx, i.server, i.seed[:], directory.EncodeRequest(rec))
 	if errors.Is(err, channel.ErrUnavailable) {
 		return nil, errors.New("邀请已关闭或过期，可用原令牌重建房间")
 	}
-	if err != nil || len(data) < 2 {
+	if err != nil {
 		return nil, errors.New("无法连接信令服务器")
 	}
-	switch binary.BigEndian.Uint16(data) {
-	case http.StatusGone:
-		return nil, errExpired
-	case http.StatusConflict:
-		return nil, errors.New("房间已满")
-	case http.StatusOK:
-		if len(data) <= directory.MaxSignalResponse+2 {
-			if items, ok := directory.DecodeResponse(data[2:]); ok {
-				return items, nil
-			}
-		}
-	}
-	return nil, errors.New("无效的邀请响应")
+	return signaling.ChannelReply(data)
 }

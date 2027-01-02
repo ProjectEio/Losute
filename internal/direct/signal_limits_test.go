@@ -1,60 +1,15 @@
 package direct
 
 import (
-	"bytes"
-	"fmt"
-	"math"
-	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"reflect"
 	"strings"
 	"testing"
 
 	"losute/internal/direct/directory"
-	"losute/internal/direct/signaling"
 	"losute/internal/direct/wire"
 	"losute/internal/traversal"
 )
-
-func TestSignalSize254(t *testing.T) {
-	rows := make(map[string]directory.Record, maxMembers)
-	r := directory.Record{
-		Seq: math.MaxUint64, Beat: math.MaxUint64, Cursor: math.MaxUint64, Order: math.MaxUint64,
-		AvatarSet: true, Body: make([]byte, directory.MaxProfile), Avatar: make([]byte, directory.MaxAvatarEnvelope),
-		Letter: make([]byte, directory.MaxLetter),
-	}
-	for i := 1; i <= maxMembers; i++ {
-		r.ID = fmt.Sprintf("%016x", i)
-		r.Slot = byte(i)
-		rows[r.ID] = r
-	}
-	raw := directory.EncodeResponse(rows)
-	if len(raw) > directory.MaxSignalResponse {
-		t.Fatalf("full response %d exceeds %d", len(raw), directory.MaxSignalResponse)
-	}
-	got, ok := directory.DecodeResponse(raw)
-	if !ok || !reflect.DeepEqual(got, rows) {
-		t.Fatal("full roster failed to decode")
-	}
-	request := directory.Record{ID: "ffffffffffffffff", Seq: math.MaxUint64, Cursor: math.MaxUint64,
-		Body: r.Body, Avatar: r.Avatar, AvatarSet: true, Mail: make(map[string][]byte)}
-	for i := 1; i <= directory.MaxBatch; i++ {
-		request.Mail[fmt.Sprintf("%016x", i)] = r.Letter
-	}
-	batch := directory.EncodeRequest(request)
-	if len(batch) > directory.MaxSignalRequest {
-		t.Fatalf("candidate batch too large: %d", len(batch))
-	}
-	if in, ok := directory.DecodeRequest(batch); !ok || !in.ValidRequest() || !reflect.DeepEqual(request, in) {
-		t.Fatal("maximum batch failed to decode")
-	}
-	t.Logf("full response %d/%d bytes, %d letters per request %d/%d bytes", len(raw), directory.MaxSignalResponse, directory.MaxBatch, len(batch), directory.MaxSignalRequest)
-	request.Mail["eeeeeeeeeeeeeeee"] = r.Letter
-	if _, ok := directory.DecodeRequest(directory.EncodeRequest(request)); ok {
-		t.Fatal("oversized batch accepted")
-	}
-}
 
 func TestSignalDuplicateAndLengthChecks(t *testing.T) {
 	const id = "1234567890abcdef"
@@ -89,36 +44,6 @@ func TestSignalDuplicateAndLengthChecks(t *testing.T) {
 		if _, ok := directory.DecodeRequest(directory.EncodeRequest(rec)); ok {
 			t.Fatal("oversized record")
 		}
-	}
-}
-
-func TestSignalAdmissionIgnoresInvalidRequests(t *testing.T) {
-	h := directory.New("1111111111111111", nil)
-	post := func(raw []byte) int {
-		req := httptest.NewRequest(http.MethodPost, signaling.Path, bytes.NewReader(raw))
-		req.Header.Set("Authorization", "Bearer token")
-		reply := httptest.NewRecorder()
-		signaling.Endpoint{Book: h, Token: "token"}.ServeHTTP(reply, req)
-		return reply.Code
-	}
-	for _, rec := range []directory.Record{
-		{Slot: 1}, {Order: 1}, {Full: true}, {Beat: 1}, {Letter: []byte("reply")},
-	} {
-		rec.ID, rec.Seq, rec.Body = "2222222222222222", 1, []byte("hello")
-		if code := post(directory.EncodeRequest(rec)); code != http.StatusBadRequest {
-			t.Fatalf("accepted server-only fields: %d", code)
-		}
-	}
-	status := post(make([]byte, directory.MaxSignalRequest+1))
-	count, cursor := h.Size()
-	if status != http.StatusBadRequest || cursor != 0 || count != 0 {
-		t.Fatal("invalid request altered the directory")
-	}
-	rec := directory.Record{ID: "2222222222222222", Seq: 1, Body: []byte("hello")}
-	status = post(directory.EncodeRequest(rec))
-	count, _ = h.Size()
-	if status != http.StatusOK || count != 1 {
-		t.Fatal("valid registration failed")
 	}
 }
 

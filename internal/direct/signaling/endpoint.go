@@ -2,6 +2,7 @@ package signaling
 
 import (
 	"crypto/subtle"
+	"errors"
 	"io"
 	"net/http"
 
@@ -34,7 +35,7 @@ func (e Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad record", http.StatusBadRequest)
 		return
 	}
-	status, body := Respond(e.Book, raw)
+	status, body := respond(e.Book, raw)
 	if status != http.StatusOK {
 		w.WriteHeader(status)
 		return
@@ -44,21 +45,23 @@ func (e Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(body)
 }
 
-// Respond applies the same record validation and status codes to both transports.
-func Respond(book *directory.Book, raw []byte) (int, []byte) {
+// Both transports apply the same record validation and status codes.
+func respond(book *directory.Book, raw []byte) (int, []byte) {
+	if len(raw) > directory.MaxSignalRequest {
+		return http.StatusBadRequest, nil
+	}
 	in, ok := directory.DecodeRequest(raw)
 	if !ok {
 		return http.StatusBadRequest, nil
 	}
-	records, accepted := book.Admit(in)
-	if !accepted {
-		return http.StatusBadRequest, nil
-	}
-	if records != nil && len(records) == 0 && in.Cursor != 0 {
+	records, err := book.Admit(in)
+	switch {
+	case errors.Is(err, directory.ErrExpired):
 		return http.StatusGone, nil
-	}
-	if records == nil {
+	case errors.Is(err, directory.ErrFull):
 		return http.StatusConflict, nil
+	case err != nil:
+		return http.StatusBadRequest, nil
 	}
 	return http.StatusOK, directory.EncodeResponse(records)
 }

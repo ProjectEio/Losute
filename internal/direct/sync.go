@@ -125,15 +125,12 @@ func (s *Session) refresh(mode syncMode) error {
 	var items map[string]directory.Record
 	var err error
 	if book != nil {
-		items = book.Update(pub.Record)
-		if len(items) == 0 {
-			err = errExpired
-		}
+		items, err = book.Update(pub.Record)
 	} else {
 		items, err = pub.invite.exchange(s.ctx, pub.Record)
 	}
 	if err != nil {
-		if errors.Is(err, errExpired) {
+		if errors.Is(err, directory.ErrExpired) {
 			s.resetPublication()
 		}
 		return err

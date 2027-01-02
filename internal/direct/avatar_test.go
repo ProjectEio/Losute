@@ -7,35 +7,7 @@ import (
 	"testing"
 
 	"losute/internal/direct/directory"
-	"losute/internal/profile"
 )
-
-func TestAvatarDelta(t *testing.T) {
-	h := directory.New("", nil)
-	join := func(id string) directory.Record {
-		return directory.Record{ID: id, Body: []byte{1}, Seq: 1, AvatarSet: true, Avatar: []byte{2}}
-	}
-	h.Update(join("a"))
-	b := h.Update(join("b"))
-	if len(b["a"].Avatar) == 0 {
-		t.Fatal("missing initial avatar")
-	}
-	h.Update(join("c"))
-	renew := directory.Record{ID: "b", Seq: 2, Cursor: b["b"].Cursor}
-	changes := h.Update(renew)
-	if !changes["b"].Full || changes["a"].Avatar != nil || len(changes["c"].Avatar) == 0 {
-		t.Fatal("roster resent a known avatar or omitted the new one")
-	}
-	renew.Avatar = []byte{3}
-	if renew.ValidRequest() {
-		t.Fatal("renewal changed avatar")
-	}
-	large := join("d")
-	large.Avatar = make([]byte, profile.MaxBytes+33)
-	if large.ValidRequest() {
-		t.Fatal("oversize picture accepted")
-	}
-}
 
 func TestCorruptAvatarDoesNotBlockMembership(t *testing.T) {
 	i, err := newInvitation(false)

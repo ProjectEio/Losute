@@ -24,12 +24,12 @@ func TestRepairExpiredMembership(t *testing.T) {
 		if id == a {
 			in.Avatar = avatar
 		}
-		home.Update(in)
+		mustUpdate(t, home, in)
 		if id == b {
-			remote.Update(in)
+			mustUpdate(t, remote, in)
 		}
 	}
-	home.Update(Record{ID: a, Cursor: home.revision, Seq: 2, Mail: map[string][]byte{b: []byte("only B"), c: []byte("only C")}})
+	mustUpdate(t, home, Record{ID: a, Cursor: home.revision, Seq: 2, Mail: map[string][]byte{b: []byte("only B"), c: []byte("only C")}})
 	var ab, ba Link
 	now := time.Now()
 	transfer := func(src, dst *Book, tx, rx *Link) {
@@ -53,7 +53,7 @@ func TestRepairExpiredMembership(t *testing.T) {
 	r := home.records[a]
 	r.beatAt = time.Time{}
 	home.records[a] = r
-	home.Update(Record{ID: a, Cursor: home.revision, Seq: 3})
+	mustUpdate(t, home, Record{ID: a, Cursor: home.revision, Seq: 3})
 	transfer(home, remote, &ab, &ba)
 	if len(ba.need) != 1 || remote.records[a].ID != "" {
 		t.Fatal("missing repair request")
@@ -63,7 +63,7 @@ func TestRepairExpiredMembership(t *testing.T) {
 		t.Fatal("unrelated records requested")
 	}
 	cursor := ab.cursor
-	home.Update(Record{ID: c, Seq: 4, Body: []byte{9}, Cursor: home.revision})
+	mustUpdate(t, home, Record{ID: c, Seq: 4, Body: []byte{9}, Cursor: home.revision})
 	transfer(home, remote, &ab, &ba)
 	if ab.cursor != cursor || !bytes.Equal(remote.records[a].Avatar, avatar) || remote.records[a].Slot != 1 {
 		t.Fatal("repair skipped a change or lost the lease")
@@ -105,7 +105,7 @@ func TestRepairFullRoomPages(t *testing.T) {
 	pending := pendingIDs{}
 	for i := range maxMembers {
 		id := fmt.Sprintf("%016x", i)
-		h.Update(Record{ID: id, Body: []byte{1}, Seq: 1, AvatarSet: true, Avatar: make([]byte, MaxAvatarEnvelope)})
+		mustUpdate(t, h, Record{ID: id, Body: []byte{1}, Seq: 1, AvatarSet: true, Avatar: make([]byte, MaxAvatarEnvelope)})
 		pending.add(id)
 	}
 	pending.add("excess")
@@ -132,18 +132,18 @@ func TestRepairWhenOffersArriveBeforeCards(t *testing.T) {
 			home, via := New(a, nil), New(b, nil)
 			for _, id := range []string{a, b, c, d, e, f} {
 				r := Record{ID: id, Seq: 1, Body: []byte{1}, AvatarSet: true}
-				home.Update(r)
-				via.Update(r)
+				mustUpdate(t, home, r)
+				mustUpdate(t, via, r)
 			}
 			for _, id := range lost {
 				via.remove(id)
 			}
 			home.routes[d], home.routes[e], home.routes[f] = b, b, e
 			cursor := home.revision
-			home.Update(Record{ID: c, Cursor: cursor, Seq: 2, Mail: map[string][]byte{
+			mustUpdate(t, home, Record{ID: c, Cursor: cursor, Seq: 2, Mail: map[string][]byte{
 				b: []byte("local"), d: []byte("transit"), f: []byte("unrelated hop"),
 			}})
-			home.Update(Record{ID: a, Cursor: cursor, Seq: 2, Mail: map[string][]byte{e: []byte("unrelated pair")}})
+			mustUpdate(t, home, Record{ID: a, Cursor: cursor, Seq: 2, Mail: map[string][]byte{e: []byte("unrelated pair")}})
 			page, ack := home.changes(b, cursor, nil)
 			if len(page.Mail) != 3 || len(page.Cards) != 0 {
 				t.Fatal("expected only addressed offers", page)

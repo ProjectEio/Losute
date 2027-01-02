@@ -1,5 +1,5 @@
-// Package signaling handles the loopback test transport. It never sees
-// a room's secret or interprets the encrypted membership records.
+// Package signaling exchanges directory records over loopback HTTP and
+// authenticated invitation channels. Room keys stay with the session.
 package signaling
 
 import (
@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"time"
 
+	"losute/internal/direct/directory"
 	"losute/pkg/tunnel"
 )
 
@@ -23,14 +24,10 @@ func request(ctx context.Context, base string, provider tunnel.Provider, method 
 	if provider != tunnel.ProviderLocal {
 		return nil, errors.New("仅限本机测试")
 	}
-	req, err := http.NewRequestWithContext(ctx, method, base+Path, body)
-	if err != nil {
-		return nil, err
-	}
-	return req, nil
+	return http.NewRequestWithContext(ctx, method, base+Path, body)
 }
 
-func Post(ctx context.Context, base string, provider tunnel.Provider, token string, payload []byte) (*http.Response, error) {
+func post(ctx context.Context, base string, provider tunnel.Provider, token string, payload []byte) (*http.Response, error) {
 	req, err := request(ctx, base, provider, http.MethodPost, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
@@ -63,4 +60,21 @@ func failure(err error) string {
 		return "dns"
 	}
 	return "unreachable"
+}
+
+// ExchangeLocal posts one record to a loopback invitation endpoint.
+func ExchangeLocal(ctx context.Context, base string, provider tunnel.Provider, token string, rec directory.Record) (map[string]directory.Record, error) {
+	res, err := post(ctx, base, provider, token, directory.EncodeRequest(rec))
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	var body []byte
+	if res.StatusCode == http.StatusOK {
+		body, err = io.ReadAll(io.LimitReader(res.Body, directory.MaxSignalResponse+1))
+		if err != nil {
+			return nil, errInvalidReply
+		}
+	}
+	return decodeReply(res.StatusCode, body)
 }

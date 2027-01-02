@@ -14,7 +14,7 @@ func TestMeshDeltaRetriesOnlyMissingParts(t *testing.T) {
 	const b = "000000000000000b"
 	home, remote := New(a, nil), New(b, nil)
 	avatar := bytes.Repeat([]byte{42}, 6000)
-	home.Update(Record{ID: a, Seq: 1, Body: []byte{1}, Avatar: avatar, AvatarSet: true})
+	mustUpdate(t, home, Record{ID: a, Seq: 1, Body: []byte{1}, Avatar: avatar, AvatarSet: true})
 	var send, recv Link
 	now := time.Now()
 	frames := send.Send(home, b, now, false)
@@ -52,7 +52,7 @@ func TestMeshDeltaRetriesOnlyMissingParts(t *testing.T) {
 	if !recv.Receive(remote, a, frames[0]) || remote.revision != revision {
 		t.Fatal("duplicate applied")
 	}
-	home.Update(Record{ID: a, Seq: 2, Cursor: home.revision, Body: []byte{2}})
+	mustUpdate(t, home, Record{ID: a, Seq: 2, Cursor: home.revision, Body: []byte{2}})
 	frames = send.Send(home, b, now, false)
 	if len(frames) != 1 || !recv.Receive(remote, a, frames[0]) || !bytes.Equal(remote.records[a].Avatar, avatar) {
 		t.Fatal("name-only delta resent or cleared avatar")
@@ -64,7 +64,7 @@ func TestConcurrentInvitesResolveSameSlot(t *testing.T) {
 	const b = "000000000000000b"
 	first, second := New(a, nil), New(b, nil)
 	for _, h := range []*Book{first, second} {
-		h.Update(Record{ID: h.self, Seq: 1, Body: []byte{1}, Want: 10})
+		mustUpdate(t, h, Record{ID: h.self, Seq: 1, Body: []byte{1}, Want: 10})
 	}
 	x, _ := first.changes(b, 0, nil)
 	y, _ := second.changes(a, 0, nil)
@@ -80,14 +80,14 @@ func TestConcurrentInvitesResolveSameSlot(t *testing.T) {
 func TestMeshInventoryAndACKCredit(t *testing.T) {
 	h := New("", nil)
 	for i := range 12 {
-		h.Update(Record{ID: fmt.Sprintf("%016x", i), Seq: 1, Body: []byte{1}, AvatarSet: true, Avatar: bytes.Repeat([]byte{42}, 4096)})
+		mustUpdate(t, h, Record{ID: fmt.Sprintf("%016x", i), Seq: 1, Body: []byte{1}, AvatarSet: true, Avatar: bytes.Repeat([]byte{42}, 4096)})
 	}
 	have := h.inventory()
 	known, end := h.changes("new", 0, have)
 	if len(known.Cards) != 0 || end != h.revision {
 		t.Fatal("known profiles resent")
 	}
-	h.Update(Record{ID: "0000000000000001", Seq: 2, Body: []byte{2}, Cursor: h.revision})
+	mustUpdate(t, h, Record{ID: "0000000000000001", Seq: 2, Body: []byte{2}, Cursor: h.revision})
 	delta, _ := h.changes("new", 0, have)
 	if len(delta.Cards) != 1 || delta.Cards[0].Seq != 2 {
 		t.Fatal("inventory hid an update")
@@ -123,11 +123,11 @@ func TestRouteMailResumesAfterCursorAdvanced(t *testing.T) {
 	)
 	h := New(a, nil)
 	for _, id := range []string{a, b, c, d} {
-		h.Update(Record{ID: id, Seq: 1, Body: []byte{1}})
+		mustUpdate(t, h, Record{ID: id, Seq: 1, Body: []byte{1}})
 	}
 	routes := map[string]string{b: b, c: c, d: ""}
 	lookup := func(id string) (string, bool) { hop, ok := routes[id]; return hop, ok }
-	h.Update(Record{ID: a, Seq: 2, Cursor: h.revision, Mail: map[string][]byte{d: []byte("offer")}})
+	mustUpdate(t, h, Record{ID: a, Seq: 2, Cursor: h.revision, Mail: map[string][]byte{d: []byte("offer")}})
 	h.RouteMail(lookup)
 	first, cursor := h.changes(b, 0, nil)
 	if len(first.Mail) != 0 {

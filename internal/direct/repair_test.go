@@ -94,7 +94,9 @@ func TestMeshDepartureRetiresLiveTransport(t *testing.T) {
 		const a, b = "000000000000000a", "000000000000000b"
 		self := directory.Record{ID: a, Slot: 1}
 		book := directory.New(a, nil)
-		book.Update(directory.Record{ID: b, Seq: 1, Body: []byte("peer"), Want: 2})
+		if _, err := book.Update(directory.Record{ID: b, Seq: 1, Body: []byte("peer"), Want: 2}); err != nil {
+			t.Fatal(err)
+		}
 		p := &peer{slot: 2, PeerView: PeerView{ID: b}, paths: map[string]*path{"udp4": {out: make(chan route.Packet)}}}
 		p.ctx, p.cancel = context.WithCancel(t.Context())
 		t.Cleanup(p.cancel)
