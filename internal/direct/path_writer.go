@@ -76,6 +76,9 @@ func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
 	}
 	l.controller.Sent(written, len(pkt.Frame))
 	l.beats.Written(written)
+	if kind == wire.StreamData {
+		return l.probeStream(pkt.Frame, written)
+	}
 	return nil
 }
 

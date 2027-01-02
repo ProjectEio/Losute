@@ -54,12 +54,12 @@ func (l *livePath) readFrames(incoming chan<- *rxFrame, done <-chan struct{}) {
 func (l *livePath) receiveFrames(pkt *rxFrame, incoming <-chan *rxFrame, out <-chan route.Packet) error {
 	for n := 1; ; n++ {
 		kind := pkt.buf[0]
-		err := l.handleFrame(pkt.buf[:pkt.n], pkt)
+		err := l.processFrame(pkt.buf[:pkt.n], pkt)
 		if err != nil {
 			return err
 		}
 		if n == pathBatch || kind != wire.Data && kind != wire.StreamData || len(incoming) == 0 || len(out) > 0 {
-			return nil
+			return l.flushGaps()
 		}
 		pkt = <-incoming
 	}
@@ -84,6 +84,13 @@ func (l *livePath) handle(data []byte) error {
 }
 
 func (l *livePath) handleFrame(data []byte, owned *rxFrame) error {
+	if err := l.processFrame(data, owned); err != nil {
+		return err
+	}
+	return l.flushGaps()
+}
+
+func (l *livePath) processFrame(data []byte, owned *rxFrame) error {
 	defer func() { releaseRxFrame(owned) }()
 	s, p := l.room, l.peer
 	if data[0] == wire.ControlShard {
@@ -140,8 +147,8 @@ func (l *livePath) handleFrame(data []byte, owned *rxFrame) error {
 		l.received++
 		now := time.Now()
 		l.receiver.Observe(seq, sent, len(frame)+route.Overhead, now)
-		if held, err := l.orderStream(seq, &owned); held || err != nil {
-			return err
+		if l.orderStream(seq, &owned) {
+			return nil
 		}
 		s.receiveOwned(p, frame, &owned)
 	}

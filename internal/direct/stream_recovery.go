@@ -72,23 +72,30 @@ func (l *livePath) answerGap(data []byte, now time.Time) error {
 		if e.serial != seq || !now.Before(e.until) || readSpan(e.frame).ports != ports {
 			continue
 		}
-		frame := e.frame
+		entry := *e
 		*e = sentStreamFrame{}
-		cost := len(frame) + route.Overhead
-		if h.credit < cost || (l.mtu.Enabled() && len(frame) > l.mtu.Limit()+route.ShardHeader) {
-			continue
-		}
-		l.packet = binary.BigEndian.AppendUint64(append(l.packet[:0], wire.StreamRepair), seq)
-		l.packet = append(l.packet, frame...)
-		if err := l.write(l.packet); err != nil {
-			if errors.Is(err, errDatagramSize) {
-				continue
-			}
+		if err := l.sendRepair(entry, now); err != nil {
 			return err
 		}
-		h.credit -= cost
-		l.controller.Sent(now, len(frame))
 	}
+	return nil
+}
+
+func (l *livePath) sendRepair(e sentStreamFrame, now time.Time) error {
+	cost := len(e.frame) + route.Overhead
+	if l.history.credit < cost || (l.mtu.Enabled() && len(e.frame) > l.mtu.Limit()+route.ShardHeader) {
+		return nil
+	}
+	l.packet = binary.BigEndian.AppendUint64(append(l.packet[:0], wire.StreamRepair), e.serial)
+	l.packet = append(l.packet, e.frame...)
+	if err := l.write(l.packet); err != nil {
+		if errors.Is(err, errDatagramSize) {
+			return nil
+		}
+		return err
+	}
+	l.history.credit -= cost
+	l.controller.Sent(now, len(e.frame))
 	return nil
 }
 
@@ -115,6 +122,7 @@ type streamOrder struct {
 	high         uint64
 	last, recent streamSpan
 	next         uint64
+	unsent       uint64
 	frontier     uint32 // next TCP byte needed, independent of path serials
 	pending      *[historySlots]streamSlot
 	timer        *time.Timer
@@ -127,6 +135,9 @@ type streamSlot struct {
 }
 
 func (o *streamOrder) request(first, n uint64, budget time.Duration) {
+	if o.unsent == 0 {
+		o.unsent = first
+	}
 	wait := min(recoveryHorizon, route.MaxQueue+budget)
 	until := time.Now().Add(wait)
 	if o.next == 0 {
@@ -150,9 +161,9 @@ func (o *streamOrder) arm(wait time.Duration) {
 	o.timeout = o.timer.C
 }
 
-func (l *livePath) orderStream(seq uint64, owned **rxFrame) (bool, error) {
+func (l *livePath) orderStream(seq uint64, owned **rxFrame) bool {
 	if !l.datagram() || *owned == nil || seq == 0 {
-		return false, nil
+		return false
 	}
 	o := &l.order
 	f := *owned
@@ -161,7 +172,7 @@ func (l *livePath) orderStream(seq uint64, owned **rxFrame) (bool, error) {
 		span = readSpan(f.buf[wire.DataHeader:f.n])
 	}
 	if seq <= o.high {
-		return l.receiveLate(seq, span, owned), nil
+		return l.receiveLate(seq, span, owned)
 	}
 	prev := o.high
 	gap := seq - prev - 1
@@ -176,7 +187,7 @@ func (l *livePath) orderStream(seq uint64, owned **rxFrame) (bool, error) {
 			o.high, o.frontier = seq, span.end
 			l.room.receiveOwned(l.peer, f.buf[wire.DataHeader:f.n], owned)
 			l.drainGap(false)
-			return true, nil
+			return true
 		} else if !same {
 			// A pure ACK or another connection can pass without releasing
 			// this stream's out-of-order data to the TCP stack.
@@ -184,7 +195,7 @@ func (l *livePath) orderStream(seq uint64, owned **rxFrame) (bool, error) {
 			if span.ports != 0 {
 				o.recent = span
 			}
-			return false, nil
+			return false
 		}
 	}
 	if request && o.next == 0 {
@@ -196,28 +207,68 @@ func (l *livePath) orderStream(seq uint64, owned **rxFrame) (bool, error) {
 	}
 	if request {
 		o.request(prev+1, gap, l.beats.Sample.ResponseBudget())
-		var msg [wire.GapSize]byte
-		msg[0] = wire.StreamGap
-		binary.BigEndian.PutUint64(msg[1:], prev+1)
-		msg[9] = byte(gap)
-		if err := l.write(msg[:]); err != nil {
-			return false, err
-		}
 	}
 	if o.next == 0 {
-		return false, nil
+		return false
 	}
 	l.fillGap(seq, owned)
-	return true, nil
+	return true
+}
+
+// Process already queued originals before requesting repairs. No timer or
+// extra read: this runs at the end of the current bounded receive batch.
+func (l *livePath) flushGaps() error {
+	o := &l.order
+	first := o.unsent
+	o.unsent = 0
+	if first == 0 || o.next == 0 {
+		return nil
+	}
+	for i := max(first, o.next); i < o.high; {
+		if !o.missing(i) {
+			i++
+			continue
+		}
+		start := i
+		for i < o.high && i-start < pathBatch && o.missing(i) {
+			i++
+		}
+		var msg [wire.GapSize]byte
+		msg[0], msg[9] = wire.StreamGap, byte(i-start)
+		binary.BigEndian.PutUint64(msg[1:], start)
+		if err := l.write(msg[:]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (o *streamOrder) missing(seq uint64) bool {
+	slot := &o.pending[seq%historySlots]
+	return slot.frame == nil && !slot.until.IsZero()
 }
 
 func (l *livePath) receiveRepair(data []byte, owned **rxFrame) {
 	o := &l.order
-	if o.next == 0 || *owned == nil || len(data) <= wire.RepairHeader {
+	if *owned == nil || len(data) <= wire.RepairHeader {
 		return
 	}
 	seq := binary.BigEndian.Uint64(data[1:])
-	if seq < o.next || seq > o.high || o.pending[seq%historySlots].until.IsZero() || readSpan(data[wire.RepairHeader:]).ports != o.last.ports {
+	frame := data[wire.RepairHeader:]
+	span := readSpan(frame)
+	if span.ports == 0 || span.ports != o.last.ports {
+		return
+	}
+	if o.next == 0 {
+		// An early repair may beat the first evidence of a hole. Require
+		// continuity in both number spaces; never jump over an unseen byte.
+		if seq == o.high+1 && span.start == o.last.end {
+			o.high, o.last, o.recent = seq, span, span
+			l.room.receiveOwned(l.peer, frame, owned)
+		}
+		return
+	}
+	if seq < o.next || seq > o.high || !o.missing(seq) {
 		return
 	}
 	l.fillGap(seq, owned)

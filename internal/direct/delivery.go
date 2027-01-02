@@ -95,6 +95,9 @@ func (s *Session) deliverDatagramLocked(from *peer, packet *route.Datagram, owne
 		}
 		s.addMessage(Message{From: src.Name, FromIP: src.IP, Text: string(data[1:]), Target: target})
 	} else if s.lan.device != nil {
+		if src == from && !group {
+			src.acks.observe(data, now)
+		}
 		packet.Data = data[1:]
 		s.injectPacket(src, group, packet, owned)
 	}
