@@ -9,9 +9,10 @@ import (
 )
 
 // Fit full virtual TCP/UDP datagrams inside one standard 1500-byte IPv6/IPv4
-// UDP tunnel packet (IPv6 Limit = 1394B, leaving headroom for PPPoE/cellular
-// MTU and WindowFEC framing) so bulk streams avoid K=2 sharding.
-const roomMTU = 1380
+// UDP tunnel packet (IPv6 Limit = 1394B; 1400 - 18 = 1382B payload, fitting
+// WindowFEC 1384B <= 1394B and even PPPoE 1492B IPv6 <= 1386B) so bulk streams
+// avoid K=2 sharding.
+const roomMTU = 1400
 
 type roomDevice struct {
 	vnet.Device

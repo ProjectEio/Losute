@@ -136,10 +136,10 @@ func TestZeroLossWirelessJitterAvoidsDuplication(t *testing.T) {
 		t.Fatalf("expected WindowFEC under low loss + 18ms cellular jitter, got %+v", plan)
 	}
 
-	// A full 1380B virtual-MTU datagram (1362B payload) fits intact in one IPv6 1500B UDP shard (1394B limit).
+	// A full 1400B virtual-MTU datagram (1382B payload) fits intact in one IPv6 1500B UDP shard (1394B limit).
 	var pacer Pacer
-	pkts, err := pacer.Schedule(plan, time.Unix(300, 0), 1, make([]byte, 1362))
+	pkts, err := pacer.Schedule(plan, time.Unix(300, 0), 1, make([]byte, 1382))
 	if err != nil || len(pkts) != 1 || pkts[0].Frame[10] != 1 {
-		t.Fatalf("expected single intact shard for 1380B MTU over IPv6, got %d pkts err=%v", len(pkts), err)
+		t.Fatalf("expected single intact shard for 1400B MTU over IPv6, got %d pkts err=%v", len(pkts), err)
 	}
 }
