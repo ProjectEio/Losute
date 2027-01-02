@@ -73,7 +73,9 @@ func drainLink(t *testing.T, from, to *Session) []byte {
 	t.Helper()
 	out := from.peers[to.id].paths["udp4"].out
 	for len(out) > 0 {
-		body, _ := to.peers[from.id].decode((<-out).Frame)
+		packet := to.peers[from.id].decode((<-out).Frame)
+		body := bytes.Clone(packet.Data)
+		packet.Release()
 		if body != nil {
 			return body
 		}
@@ -239,10 +241,12 @@ func TestFullSubnetRelay(t *testing.T) {
 			t.Fatalf("hop %d fragments %d", pos, len(out))
 		}
 		one, two := <-out, <-out
-		if b, _ := prev.decode(two.Frame); b != nil {
+		if packet := prev.decode(two.Frame); packet.Data != nil {
 			t.Fatal("premature reassembly")
 		}
-		b, _ := prev.decode(one.Frame)
+		packet := prev.decode(one.Frame)
+		defer packet.Release()
+		b := packet.Data
 		from, body := s.unwrap(prev, b, now)
 		if here == dst {
 			if from != src || !bytes.Equal(data, body) {
@@ -276,15 +280,17 @@ func BenchmarkTwoHopRelay(b *testing.B) {
 		if err := src.relayVia(target, target.selected, data, now); err != nil {
 			b.Fatal(err)
 		}
-		envelope, _ := via.decode((<-first).Frame)
-		mid.unwrap(via, envelope, now)
+		envelope := via.decode((<-first).Frame)
+		mid.unwrap(via, envelope.Data, now)
+		envelope.Release()
 		if len(second) == 0 {
 			b.Fatal("relay dropped frame")
 		}
-		received, _ := last.decode((<-second).Frame)
-		if sender, got := dst.unwrap(last, received, now); sender != dst.peers[src.id] || !bytes.Equal(got, data) {
+		received := last.decode((<-second).Frame)
+		if sender, got := dst.unwrap(last, received.Data, now); sender != dst.peers[src.id] || !bytes.Equal(got, data) {
 			b.Fatal("lost data")
 		}
+		received.Release()
 	}
 }
 

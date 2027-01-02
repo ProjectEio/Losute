@@ -43,12 +43,21 @@ type Plan struct {
 	Primary, Secondary string
 	K, M               int
 	Duplicate          bool
-	Brake              bool     `json:"-"`
-	draining           bool     // two low-jitter writers observe excess delay
-	Cautious           bool     // reduce repair frequency during RTT inflation
-	Paths              []Sample `json:"-"`
-	Ceiling            float64  `json:"-"` // aggregate peer budget, bytes/s
-	Flow               uint32   `json:"-"` // optional 5-tuple flow hash for in-order affinity
+	WindowFEC          bool            `json:"-"` // use systematic cross-packet GF(2^8) sliding-window FEC when packet fits MTU
+	Brake              bool            `json:"-"`
+	draining           bool            // two low-jitter writers observe excess delay
+	Cautious           bool            // reduce repair frequency during RTT inflation
+	Paths              []Sample        `json:"-"`
+	SharedGroup        [maxPaths]uint8 `json:"-"` // non-zero equal group IDs share a physical bottleneck (RFC 8382 SBD)
+	Ceiling            float64         `json:"-"` // aggregate peer budget, bytes/s
+	Flow               uint32          `json:"-"` // optional 5-tuple flow hash for in-order affinity
+}
+
+// SameBottleneck reports whether two paths in the plan were detected as
+// traversing the same physical bottleneck.
+func (p Plan) SameBottleneck(i, j int) bool {
+	return i >= 0 && j >= 0 && i < maxPaths && j < maxPaths &&
+		p.SharedGroup[i] != 0 && p.SharedGroup[i] == p.SharedGroup[j]
 }
 
 type Selector struct {
@@ -59,7 +68,7 @@ type Selector struct {
 }
 
 func (p *Plan) dropRedundancy() {
-	p.K, p.M, p.Duplicate = 1, 0, false
+	p.K, p.M, p.Duplicate, p.WindowFEC = 1, 0, false, false
 }
 
 // Choose reuses its working set. The returned Plan.Paths is valid until
@@ -245,10 +254,13 @@ func (p *Plan) protect() {
 		if loss < .10 && burst < 3 {
 			p.K, p.M = 2, min(2, p.M)
 		}
+		if main.Queue < 8 {
+			p.WindowFEC = true
+		}
 	}
 	// The earliest copy wins when stripe delays diverge.
 	if p.raceShards(loss) {
-		p.K, p.M = 1, 1
+		p.K, p.M, p.WindowFEC = 1, 1, false
 		p.Duplicate = len(p.Paths) >= 3 && main.Jitter > 12 && loss >= .08 && p.Paths[2].Queue < 10
 	}
 }

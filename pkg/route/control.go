@@ -16,6 +16,7 @@ const (
 type Report struct {
 	Delivery, Queue, Jitter, Loss float64
 	Standing                      float64 // minimum excess transit time during this report, ms
+	RelayCap                      float64 // optional downstream relay bottleneck ceiling, bytes/s (0 = unlimited)
 	Burst, Reordered              int
 }
 
@@ -29,8 +30,8 @@ type Controller struct {
 	probe               Sample
 	// A path that recently built a queue should retain its learned service
 	// rate while draining. An idle window is not evidence of extra capacity.
+	policed   bool
 	service   float64 // observed delivery at a bottleneck, not a negotiated limit
-	limited   int
 	loaded    bool
 	delayed   bool // last loaded report exceeded the path's jitter allowance
 	recent    [3]float64
@@ -53,11 +54,11 @@ func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
 	// rather than carrying a rate learned on the old route indefinitely.
 	recovered := base.Up && c.probe.Up && base.RTT+15 < c.probe.RTT*.75 && base.Jitter*2 < c.probe.Jitter
 	if c.rate == 0 || !base.Up || !prev.Up || recovered {
-		c.rate, c.previousQueue, c.limited, c.service = InitialRate, 0, 0, 0
+		c.rate, c.previousQueue, c.service = InitialRate, 0, 0
 		if !prev.Up && base.Up && base.Name == prev.Name {
 			c.rate = max(c.rate, c.resume)
 		}
-		c.loaded, c.delayed = false, false
+		c.loaded, c.delayed, c.policed = false, false, false
 		c.recent = [3]float64{}
 		c.drainTime = 0
 		if recovered {
@@ -66,9 +67,6 @@ func (c *Controller) Update(base Sample, f Report, capBps float64) Sample {
 		}
 	}
 	c.probe = base
-	if c.limited > 0 {
-		c.limited--
-	}
 	c.recent = [3]float64{f.Delivery, c.recent[0], c.recent[1]}
 	wasLoaded := c.loaded
 	// Compare wire load with wire capacity. A receiver cannot report the
@@ -158,7 +156,7 @@ func (c *Controller) adjustRate(base *Sample, prev Sample, f Report, wasLoaded b
 	reliable := f.Delivery > 1500 && (base.Jitter < 10 || base.Queue > 35 || backlogged)
 	switch {
 	case c.limitedByLoss(f, prev):
-		c.service, c.rate = f.Delivery, f.Delivery
+		c.service, c.rate, c.policed = f.Delivery, f.Delivery, true
 		c.drainTime = 0
 	case c.sharedQueue(*base, f):
 		// Compete for a standing external queue at one frame per RTT per RTT.
@@ -186,7 +184,7 @@ func (c *Controller) adjustRate(base *Sample, prev Sample, f Report, wasLoaded b
 		} else {
 			c.rate *= 1 + gain
 		}
-	case base.Queue < 4 && c.limited == 0 && c.rate < InitialRate:
+	case base.Queue < 4 && c.service == 0 && c.rate < InitialRate:
 		c.rate += 350
 	}
 }
@@ -212,15 +210,15 @@ func (c *Controller) limitedByLoss(f Report, prev Sample) bool {
 // should clear our backlog. If delivery follows actual writes but the
 // standing delay remains, further proportional cuts starve the flow.
 func (c *Controller) sharedQueue(v Sample, f Report) bool {
-	if c.service == 0 || v.MinRTT <= 0 || f.Standing <= queueBudgetMS || f.Loss > 0 || c.meter.rate <= 0 {
+	if isTCP(v.Name) || c.service == 0 || v.MinRTT <= 0 || f.Standing <= queueBudgetMS || f.Loss > 0 || c.meter.rate <= 0 {
 		c.drainTime = 0
 		return false
 	}
-	// Falling delay still resolves our own backlog. A rising queue
-	// with a new write deficit invalidates the shared-queue inference.
+	// A growing queue with a new write deficit invalidates the shared-queue
+	// inference. Delay variation alone cannot prove that our writes caused it.
 	quantum := c.meter.quantum()
 	deficit := f.Delivery+quantum < c.meter.rate
-	if c.standing > f.Standing+v.Jitter || f.Standing > c.standing+v.Jitter && deficit {
+	if f.Standing > c.standing+v.Jitter && deficit {
 		c.drainTime = 0
 		return false
 	}
@@ -235,22 +233,26 @@ func (c *Controller) growth(v, prev Sample, f Report, wasLoaded bool) float64 {
 		if c.rate < c.service {
 			return min(probeHeadroom, c.service/c.rate-1)
 		}
-		// Reopen discovery only after two independent deliveries above the
-		// previous bottleneck. Limit probes to one queue budget per RTT.
-		// One framing boundary can shift a whole datagram between
-		// neighboring windows. Require evidence beyond that uncertainty.
-		target := c.service * 1.04
-		target = max(target, c.service+c.meter.quantum())
-		if !clearQueue || min(f.Delivery, prev.Delivery) <= target {
-			if c.meter.rate > 0 && c.rate > target && max(f.Delivery, prev.Delivery) <= target && f.Loss > 0 && prev.Loss > 0 {
-				return 0
-			}
-			return .012
+		if !clearQueue {
+			return 0
 		}
-		c.service, c.limited = 0, 0
-	}
-	if c.limited > 0 {
-		return .012
+		// One probe outstanding. Over two reports and a return trip,
+		// surplus bytes must fit in the existing queue budget.
+		horizon := 2*ReportInterval + v.ResponseBudget()
+		margin := c.service * float64(MaxQueue) / float64(horizon)
+		// Count only loss common to both reports as erased wire load.
+		// A dropping policer has no queue and must prove higher net delivery.
+		supported := min(f.Delivery, prev.Delivery)
+		if !c.policed {
+			supported /= max(.5, 1-min(f.Loss, prev.Loss))
+			if c.meter.rate > 0 {
+				supported = min(supported, c.meter.rate)
+			}
+		}
+		if supported <= c.service+margin/2 {
+			return max(0, (c.service+margin)/c.rate-1)
+		}
+		c.service, c.policed = 0, false
 	}
 	if clearQueue && v.Jitter < cleanJitterMS && v.Loss < .02 && prev.Up && prev.Loss < .02 && prev.Jitter < cleanJitterMS && wasLoaded {
 		// Once near a measured bottleneck, a full doubling would inject a
@@ -299,9 +301,8 @@ func (c *Controller) drain(v Sample) {
 		capacity = c.recent[0]
 	}
 	lowerService := v.Queue > queueBudgetMS && capacity < c.service
-	if c.limited == 0 || v.tailDrop || v.Queue > c.previousQueue+v.Jitter || lowerService {
-		c.service = min(c.rate, capacity)
+	if c.service == 0 || v.tailDrop || v.Queue > c.previousQueue+v.Jitter || lowerService {
+		c.service, c.policed = min(c.rate, capacity), false
 	}
 	c.rate = min(c.rate, c.service*horizon/(horizon+v.Queue))
-	c.limited = 10
 }

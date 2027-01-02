@@ -30,12 +30,21 @@ func TestReorderGraceLearnsAndExpires(t *testing.T) {
 	if f := r.Snapshot(at); f.Loss != 0 || f.Burst != 0 || f.Reordered != 1 {
 		t.Fatal("pending reorder treated as loss", f)
 	}
-	// If the other gap never fills it must not be hidden indefinitely.
-	for i := range 6 {
-		r.Snapshot(at.Add(time.Duration(i+1) * 150 * time.Millisecond))
+	// The grace region shrinks on idle reports. The pending hole
+	// must be charged once, independently of the already reported prefix.
+	losses := 0
+	for i := range 7 {
+		f := r.Snapshot(at.Add(time.Duration(i+1) * ReportInterval))
+		if f.Loss == 0 && f.Burst == 0 {
+			continue
+		}
+		if f.Burst != 1 || f.Loss != 1-float64(5)/6 {
+			t.Fatal("unresolved gap", f)
+		}
+		losses++
 	}
-	if f := r.Snapshot(at.Add(time.Second)); f.Burst != 1 || f.Loss != 1-float64(60)/61 {
-		t.Fatal("unresolved loss hidden by grace", f)
+	if losses != 1 {
+		t.Fatalf("pending hole charged %d times", losses)
 	}
 	r.Observe(57, at.UnixMicro(), 300, at.Add(time.Second))
 	if f := r.Snapshot(at.Add(1500 * time.Millisecond)); f.Loss != 0 || f.Burst != 0 {

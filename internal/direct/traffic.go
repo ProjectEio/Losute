@@ -65,7 +65,9 @@ func (s *Session) choose(p *peer) {
 	p.Paths = samples
 	old := p.Plan.Primary
 	now := time.Now()
+	p.sbd.Observe(now, samples)
 	p.Plan = p.picker.ChooseAt(samples, true, true, now)
+	p.sbd.Apply(&p.Plan)
 	s.refreshPressure(now)
 	if p.absent && !p.hasTransport() {
 		s.lan.recheck = true

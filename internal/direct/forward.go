@@ -97,11 +97,11 @@ func (s *Session) unwrap(from *peer, b []byte, now time.Time) (*peer, []byte) {
 		used.add(slot)
 	}
 	if at+1 < n {
-		s.forward(s.lan.bySlot[path[at+1]], b, now)
+		s.forward(from.slot, s.lan.bySlot[path[at+1]], b, now)
 		return nil, nil
 	}
 	origin := s.lan.bySlot[path[0]]
-	// Decoder.Push transfers ownership of this datagram to the receiver.
+	// The receiver owns the decoded datagram until delivery completes.
 	ciphertext := b[3+n:]
 	body, err := origin.pair.Open(ciphertext[:0], nil, ciphertext, s.relayFrames.context(b[:3+n]))
 	if err != nil || !application(body[8:]) || !origin.seen.accept(binary.BigEndian.Uint64(body)) {
@@ -114,13 +114,20 @@ func (s *Session) unwrap(from *peer, b []byte, now time.Time) (*peer, []byte) {
 // A forwarder can only advance one position along an existing direct
 // link. It cannot recursively route, choose a different recipient, or
 // turn an arriving envelope into an arbitrary network request.
-func (s *Session) forward(next *peer, b []byte, now time.Time) {
+func (s *Session) forward(fromSlot byte, next *peer, b []byte, now time.Time) {
 	if !next.advert.current(now) {
 		s.forwardDrops++
 		return
 	}
 	b[1]++
-	if s.sendDirect(next, b, true) != nil {
+	err := s.sendDirect(next, b, true)
+	if err != nil {
 		s.forwardDrops++
 	}
+	var nextRate, nextQueue float64
+	for i := range next.Plan.Paths {
+		nextRate += next.Plan.Paths[i].Rate
+		nextQueue = max(nextQueue, next.Plan.Paths[i].Queue)
+	}
+	s.backpressure.ObserveForward(fromSlot, next.slot, err != nil, nextRate, nextQueue, now)
 }

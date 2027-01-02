@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	interval  = heartbeat.Interval
-	pathBatch = 8
+	interval       = heartbeat.Interval
+	pathBatch      = 32
+	pacingCoalesce = 250 * time.Microsecond
 )
 
 // A live path has one writer. It owns the pacing timer, probe history,
@@ -198,7 +199,7 @@ func (l *livePath) sendReady(pkt route.Packet, out <-chan route.Packet, incoming
 			l.peer.writable.send()
 		}
 		now := time.Now()
-		if now.Before(pkt.At) {
+		if pkt.At.Sub(now) > pacingCoalesce {
 			return pkt, nil
 		}
 		if err := l.transmit(pkt, now); err != nil {

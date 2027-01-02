@@ -7,9 +7,9 @@ import (
 	"losute/internal/traversal"
 )
 
-// Peer revision 2 carries the standing transit delay in every ping.
+// Peer revision 3 includes standing delay and relay capacity in every ping.
 // Signaling servers forward opaque profiles and do not negotiate it.
-const peerRevision byte = 2
+const peerRevision byte = 3
 
 func encodeHello(h hello) []byte {
 	w := make(meshWriter, 0, 16+len(h.Name)+len(h.MAC)+len(h.RelayKey))

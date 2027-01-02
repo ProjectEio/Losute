@@ -113,11 +113,11 @@ func TestFlowReservationCommitsOnlyOnSuccess(t *testing.T) {
 	if p.accepted != len(payload)+FrameOverhead || p.flows.slot(plan.Flow).path != plan.Primary {
 		t.Fatal("missing binding or byte debt")
 	}
-	before := *p.flows.slot(plan.Flow)
+	before := p.flows.slot(plan.Flow).binding
 	if _, err := p.ScheduleInto(nil, plan, at.Add(time.Millisecond), 3, payload, func(string) int { return 0 }); !errors.Is(err, ErrBusy) {
 		t.Fatal(err)
 	}
-	if *p.flows.slot(plan.Flow) != before {
+	if p.flows.slot(plan.Flow).binding != before {
 		t.Fatal("rejection extended an existing binding")
 	}
 }

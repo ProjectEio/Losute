@@ -4,10 +4,15 @@ import "time"
 
 // Keep the table out of the draft copied for each reservation. Only an
 // accepted datagram commits a binding. Two ways share each hash bucket.
+type binding struct {
+	id          uint32
+	path        string
+	last, spill time.Time
+}
+
 type flowlet struct {
-	id                        uint32
-	path                      string
-	last, checked, burstUntil time.Time
+	binding
+	offered, burstUntil time.Time
 }
 
 const flowBuckets = 256
@@ -31,18 +36,25 @@ func (t *flowTable) slot(id uint32) *flowlet {
 // Preserve the application's observed cadence for frame bursts. A quiet
 // interval may fund one batch, never a permanent extension of the queue.
 func (s *Pacer) flowWindow(p *Plan, now time.Time, size int, capacity float64, window time.Duration) time.Duration {
-	if p.Flow == 0 || p.draining || window == MaxQueue {
+	if p.Flow == 0 || s.flows == nil {
 		return window
 	}
+	f := s.flows.slot(p.Flow)
 	gap := MaxQueue
-	if s.flows != nil {
-		f := s.flows.slot(p.Flow)
-		if f.id == p.Flow {
-			gap = now.Sub(f.last)
-			window = max(window, f.burstUntil.Sub(now))
+	if f.id == p.Flow {
+		// Refused offers still belong to the application clock. Congested
+		// writers must not create a fictitious idle period and earn credit.
+		gap = now.Sub(f.offered)
+		f.offered = now
+		credit := f.burstUntil.Sub(now)
+		if gap > window {
+			f.burstUntil = now.Add(min(MaxQueue, gap))
+		}
+		if !p.draining {
+			window = max(window, credit)
 		}
 	}
-	if gap < window {
+	if gap < window || p.draining || window == MaxQueue {
 		return window
 	}
 	if float64(size) < s.mean {
@@ -65,13 +77,8 @@ func (p *Plan) affinityWindow() time.Duration {
 	return MaxQueue + time.Duration((high-low)*float64(time.Millisecond)/2)
 }
 
-func (p *Plan) eligible(path string) bool {
-	for _, v := range p.Paths {
-		if v.Name == path {
-			return !v.Late && v.Queue < float64(MaxQueue/time.Millisecond) && (!isTCP(path) || path == p.Primary)
-		}
-	}
-	return false
+func (p *Plan) eligible(v Sample) bool {
+	return !v.Late && v.Queue < queueBudgetMS && (!isTCP(v.Name) || v.Name == p.Primary)
 }
 
 func (s *Pacer) remember(p *Plan, now time.Time, path string) {
@@ -79,20 +86,34 @@ func (s *Pacer) remember(p *Plan, now time.Time, path string) {
 		s.flows = new(flowTable)
 	}
 	f := s.flows.slot(p.Flow)
-	gap := now.Sub(f.last)
-	if f.id == p.Flow && gap > 0 {
-		f.burstUntil = now.Add(min(MaxQueue, gap))
-	}
-	if f.id != p.Flow || !p.eligible(f.path) || gap >= p.affinityWindow() {
-		*f = flowlet{id: p.Flow, path: path, last: now, checked: now}
+	if f.id != p.Flow {
+		*f = flowlet{binding: binding{id: p.Flow, path: path, last: now}, offered: now}
 		return
 	}
-	// One overflowing packet is not a reason to migrate a whole stream.
-	// At the next decision epoch the successful assignment becomes binding.
-	if now.Sub(f.checked) >= ReportInterval {
-		f.path, f.checked = path, now
+	// A single spill starts a measurement interval. Only a subsequent
+	// assignment after that interval can move the binding.
+	if !p.bound(f, now, p.affinityWindow()) {
+		f.binding = binding{id: p.Flow, path: path, last: now}
+		return
 	}
 	f.last = now
+	if f.path != path && f.spill.IsZero() {
+		f.spill = now
+	}
+}
+
+// Reconsider an active binding only after the writer has actually
+// overflowed and enough time has elapsed to observe its response.
+func (p *Plan) bound(f *flowlet, now time.Time, lifetime time.Duration) bool {
+	if now.Sub(f.last) >= lifetime {
+		return false
+	}
+	for _, v := range p.Paths {
+		if v.Name == f.path {
+			return p.eligible(v) && (f.spill.IsZero() || now.Sub(f.spill) < v.ResponseBudget())
+		}
+	}
+	return false
 }
 
 func (s *Pacer) stickyPath(p *Plan, now time.Time) string {
@@ -102,7 +123,7 @@ func (s *Pacer) stickyPath(p *Plan, now time.Time) string {
 	lifetime := p.affinityWindow()
 	if s.flows != nil {
 		f := s.flows.slot(p.Flow)
-		if f.id == p.Flow && now.Sub(f.last) < lifetime && now.Sub(f.checked) < ReportInterval && p.eligible(f.path) {
+		if f.id == p.Flow && p.bound(f, now, lifetime) {
 			return f.path
 		}
 	}
@@ -132,7 +153,7 @@ func (s *Pacer) stickyPath(p *Plan, now time.Time) string {
 	best := ""
 	var share float64
 	for i, v := range p.Paths {
-		if isTCP(v.Name) || !p.eligible(v.Name) {
+		if isTCP(v.Name) || !p.eligible(v) {
 			continue
 		}
 		projected := v.rate() * (1 - v.Loss) / float64(active[i]+1)

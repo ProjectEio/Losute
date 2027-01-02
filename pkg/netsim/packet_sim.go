@@ -124,11 +124,13 @@ type flowSim struct {
 	shared                    map[int]*flowFIFO
 	pacer                     route.Pacer
 	picker                    route.Selector
+	sbd                       route.SharedBottleneck
 	decoder                   route.Decoder
 	guard                     route.UplinkGuard
 	batch                     route.Batch
 	plan                      route.Plan
 	seq                       uint64
+	meta                      map[uint64]flowPacket
 	flows                     map[uint32]uint64
 	high                      map[uint32]uint64
 	report                    FlowReport
@@ -156,7 +158,7 @@ func RunFlowSim(name string, phases []FlowPhase, multi, fecEnabled bool, seed ui
 // RunFlowSimWithCross executes RunFlowSim with optional competing external
 // TCP CUBIC or UDP cross-traffic sharing a physical FIFO queue.
 func RunFlowSimWithCross(name string, phases []FlowPhase, cross *FlowCrossTraffic, multi, fecEnabled bool, seed uint64) FlowReport {
-	s := flowSim{start: time.Unix(1000, 0), multi: multi, fec: fecEnabled, flows: make(map[uint32]uint64), high: make(map[uint32]uint64),
+	s := flowSim{start: time.Unix(1000, 0), multi: multi, fec: fecEnabled, meta: make(map[uint64]flowPacket), flows: make(map[uint32]uint64), high: make(map[uint32]uint64),
 		links: make(map[string]*flowPipe), shared: make(map[int]*flowFIFO)}
 	s.report.Name = name
 	s.report.DurationSec = phases[len(phases)-1].UntilSec
@@ -223,7 +225,9 @@ func (s *flowSim) choose(now time.Time) {
 		pressure.Add(p.updated, p.sample)
 	}
 	s.guard.Observe(pressure)
+	s.sbd.Observe(now, samples)
 	s.plan = s.picker.ChooseAt(samples, s.multi, s.fec, now)
+	s.sbd.Apply(&s.plan)
 }
 
 func (s *flowSim) feedback(p *flowPipe, at time.Time) {
@@ -311,6 +315,7 @@ func (s *flowSim) emit(app flowPacket, payload []byte) {
 		s.rejected++
 		return
 	}
+	s.meta[s.seq] = app
 	for _, pkt := range packets {
 		p := s.links[pkt.Path]
 		// The scheduler reuses descriptors, but frame storage is immutable.
@@ -320,15 +325,34 @@ func (s *flowSim) emit(app flowPacket, payload []byte) {
 
 func (s *flowSim) receive(p *flowPipe, pkt route.Packet, app flowPacket, seq uint64, at time.Time) {
 	p.rx.Observe(seq, pkt.At.UnixMicro(), len(pkt.Frame)+route.Overhead, at)
-	data, rec := s.decoder.Push(pkt.Frame)
-	if data == nil {
-		return
+	dgram := s.decoder.Take(pkt.Frame)
+	if len(dgram.Data) > 0 {
+		s.recordDelivery(dgram, app, at)
+		dgram.Release()
+	}
+	for {
+		extra, ok := s.decoder.DrainRecovered()
+		if !ok {
+			return
+		}
+		s.recordDelivery(extra, app, at)
+		extra.Release()
+	}
+}
+
+func (s *flowSim) recordDelivery(dgram route.Datagram, fallback flowPacket, at time.Time) {
+	app := fallback
+	if dgram.Seq != 0 {
+		if orig, ok := s.meta[dgram.Seq]; ok {
+			app = orig
+			delete(s.meta, dgram.Seq)
+		}
 	}
 	r := &s.report
 	r.Delivered++
-	r.Recovered += rec
+	r.Recovered += dgram.Recovered
 	if at.Before(s.end) {
-		s.delivered += len(data)
+		s.delivered += len(dgram.Data)
 	}
 	delay := millis(at.Sub(app.at))
 	s.delays = append(s.delays, delay)

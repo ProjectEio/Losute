@@ -10,9 +10,11 @@ import (
 )
 
 const (
-	Interval       = route.ReportInterval
-	growthInterval = route.MinReportInterval
-	maxTimeout     = 1800 * time.Millisecond
+	Interval             = route.ReportInterval
+	ModerateIdleInterval = 450 * time.Millisecond
+	IdleInterval         = 750 * time.Millisecond
+	growthInterval       = route.MinReportInterval
+	maxTimeout           = 1800 * time.Millisecond
 	// Include both endpoints of the response window and one delayed tick.
 	flightSlots = uint64(maxTimeout/growthInterval) + 2
 )
@@ -30,6 +32,7 @@ type Window struct {
 	history                    uint64
 	depth                      int
 	clock                      route.FeedbackClock
+	period                     time.Duration
 	lastData, idleSince        time.Time
 	idleMin                    float64
 }
@@ -40,7 +43,28 @@ type flight struct {
 }
 
 func (m *Window) FeedbackInterval(f route.Report) time.Duration {
-	return m.clock.Next(m.Sample, f)
+	next := m.clock.Next(m.Sample, f)
+	m.period = next
+	return next
+}
+
+// FeedbackIntervalFor relaxes idle heartbeat cadence in large mesh rooms
+// (saving up to 80% idle control traffic at 254 nodes) while preserving
+// crisp 50-150ms feedback for active peers and small rooms.
+func (m *Window) FeedbackIntervalFor(now time.Time, f route.Report, peerCount int) time.Duration {
+	next := m.clock.Next(m.Sample, f)
+	if peerCount > 8 && f.Delivery == 0 && m.Sample.Up && !m.Sample.Late &&
+		!m.lastData.IsZero() && now.Sub(m.lastData) >= route.PathIdle ||
+		peerCount > 8 && f.Delivery == 0 && m.Sample.Up && !m.Sample.Late &&
+			m.lastData.IsZero() && now.Sub(m.start) >= route.PathIdle {
+		if peerCount > 32 {
+			next = IdleInterval
+		} else {
+			next = ModerateIdleInterval
+		}
+	}
+	m.period = next
+	return next
 }
 
 // Written marks a successful data transmission. Only a sustained idle
@@ -158,9 +182,10 @@ func (m *Window) late(now time.Duration) bool {
 
 func (m *Window) Ping(now time.Time, padded bool) uint64 {
 	timeout := m.Timeout()
+	cadence := max(Interval, m.period)
 	elapsed := now.Sub(m.start)
 	m.retire(elapsed, timeout)
-	if now.Sub(m.Last) > timeout+Interval {
+	if now.Sub(m.Last) > timeout+cadence {
 		m.Sample.Up = false
 	}
 	m.Sample.Late = m.Sample.Up && m.late(elapsed)

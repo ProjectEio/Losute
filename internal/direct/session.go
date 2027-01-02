@@ -33,6 +33,7 @@ type Session struct {
 	signal                  signalState
 	lastPressure, lastRoute time.Time
 	guard                   route.UplinkGuard
+	backpressure            route.RelayBackpressure
 	private                 *ecdh.PrivateKey
 	advertSeq               uint64
 	forwarded, forwardDrops int

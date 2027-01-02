@@ -156,7 +156,7 @@ type candidate struct {
 
 func (d *draft) reserve(frame []byte, avoid, other string, repair bool) bool {
 	p := &d.plan
-	best := candidate{path: -1}
+	best, bound := candidate{path: -1}, candidate{path: -1}
 	for j := range p.Paths {
 		v := &p.Paths[j]
 		if v.Name == avoid || v.Name == other || d.slots[j] <= 0 {
@@ -166,12 +166,22 @@ func (d *draft) reserve(frame []byte, avoid, other string, repair bool) bool {
 		if !ok {
 			continue
 		}
-		if !repair && v.Name == d.sticky && option.start.Sub(d.now) <= MaxQueue/2 {
-			best = option
-			break
+		if !repair && v.Name == d.sticky {
+			bound = option
 		}
 		if best.path < 0 || option.score < best.score {
 			best = option
+		}
+	}
+	// Keep the current flow on its writer while arrival intervals
+	// overlap. Spill only if even the late estimate on the other writer
+	// beats the early estimate on this one, or this writer is unavailable.
+	if bound.path >= 0 && bound.path != best.path {
+		fast, sticky := p.Paths[best.path], p.Paths[bound.path]
+		lead := float64(bound.end.Sub(best.end))/float64(time.Millisecond) + (sticky.RTT-fast.RTT)/2
+		withinBudget := bound.end.Sub(d.now)+time.Duration(sticky.RTT*float64(time.Millisecond)/2) <= MaxQueue
+		if bound.start.Equal(d.now) || withinBudget || lead <= sticky.Jitter+fast.Jitter {
+			best = bound
 		}
 	}
 	if best.path < 0 {

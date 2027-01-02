@@ -120,10 +120,44 @@ func WireBytes(packets []Packet) int {
 }
 
 // RelayBudget limits aggregate forwarding on one volunteer, including
-// all redundant frames, and temporarily withdraws a saturated route.
+// all redundant frames, using a smooth token bucket without long hard
+// blackout cliffs when traffic transiently exceeds the configured rate.
 type RelayBudget struct {
 	at, blockedUntil time.Time
 	tokens           float64
+}
+
+func (b *RelayBudget) refill(now time.Time, kbps int) (rate, burst float64) {
+	rate = float64(kbps) * 125
+	burst = max(4096., rate*.05)
+	if b.at.IsZero() {
+		b.tokens = burst
+	} else if dt := now.Sub(b.at).Seconds(); dt > 0 {
+		b.tokens = min(burst, b.tokens+dt*rate)
+	}
+	b.at = now
+	return rate, burst
+}
+
+// SoftCap returns the steady byte/s limit for a positive kbps cap (0 if unlimited).
+func (b *RelayBudget) SoftCap(kbps int) float64 {
+	if kbps <= 0 {
+		return 0
+	}
+	return float64(kbps) * 125
+}
+
+// Wait returns how long until size bytes can be admitted under kbps.
+func (b *RelayBudget) Wait(now time.Time, size, kbps int) time.Duration {
+	if kbps <= 0 || size <= 0 {
+		return 0
+	}
+	rate, _ := b.refill(now, kbps)
+	if b.tokens >= float64(size) {
+		return 0
+	}
+	wait := time.Duration((float64(size) - b.tokens) / rate * float64(time.Second))
+	return min(ReportInterval, max(time.Millisecond, wait))
 }
 
 func (b *RelayBudget) Take(now time.Time, size, kbps int) bool {
@@ -134,16 +168,12 @@ func (b *RelayBudget) Take(now time.Time, size, kbps int) bool {
 	if kbps < 0 || size < 0 {
 		return false
 	}
-	rate := float64(kbps) * 125
-	burst := max(4096., rate*.05)
-	if b.at.IsZero() {
-		b.tokens = burst
-	} else {
-		b.tokens = min(burst, b.tokens+now.Sub(b.at).Seconds()*rate)
-	}
-	b.at = now
+	rate, _ := b.refill(now, kbps)
 	if b.tokens < float64(size) {
-		b.blockedUntil = now.Add(450 * time.Millisecond)
+		// Soft deficit pause: wait only until tokens refill for this frame
+		// (bounded by one ReportInterval) instead of a 450ms hard blackout.
+		deficit := time.Duration((float64(size) - b.tokens) / rate * float64(time.Second))
+		b.blockedUntil = now.Add(min(ReportInterval, max(time.Millisecond, deficit)))
 		return false
 	}
 	b.tokens -= float64(size)
@@ -153,12 +183,16 @@ func (b *RelayBudget) Take(now time.Time, size, kbps int) bool {
 func (b *RelayBudget) Blocked(now time.Time) bool { return now.Before(b.blockedUntil) }
 
 const (
-	RelayLoadPenalty = 0.5 // cost added per active route above the fair-share threshold
-	HopHysteresis    = 4.0 // cost bonus for keeping the previously selected first hop
+	RelayLoadPenalty   = 0.5  // cost added per active route above the fair-share threshold
+	HopHysteresis      = 4.0  // cost bonus for keeping the previously selected first hop
+	MaxRelayLoadCost   = 60.0 // upper bound on progressive overload pricing
+	mildOverloadRoutes = int(HopHysteresis / RelayLoadPenalty)
 )
 
 // LoadPenalty adds progressive pricing only when a volunteer carries more than
 // threshold active downstream routes, adapting cleanly to any room size.
+// Mild overload stays within HopHysteresis to avoid route flapping; severe
+// overload scales progressively above HopHysteresis so saturated hubs shed load.
 func LoadPenalty(active, threshold int) float64 {
 	if threshold < 2 {
 		threshold = 2
@@ -166,9 +200,11 @@ func LoadPenalty(active, threshold int) float64 {
 	if active <= threshold {
 		return 0
 	}
-	// The previous distribution is only an estimate. A penalty larger
-	// than the switch margin makes all flows move together each tick.
-	return min(HopHysteresis, float64(active-threshold)*RelayLoadPenalty)
+	excess := active - threshold
+	if excess <= mildOverloadRoutes {
+		return float64(excess) * RelayLoadPenalty
+	}
+	return min(MaxRelayLoadCost, HopHysteresis+float64(excess-mildOverloadRoutes)*0.75)
 }
 
 // RelayAffinity breaks near-ties consistently per source and destination.

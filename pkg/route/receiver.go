@@ -29,10 +29,10 @@ func (c *lossCount) record(ok bool) {
 }
 
 type receiveWindow struct {
-	highest, base, reported uint64
-	seen                    [seenBits / 64]uint64
-	prefix                  lossCount
-	depth, reordered        int
+	highest, base    uint64
+	seen             [seenBits / 64]uint64
+	prefix           lossCount
+	depth, reordered int
 }
 
 func (w *receiveWindow) has(seq uint64) bool {
@@ -69,10 +69,6 @@ func (w *receiveWindow) accept(seq uint64) bool {
 		return false
 	}
 	if seq > w.highest {
-		if w.reported > w.base {
-			w.base = w.reported
-			w.prefix = lossCount{}
-		}
 		w.shift(seq)
 	} else {
 		if w.has(seq) {
@@ -94,12 +90,15 @@ func (w *receiveWindow) report() Report {
 	if w.highest-w.base <= uint64(grace) {
 		return f
 	}
-	w.reported = w.highest - uint64(grace)
+	// Retire once at report time, even if the next window is idle or
+	// contains only late arrivals. The grace region remains mutable.
+	end := w.highest - uint64(grace)
 	stats := w.prefix
-	for seq := w.base; seq < w.reported; {
-		seq++
-		stats.record(w.has(seq))
+	for w.base < end {
+		w.base++
+		stats.record(w.has(w.base))
 	}
+	w.prefix = lossCount{}
 	f.Loss = 1 - float64(stats.received)/float64(stats.expected)
 	f.Burst = int(min(stats.longest, 255))
 	return f

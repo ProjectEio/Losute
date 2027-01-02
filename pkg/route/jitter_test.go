@@ -13,8 +13,8 @@ func TestNoisyPathPartialWindows(t *testing.T) {
 			delay := float64(1 + i%3)
 			v.RTT = v.MinRTT + delay
 			next := c.Update(v, Report{Queue: delay, Delivery: load * rate}, 0)
-			if next.Rate <= rate || c.limited != 0 {
-				t.Fatalf("load %.2f report %d: rate %.0f -> %.0f, cooldown %d", load, i, rate, next.Rate, c.limited)
+			if next.Rate <= rate || c.service != 0 {
+				t.Fatalf("load %.2f report %d: rate %.0f -> %.0f, service %g", load, i, rate, next.Rate, c.service)
 			}
 			rate = next.Rate
 		}
@@ -32,19 +32,19 @@ func TestNoisyPathSpikeAndBacklog(t *testing.T) {
 		step(2)
 		before := step(2)
 		spike := jitter * 1.2
-		if got := step(spike); got.Rate != before.Rate || c.limited != 0 || got.Queue > 0 {
-			t.Fatalf("isolated spike caused congestion response: %+v, cooldown %d", got, c.limited)
+		if got := step(spike); got.Rate != before.Rate || c.service != 0 || got.Queue > 0 {
+			t.Fatalf("isolated spike caused congestion response: %+v, service %g", got, c.service)
 		}
 		resumed := step(2)
-		if resumed.Rate <= before.Rate || c.limited != 0 {
+		if resumed.Rate <= before.Rate || c.service != 0 {
 			t.Fatal("no recovery after one spike")
 		}
 		step(spike)
 		c.MissingFeedback()
-		if got := step(spike); got.Rate != resumed.Rate || c.limited != 0 {
+		if got := step(spike); got.Rate != resumed.Rate || c.service != 0 {
 			t.Fatal("a missing report joined two isolated spikes")
 		}
-		if got := step(spike); got.Rate >= resumed.Rate || c.limited == 0 {
+		if got := step(spike); got.Rate >= resumed.Rate || c.service == 0 {
 			t.Fatalf("sustained delay ignored: %+v", got)
 		}
 	}

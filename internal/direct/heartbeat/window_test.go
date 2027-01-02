@@ -98,7 +98,37 @@ func TestFeedbackInterval(t *testing.T) {
 			t.Fatalf("step %d: got %v, want %v", i, got, step.want)
 		}
 	}
+}
 
+func TestDualRateIdleHeartbeat254Nodes(t *testing.T) {
+	start := time.Unix(100, 0)
+	w := New(start, route.Sample{Up: true, RTT: 20, MinRTT: 20, Jitter: 2})
+	w.Pong(w.Ping(start, false), start.Add(20*time.Millisecond))
+
+	// Small room stays at standard 150ms even when idle.
+	later := start.Add(route.PathIdle + time.Second)
+	if got := w.FeedbackIntervalFor(later, route.Report{}, 4); got != Interval {
+		t.Fatalf("small room idle interval=%v want %v", got, Interval)
+	}
+	// 254-node room relaxes idle peers to 750ms (80% control traffic reduction).
+	if got := w.FeedbackIntervalFor(later, route.Report{}, 253); got != IdleInterval {
+		t.Fatalf("254-node idle interval=%v want %v", got, IdleInterval)
+	}
+	// Idle 750ms heartbeat must not falsely mark a healthy path down.
+	w.Pong(w.Ping(later, false), later.Add(20*time.Millisecond))
+	w.Ping(later.Add(IdleInterval), false)
+	if !w.Sample.Up {
+		t.Fatal("idle 750ms cadence falsely marked healthy path down")
+	}
+	// Resuming data traffic immediately restores active 150ms cadence.
+	w.Written(later.Add(IdleInterval))
+	if got := w.FeedbackIntervalFor(later.Add(IdleInterval+100*time.Millisecond), route.Report{Delivery: 50000}, 253); got != Interval {
+		t.Fatalf("active peer interval=%v want %v", got, Interval)
+	}
+}
+
+func TestFeedbackRequiresHealthyPath(t *testing.T) {
+	sample := route.Sample{Up: true, RTT: 4, Jitter: 1}
 	// A higher delivery rate alone must not override delay or loss.
 	for _, tc := range []struct {
 		name   string

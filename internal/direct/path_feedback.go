@@ -29,12 +29,14 @@ func (l *livePath) heartbeat(tick *time.Ticker) error {
 
 	b := binary.BigEndian.AppendUint64(append(l.packet[:0], wire.Ping), seq)
 	report := l.receiver.Snapshot(now)
-	if next := l.beats.FeedbackInterval(report); next != l.period {
+	s.mu.Lock()
+	peerCount := len(s.peers)
+	if next := l.beats.FeedbackIntervalFor(now, report, peerCount); next != l.period {
 		tick.Reset(next)
 		l.period = next
 	}
-	s.mu.Lock()
 	s.refreshPressure(now)
+	report.RelayCap = s.backpressure.CapFor(p.slot, now)
 	b = wire.AppendReport(b, report)
 	b = s.appendLinks(b, p, now)
 	book := s.book
@@ -94,7 +96,7 @@ func (l *livePath) expired(now time.Time) bool {
 	s, p, m := l.room, l.peer, &l.beats
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if now.Sub(l.path.updated) > interval*3/2 || m.Sample.Up != l.path.sample.Up {
+	if now.Sub(l.path.updated) > max(interval, l.period)*3/2 || m.Sample.Up != l.path.sample.Up {
 		l.update(now, l.controller.Tick(now, m.Sample))
 	}
 	if m.Sample.Late != l.path.sample.Late {
@@ -153,8 +155,9 @@ func (l *livePath) feedback(data []byte) error {
 	l.lastReport = seq
 	feedback := wire.DecodeReport(data[9:])
 	now := time.Now()
-	sample := l.controller.Feedback(now, l.beats.Sample, feedback, 0)
+	sample := l.controller.Feedback(now, l.beats.Sample, feedback, feedback.RelayCap)
 	l.room.mu.Lock()
+	l.room.backpressure.ObserveDownstreamCap(l.peer.slot, feedback.RelayCap, now)
 	l.room.readLinks(l.peer, links, now)
 	l.update(now, sample)
 	l.room.mu.Unlock()

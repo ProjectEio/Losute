@@ -22,7 +22,7 @@ type roomDevice struct {
 type injection struct {
 	src, dst byte
 	group    bool
-	segment  vnet.Segment
+	packet   route.Datagram
 }
 
 func (s *Session) startDevice() error {
@@ -72,6 +72,10 @@ func (s *Session) runDevice(d *roomDevice) {
 	s.mu.Unlock()
 	close(d.inject)
 	<-done
+	// Cancellation may have stopped the writer before it drained the queue.
+	for x := range d.inject {
+		x.packet.Release()
+	}
 }
 
 func (s *Session) writeDevice(d *roomDevice) {
@@ -91,10 +95,12 @@ func (s *Session) writeDevice(d *roomDevice) {
 			x = packet
 		}
 		if x.dst != d.ep.IP[3] {
+			x.packet.Release()
 			continue
 		}
 		// Build validates the segment and reconstructs headers outside the room lock.
-		b := d.ep.Build(buf, x.src, x.group, x.segment)
+		b := d.ep.Build(buf, x.src, x.group, x.packet.Data)
+		x.packet.Release()
 		if len(b) == 0 || d.Write(b) != nil {
 			s.mu.Lock()
 			s.lan.view.AdapterDrops++
@@ -155,7 +161,7 @@ func (s *Session) sendDevicePacket(d *roomDevice, packet []byte) {
 	s.dispatchDevice(d, slot, frame)
 }
 
-func (s *Session) injectPacket(p *peer, group bool, data []byte) {
+func (s *Session) injectPacket(p *peer, group bool, packet *route.Datagram) {
 	l := &s.lan
 	d := l.device
 	if d.ep.IP != l.prefix || l.bySlot[p.slot] != p {
@@ -163,7 +169,8 @@ func (s *Session) injectPacket(p *peer, group bool, data []byte) {
 		return
 	}
 	select {
-	case d.inject <- injection{p.slot, d.ep.IP[3], group, data[1:]}:
+	case d.inject <- injection{p.slot, d.ep.IP[3], group, *packet}:
+		*packet = route.Datagram{} // writeDevice owns the storage now.
 	default:
 		l.view.AdapterDrops++
 	}

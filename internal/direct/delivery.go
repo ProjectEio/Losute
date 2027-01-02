@@ -17,23 +17,45 @@ func application(b []byte) bool {
 
 // Paths to one peer share a reorder window. FEC reconstruction must not
 // stall forwarding, probes or other peers.
-func (p *peer) decode(frame []byte) ([]byte, int) {
+func (p *peer) decode(frame []byte) route.Datagram {
 	p.decodeMu.Lock()
 	defer p.decodeMu.Unlock()
 	if p.decoder == nil {
 		p.decoder = new(route.Decoder)
 	}
-	return p.decoder.Push(frame)
+	return p.decoder.Take(frame)
+}
+
+func (p *peer) drainRecovered() (route.Datagram, bool) {
+	p.decodeMu.Lock()
+	defer p.decodeMu.Unlock()
+	if p.decoder == nil {
+		return route.Datagram{}, false
+	}
+	return p.decoder.DrainRecovered()
 }
 
 func (s *Session) receive(from *peer, frame []byte) {
-	data, recovered := from.decode(frame)
+	packet := from.decode(frame)
+	s.deliverDatagram(from, &packet)
+	for {
+		extra, ok := from.drainRecovered()
+		if !ok {
+			return
+		}
+		s.deliverDatagram(from, &extra)
+	}
+}
+
+func (s *Session) deliverDatagram(from *peer, packet *route.Datagram) {
+	defer packet.Release()
+	data := packet.Data
 	if len(data) < 2 {
 		return
 	}
 	s.mu.Lock()
 	now := time.Now()
-	from.Recovered += recovered
+	from.Recovered += packet.Recovered
 
 	group := data[0] >= groupDirect && data[0] <= groupDelivery
 	var src *peer
@@ -54,7 +76,8 @@ func (s *Session) receive(from *peer, frame []byte) {
 		}
 		s.addMessage(Message{From: src.Name, FromIP: src.IP, Text: string(data[1:]), Target: target})
 	} else if s.lan.device != nil {
-		s.injectPacket(src, group, data)
+		packet.Data = data[1:]
+		s.injectPacket(src, group, packet)
 	}
 	s.mu.Unlock()
 }

@@ -35,6 +35,7 @@ type peer struct {
 	cancel   context.CancelFunc
 	paths    map[string]*path
 	picker   route.Selector
+	sbd      route.SharedBottleneck
 	pacer    route.Pacer
 	writable notice
 	pending  *deviceQueue

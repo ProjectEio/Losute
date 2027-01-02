@@ -51,13 +51,43 @@ func TestRelayLegRequiresPressureToWithdraw(t *testing.T) {
 }
 
 func TestLoadPenalty(t *testing.T) {
-	if LoadPenalty(LastSlot, 1) > HopHysteresis {
-		t.Fatal("estimated load exceeds the switching margin")
-	}
 	if LoadPenalty(0, 8) != 0 || LoadPenalty(8, 8) != 0 {
 		t.Fatal("expected zero penalty at or below threshold")
 	}
 	if got := LoadPenalty(12, 8); got != 2.0 {
 		t.Fatalf("got %v want 2.0", got)
+	}
+	if got := LoadPenalty(16, 8); got != HopHysteresis {
+		t.Fatalf("mild overload got %v want %v", got, HopHysteresis)
+	}
+	if heavy := LoadPenalty(40, 8); heavy <= HopHysteresis {
+		t.Fatalf("severe overload should exceed hysteresis, got %v", heavy)
+	}
+	if capped := LoadPenalty(LastSlot, 1); capped > MaxRelayLoadCost {
+		t.Fatalf("penalty %v exceeded MaxRelayLoadCost", capped)
+	}
+}
+
+func TestSoftRelayBudgetNoBlackout(t *testing.T) {
+	now := time.Unix(100, 0)
+	var b RelayBudget
+	const kbps = 10000 // 10 Mbps = 1.25 MB/s
+	const pkt = 1200
+	sent, accepted := 0, 0
+	// Offer 12 Mbps (20% over 10 Mbps budget) over 2 seconds:
+	// Old 450ms hard blackout dropped ~57%; soft refill should admit ~80-85%.
+	dt := time.Duration(float64(pkt) / (12e6 / 8) * float64(time.Second))
+	for at := now; at.Before(now.Add(2 * time.Second)); at = at.Add(dt) {
+		sent++
+		if b.Blocked(at) {
+			continue
+		}
+		if b.Take(at, pkt, kbps) {
+			accepted++
+		}
+	}
+	ratio := float64(accepted) / float64(sent)
+	if ratio < 0.75 {
+		t.Fatalf("soft relay budget admitted only %.1f%% (%d/%d) under 20%% overload", ratio*100, accepted, sent)
 	}
 }

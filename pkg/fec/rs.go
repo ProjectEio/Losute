@@ -2,6 +2,8 @@ package fec
 
 import (
 	"errors"
+	"slices"
+	"sync"
 )
 
 var (
@@ -135,13 +137,29 @@ func (c *RSCoder) recoverOne(shards [][]byte, dst []byte, lost int, parity byte)
 	}
 }
 
+// The augmented matrix belongs to a single reconstruction. Reuse it
+// across layouts without retaining a reference to any packet.
+type repairMatrix struct {
+	rows    [][]byte
+	storage []byte
+}
+
+var repairMatrices = sync.Pool{New: func() any { return new(repairMatrix) }}
+
 func (c *RSCoder) recoverMany(shards, out [][]byte, available []byte) error {
-	sub := make([][]byte, len(available))
-	for r, idx := range available {
-		sub[r] = c.encMatrix[idx]
+	m := repairMatrices.Get().(*repairMatrix)
+	defer repairMatrices.Put(m)
+	n := len(available)
+	m.rows = slices.Grow(m.rows[:0], n)[:n]
+	m.storage = slices.Grow(m.storage[:0], 2*n*n)[:2*n*n]
+	for i, idx := range available {
+		row := m.storage[2*n*i : 2*n*(i+1)]
+		copy(row[:n], c.encMatrix[idx])
+		clear(row[n:])
+		row[n+i] = 1
+		m.rows[i] = row
 	}
-	inv, err := invertMatrix(sub)
-	if err != nil {
+	if err := invertAugmented(m.rows); err != nil {
 		return err
 	}
 	for r, dst := range out {
@@ -150,22 +168,14 @@ func (c *RSCoder) recoverMany(shards, out [][]byte, available []byte) error {
 		}
 		clear(dst)
 		for col, idx := range available {
-			gfAddMulSlice(dst, shards[idx], inv[r][col])
+			gfAddMulSlice(dst, shards[idx], m.rows[r][n+col])
 		}
 	}
 	return nil
 }
 
-func invertMatrix(m [][]byte) ([][]byte, error) {
-	n := len(m)
-	aug := make([][]byte, n)
-	for i := range n {
-		row := make([]byte, 2*n)
-		copy(row[:n], m[i])
-		row[n+i] = 1
-		aug[i] = row
-	}
-
+func invertAugmented(aug [][]byte) error {
+	n := len(aug)
 	for col := range n {
 		pivot := -1
 		for r := col; r < n; r++ {
@@ -175,7 +185,7 @@ func invertMatrix(m [][]byte) ([][]byte, error) {
 			}
 		}
 		if pivot < 0 {
-			return nil, errors.New("fec: singular matrix")
+			return errors.New("fec: singular matrix")
 		}
 		if pivot != col {
 			aug[col], aug[pivot] = aug[pivot], aug[col]
@@ -198,9 +208,5 @@ func invertMatrix(m [][]byte) ([][]byte, error) {
 		}
 	}
 
-	inv := make([][]byte, n)
-	for i := range n {
-		inv[i] = aug[i][n:]
-	}
-	return inv, nil
+	return nil
 }

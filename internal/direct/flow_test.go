@@ -118,7 +118,7 @@ func TestReceiveReady(t *testing.T) {
 					incoming <- []byte{wire.Pong, 0}
 				}
 				seq := uint64(i + 1)
-				packets, err := pace.Schedule(plan, time.Now(), seq, []byte{appText, byte('a' + i)})
+				packets, err := pace.Schedule(plan, time.Now(), seq, append([]byte{appText}, fmt.Sprintf("frame-%d", i)...))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -134,7 +134,7 @@ func TestReceiveReady(t *testing.T) {
 				t.Fatal("unexpected number of deliveries or pending frames", len(s.messages), len(incoming))
 			}
 			for i, m := range s.messages {
-				if m.Text != string(rune('a'+i)) {
+				if m.Text != fmt.Sprintf("frame-%d", i) {
 					t.Fatal("reordered batch", i, m.Text)
 				}
 			}
