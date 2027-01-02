@@ -9,7 +9,7 @@ type binding struct {
 	path                    string
 	last, spill, trialUntil time.Time
 	challenger              string
-	challenged              time.Time
+	challenged, timely      time.Time
 }
 
 type flowlet struct {
@@ -104,6 +104,9 @@ func (v Sample) available() bool {
 	return v.Up && !v.Late && !v.Stalled && !v.tailDrop && v.Queue < queueBudgetMS
 }
 
+// The transit queue includes changes in propagation delay. Positive
+// delivery allows a bound stream to compare RTT with an idle alternative.
+// New flows still respect the queue budget.
 func (v Sample) delivering() bool {
 	return v.Up && !v.Stalled && !v.tailDrop && !v.unconfirmed && !v.Late && v.Delivery > 0
 }
@@ -115,6 +118,18 @@ func (s *Pacer) remember(p *Plan, now time.Time, path string) *flowlet {
 	f := s.flows.slot(p.Flow)
 	if f.id != p.Flow {
 		*f = flowlet{binding: binding{id: p.Flow, path: path, last: now}, offered: now, since: now}
+		if !p.stream {
+			return f
+		}
+	}
+	if p.stream {
+		if path != f.path || now.Sub(f.last) >= PathIdle {
+			f.binding = binding{id: p.Flow, path: path}
+		}
+		if !p.Paths[0].Late {
+			f.timely = now
+		}
+		f.last = now
 		return f
 	}
 	// A single spill starts a measurement interval. Only a subsequent
@@ -122,13 +137,6 @@ func (s *Pacer) remember(p *Plan, now time.Time, path string) *flowlet {
 	lifetime := p.affinityWindow()
 	if now.Sub(f.last) >= lifetime {
 		f.since = now
-	}
-	if p.stream {
-		if path != f.path || now.Sub(f.last) >= PathIdle {
-			f.binding = binding{id: p.Flow, path: path}
-		}
-		f.last = now
-		return f
 	}
 	if !p.bound(f, now, lifetime) {
 		f.binding = binding{id: p.Flow, path: path, last: now}
@@ -163,41 +171,51 @@ func (s *Pacer) StreamPlan(p Plan, now time.Time) Plan {
 	if len(p.Paths) == 0 || p.Flow == 0 {
 		return p
 	}
-	i := s.streamWriter(&p, now)
-	p.Paths = p.Paths[i : i+1 : i+1]
+	p.stream = true
+	p.Paths = s.streamWriter(&p, now)
+	p.late = nil
 	p.Primary, p.Secondary = p.Paths[0].Name, ""
 	p.pacing = parallelBudget{}
 	p.SharedGroup = [maxPaths]uint8{}
 	p.dropRedundancy()
-	p.stream = true
 	return p
 }
 
-func (s *Pacer) streamWriter(p *Plan, now time.Time) int {
+func (s *Pacer) streamWriter(p *Plan, now time.Time) []Sample {
+	primary := p.Paths[:1:1]
 	if s.flows == nil {
-		return 0
+		return primary
 	}
 	f := s.flows.slot(p.Flow)
 	if f.id == p.Flow && now.Sub(f.last) < PathIdle {
 		for i, v := range p.Paths {
 			if v.Name == f.path && (v.available() || v.delivering()) {
 				if f.switchStream(v, p.Paths[0], now) {
-					return 0
+					return primary
 				}
-				return i
+				return p.Paths[i : i+1 : i+1]
+			}
+		}
+		// A late heartbeat can coincide with fresh payload delivery.
+		// Never extend this deadline on another late sample or packet.
+		for i, v := range p.late {
+			if v.Name == f.path && now.Sub(f.timely) < min(ReportInterval, v.ResponseBudget()) {
+				return p.late[i : i+1 : i+1]
 			}
 		}
 	}
 	if len(p.Paths) == 1 {
-		return 0
+		return primary
 	}
-	name := s.assignFlow(p, now, PathIdle)
+	// A retired connection must not steer its successor to an idle
+	// TCP carrier after a full feedback horizon has elapsed.
+	name := s.assignFlow(p, now, min(PathIdle, ReportInterval+p.Paths[0].ResponseBudget()))
 	for i, v := range p.Paths {
 		if v.Name == name {
-			return i
+			return p.Paths[i : i+1 : i+1]
 		}
 	}
-	return 0
+	return primary
 }
 
 // Changing writers reorders the inner TCP window. Confirm a material gain
@@ -289,6 +307,9 @@ func (s *Pacer) assignFlow(p *Plan, now time.Time, lifetime time.Duration) strin
 	best := ""
 	var share float64
 	primary := p.Paths[0]
+	if p.stream && active[0] == 0 && primary.available() {
+		return primary.Name
+	}
 	for i, v := range p.Paths {
 		if !v.available() {
 			continue

@@ -8,7 +8,7 @@ import (
 
 type Selector struct {
 	current    string
-	live       []Sample
+	live, late []Sample
 	challenger string
 	since      time.Time
 }
@@ -33,7 +33,9 @@ func (s *Selector) ChooseAt(samples []Sample, multi, auto bool, now time.Time) P
 	s.current = live[0].Name
 	p := Plan{Primary: s.current, K: 1, Paths: live[:1]}
 	if multi {
+		p.late = s.late[:0]
 		p.addAlternates(live[1:])
+		s.late = p.late
 		p.pacing = measureParallel(p.Paths)
 	}
 	if auto {
@@ -152,6 +154,9 @@ func (p *Plan) addAlternates(rest []Sample) {
 	limit := max(2*rtt, rtt+float64(ReportInterval/time.Millisecond))
 	for _, v := range rest {
 		if v.Late {
+			if v.Delivery > 0 && !v.tailDrop && !v.unconfirmed {
+				p.late = append(p.late, v)
+			}
 			continue
 		}
 		if v.Loss <= .7 && (v.RTT <= limit || p.Paths[0].Late && len(p.Paths) == 1) {

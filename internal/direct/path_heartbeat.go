@@ -12,6 +12,9 @@ import (
 func (l *livePath) heartbeat(tick *time.Ticker) error {
 	s, p := l.room, l.peer
 	now := time.Now()
+	if l.history != nil && !now.Before(l.history.expires) {
+		l.history = nil
+	}
 	l.syncMTU()
 	frameBytes := l.controller.CheckSize(now)
 	if l.validating && !now.Before(l.validateAfter) {

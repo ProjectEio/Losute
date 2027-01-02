@@ -38,10 +38,11 @@ type Plan struct {
 	Primary, Secondary string
 	K, M               int
 	Duplicate          bool
-	WindowFEC          bool `json:"-"` // use systematic cross-packet GF(2^8) sliding-window FEC when packet fits MTU
-	Brake              bool `json:"-"`
-	stream             bool // data already paced by end-to-end TCP
-	draining           bool // two low-jitter writers observe excess delay
+	WindowFEC          bool     `json:"-"` // use systematic cross-packet GF(2^8) sliding-window FEC when packet fits MTU
+	Brake              bool     `json:"-"`
+	stream             bool     // data already paced by end-to-end TCP
+	late               []Sample // excluded from new assignments, visible to an existing stream
+	draining           bool     // two low-jitter writers observe excess delay
 	pacing             parallelBudget
 	Cautious           bool            // reduce repair frequency during RTT inflation
 	Paths              []Sample        `json:"-"`

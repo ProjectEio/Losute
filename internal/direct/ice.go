@@ -151,9 +151,6 @@ func (l *livePath) run(out <-chan route.Packet) {
 			l.drainGap(true)
 			continue
 		case <-tick.C:
-			if l.history != nil && time.Now().After(l.history.expires) {
-				l.history = nil
-			}
 			if l.heartbeat(tick) != nil || l.expired(time.Now()) {
 				return
 			}

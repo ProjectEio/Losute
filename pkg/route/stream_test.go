@@ -24,7 +24,7 @@ func TestStreamFrameBurst(t *testing.T) {
 			t.Fatalf("segment %d: %d packets, %v", seq, len(packets), err)
 		}
 		for _, pkt := range packets {
-			if pkt.Path != "udp4" || !pkt.At.Equal(now) || pkt.Priority || pkt.Deadline != now.Add(MaxQueue) {
+			if !pkt.Stream || pkt.Repairable || pkt.Path != "udp4" || !pkt.At.Equal(now) || pkt.Priority || pkt.Deadline != now.Add(MaxQueue) {
 				t.Fatal("lost stream ordering or deadline")
 			}
 		}
@@ -61,8 +61,9 @@ func TestStreamBudget(t *testing.T) {
 			var pacer Pacer
 			p := pacer.StreamPlan(plan, now)
 			data := make([]byte, MaxPayload)
-			if _, err := pacer.Schedule(p, now, 1, data); err != nil {
-				t.Fatal(err)
+			packets, err := pacer.Schedule(p, now, 1, data)
+			if err != nil || !packets[0].Stream || packets[0].Repairable {
+				t.Fatal("metered stream must not request extra traffic", err)
 			}
 			if pacer.AdmissionDelay(p, now) <= 0 {
 				t.Fatal("stream ignored congestion control")
@@ -73,6 +74,68 @@ func TestStreamBudget(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestStreamMigration(t *testing.T) {
+	now := time.Unix(100, 0)
+	a := Sample{Name: "udp6", Up: true, RTT: 26, MinRTT: 25, Rate: InitialRate, Delivery: InitialRate}
+	b := Sample{Name: "udp4", Up: true, RTT: 30, MinRTT: 30, Rate: InitialRate}
+	var pacer Pacer
+	var selector Selector
+	var seq uint64
+	check := func(want string) {
+		t.Helper()
+		plan := selector.ChooseAt([]Sample{a, b}, true, true, now)
+		plan.Flow = 99
+		seq++
+		packets, err := pacer.Schedule(pacer.StreamPlan(plan, now), now, seq, []byte("stream"))
+		if err != nil || packets[0].Path != want {
+			t.Fatalf("packet %d expected %s, got %v, err %v", seq, want, packets, err)
+		}
+		now = now.Add(ReportInterval / 2)
+	}
+	check(a.Name)
+	// Repeated one-report inversions must not accumulate confirmation time.
+	for range 8 {
+		a.RTT, b.RTT = 85, 30
+		check(a.Name)
+		check(a.Name)
+		a.RTT, b.RTT = 30, 85
+		check(a.Name)
+		check(a.Name)
+	}
+	// Both writers see propagation inflation. The idle writer cannot
+	// measure queueing, so its zero queue is not a confirmed saving.
+	a.RTT, b.RTT, a.Jitter, b.Jitter, a.Queue = 150, 155, 45, 46, 65
+	for range 12 {
+		check(a.Name)
+	}
+	a.RTT, a.Jitter, a.Queue, b.RTT, b.Jitter = 135, 30, 0, 30, 2
+	for range 4 {
+		check(a.Name)
+	}
+	check(b.Name)
+	b.Stalled = true
+	check(a.Name)
+}
+
+func TestStreamNewConnectionAfterQuiet(t *testing.T) {
+	now := time.Unix(20, 0)
+	var pacer Pacer
+	udp := Sample{Name: "udp6", Up: true, RTT: 25, Rate: InitialRate}
+	tcp := Sample{Name: "tcp6", Up: true, RTT: 25, Rate: InitialRate}
+	plan := Plan{Primary: udp.Name, Paths: []Sample{udp, tcp}, K: 1, Flow: 1}
+	packets, err := pacer.Schedule(pacer.StreamPlan(plan, now), now, 1, []byte("stream"))
+	if err != nil || !packets[0].Stream || !packets[0].Repairable {
+		t.Fatal("uncapped UDP stream not repairable", err)
+	}
+	plan.Flow++
+	if pacer.StreamPlan(plan, now).Primary != tcp.Name {
+		t.Fatal("busy UDP writer monopolized a concurrent connection")
+	}
+	if pacer.StreamPlan(plan, now.Add(ReportInterval+udp.ResponseBudget())).Primary != udp.Name {
+		t.Fatal("retired connection steered the next stream away from primary")
 	}
 }
 
