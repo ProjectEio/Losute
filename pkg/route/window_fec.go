@@ -97,27 +97,26 @@ func (w *windowEncoder) nextRepair(stride, copies, limit int) (frame []byte, ext
 		return nil, nil
 	}
 	w.sinceRep = 0
-	frame = w.encodeFrame(seqs[:n], pkts[:n])
+	frame = w.encodeFrame(seqs[:n], pkts[:n], maxLen)
 	if copies >= 2 && n >= 2 {
-		extra = w.encodeFrame(seqs[:n], pkts[:n])
+		extra = w.encodeFrame(seqs[:n], pkts[:n], maxLen)
 	}
 	return frame, extra
 }
 
-func (w *windowEncoder) encodeFrame(seqs []uint64, pkts [][]byte) []byte {
+func (w *windowEncoder) encodeFrame(seqs []uint64, pkts [][]byte, maxLen int) []byte {
 	w.repairID = w.repairID%fec.MaxRepairID + 1
-	body := fec.EncodeWindowRepair(w.repairID, seqs, pkts)
+	frame := make([]byte, header+2+maxLen)
+	body := fec.EncodeWindowRepairInto(frame[header:], w.repairID, seqs, pkts)
 	if len(body) < 2 {
 		return nil
 	}
-	frame := make([]byte, header+len(body))
 	hi := seqs[len(seqs)-1]
 	binary.BigEndian.PutUint64(frame[0:8], hi)
 	binary.BigEndian.PutUint16(frame[8:10], uint16(len(body)-2))
 	frame[10] = 0 // Cross-packet sliding-window RLC repair marker
 	frame[11] = byte(len(seqs))
 	frame[12] = w.repairID
-	copy(frame[header:], body)
 	return frame
 }
 

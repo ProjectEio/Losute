@@ -124,34 +124,29 @@ func (s *SharedBottleneck) Apply(p *Plan) {
 	if allSameGroup(group[:n]) {
 		p.Duplicate = false
 	}
-	// Compute coupled ceiling: for each equivalence class of >=2 paths
-	// experiencing queuing, cap its combined budget near measured delivery
-	// while preserving full capacity of any independent (disjoint) paths.
-	var seen [maxPaths + 1]bool
-	var aggregateCap float64
-	cappedAny := false
+	// Compute coupled ceiling in one O(n) pass: for each equivalence class of
+	// >=2 paths experiencing queuing, cap its combined budget near measured
+	// delivery while preserving full capacity of any independent (disjoint) paths.
+	var members [maxPaths + 1]int
+	var sumRate, sumDeliv, maxQ [maxPaths + 1]float64
 	for i := range n {
 		g := group[i]
-		if seen[g] {
+		members[g]++
+		sumRate[g] += p.Paths[i].rate()
+		sumDeliv[g] += p.Paths[i].Delivery
+		maxQ[g] = max(maxQ[g], p.Paths[i].Queue)
+	}
+	var aggregateCap float64
+	cappedAny := false
+	for g := uint8(1); int(g) <= n; g++ {
+		if members[g] == 0 {
 			continue
 		}
-		seen[g] = true
-		var members int
-		var sumRate, sumDeliv, maxQ float64
-		for j := range n {
-			if group[j] != g {
-				continue
-			}
-			members++
-			sumRate += p.Paths[j].rate()
-			sumDeliv += p.Paths[j].Delivery
-			maxQ = max(maxQ, p.Paths[j].Queue)
-		}
-		if members >= 2 && sumDeliv > 0 && maxQ > 5 && sumRate > sumDeliv*1.12 {
-			aggregateCap += max(InitialRate, sumDeliv*1.05)
+		if members[g] >= 2 && sumDeliv[g] > 0 && maxQ[g] > 5 && sumRate[g] > sumDeliv[g]*1.12 {
+			aggregateCap += max(InitialRate, sumDeliv[g]*1.05)
 			cappedAny = true
 		} else {
-			aggregateCap += sumRate
+			aggregateCap += sumRate[g]
 		}
 	}
 	if cappedAny && aggregateCap > 0 {
@@ -176,12 +171,16 @@ func (s *SharedBottleneck) groups(paths []Sample) (group [maxPaths]uint8) {
 	var tracks [maxPaths]int
 	for i := range paths {
 		group[i] = uint8(i + 1)
-		tracks[i] = s.index(paths[i].Name)
+		if i < s.nTracks && s.tracks[i].name == paths[i].Name {
+			tracks[i] = i
+		} else {
+			tracks[i] = s.index(paths[i].Name)
+		}
 		if tracks[i] < 0 {
 			continue
 		}
 		for j := range i {
-			if group[i] == group[j] || !s.coupled(tracks[i], tracks[j]) {
+			if group[i] == group[j] || tracks[j] < 0 || !s.coupled(tracks[i], tracks[j]) {
 				continue
 			}
 			old := group[i]

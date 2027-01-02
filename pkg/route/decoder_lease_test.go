@@ -82,7 +82,7 @@ func BenchmarkDecoderWindowBurst(b *testing.B) {
 	a, z := bytes.Repeat([]byte{1}, 1100), bytes.Repeat([]byte{2}, 1200)
 	seqs := []uint64{1, 2}
 	src := [][]byte{a, z}
-	first, last := enc.encodeFrame(seqs, src), enc.encodeFrame(seqs, src)
+	first, last := enc.encodeFrame(seqs, src, len(z)), enc.encodeFrame(seqs, src, len(z))
 	var d Decoder
 	b.ReportAllocs()
 	b.SetBytes(int64(len(a) + len(z)))
