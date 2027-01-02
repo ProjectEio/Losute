@@ -61,11 +61,3 @@ func (s *Session) acquireSlot(p *peer, l *path, gen int, slots chan struct{}) (f
 func (s *Session) obsolete(l *path, gen int) bool {
 	return l.remote.Generation > gen || l.local.Generation != gen || (l.plan != nil && l.plan != s.plan.Load())
 }
-
-func (s *Session) markRetry(l *path, gen int) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.obsolete(l, gen) {
-		l.ice.State = "paired-retry"
-	}
-}

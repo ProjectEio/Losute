@@ -80,7 +80,7 @@ func TestServerListPersistence(t *testing.T) {
 func TestPreferencesPersistAndRecover(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "Losute", "settings.json")
 	p, warning := settings.Load(file)
-	if warning != "" || p.Port != 8787 || !p.AutoOpen || !p.STUNInterfaces || p.HideAvatar || p.Wintun != (runtime.GOOS == "windows") {
+	if warning != "" || p.Port != 8787 || !p.AutoOpen || p.HideAvatar || p.Wintun != (runtime.GOOS == "windows") {
 		t.Fatal(p, warning)
 	}
 	a := app{configFile: file, prefs: p, settingsWarning: "previous failure"}

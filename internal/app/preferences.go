@@ -14,7 +14,7 @@ func roomOptions(p settings.Preferences) direct.Options {
 		o.Access = direct.System
 	}
 	if !p.LoopbackOnly {
-		o.STUN, o.STUNInterfaces = p.STUN, p.STUNInterfaces
+		o.STUN = p.STUN
 		o.TCPSTUN = p.TCPServers()
 	}
 	return o

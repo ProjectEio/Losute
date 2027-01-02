@@ -30,7 +30,7 @@ func pairedPeer(t *testing.T, s, other *Session) (*peer, *path) {
 	return p, l
 }
 
-func TestPairedUDPRetryKeepsVerifiedSocket(t *testing.T) {
+func TestPunchEndpointKeepsVerifiedSocket(t *testing.T) {
 	a, b := testSession(t, Options{Name: "a", LoopbackOnly: true}), testSession(t, Options{Name: "b", LoopbackOnly: true})
 	ca, ea := pairedLoopback(t)
 	cb, eb := pairedLoopback(t)
@@ -38,10 +38,10 @@ func TestPairedUDPRetryKeepsVerifiedSocket(t *testing.T) {
 	pb, lb := pairedPeer(t, b, a)
 	result := make(chan punchResult, 1)
 	go func() {
-		res, _ := a.retryEndpoint(pa, la, 1, ca, eb, []byte("ab"), []byte("ba"), false)
+		res, _ := a.punchEndpoint(pa, la, 1, ca, eb, []byte("ab"), []byte("ba"), punchEndpointWindow, true)
 		result <- res
 	}()
-	right, ok := b.retryEndpoint(pb, lb, 1, cb, ea, []byte("ba"), []byte("ab"), false)
+	right, ok := b.punchEndpoint(pb, lb, 1, cb, ea, []byte("ba"), []byte("ab"), punchEndpointWindow, true)
 	left := <-result
 	if !ok || left.conn == nil || right.conn == nil || left.localType != "paired" || right.remoteType != "paired" {
 		t.Fatal("paired exchange failed")
@@ -67,23 +67,26 @@ func TestPairedUDPRetryKeepsVerifiedSocket(t *testing.T) {
 	}
 }
 
-func TestPairedUDPRetryInterruptedByHandover(t *testing.T) {
+func TestPunchEndpointInterruptedByHandover(t *testing.T) {
 	a, b := testSession(t, Options{Name: "a", LoopbackOnly: true}), testSession(t, Options{Name: "b", LoopbackOnly: true})
 	ca, _ := pairedLoopback(t)
 	silent, eb := pairedLoopback(t)
 	p, l := pairedPeer(t, a, b)
 	result := make(chan bool, 1)
-	go func() { _, ok := a.retryEndpoint(p, l, 1, ca, eb, []byte("ab"), []byte("ba"), false); result <- ok }()
+	go func() {
+		_, ok := a.punchEndpoint(p, l, 1, ca, eb, []byte("ab"), []byte("ba"), 2*time.Second, true)
+		result <- ok
+	}()
 	_ = silent.SetReadDeadline(time.Now().Add(time.Second))
 	var buf [256]byte
-	// Observe the original socket and another local socket at the same target.
-	for {
+	// Even a retransmission must use the observed socket.
+	for range 2 {
 		_, src, err := silent.ReadFromUDP(buf[:])
 		if err != nil {
 			t.Fatal(err)
 		}
 		if src.Port != ca.LocalAddr().(*net.UDPAddr).Port {
-			break
+			t.Fatal("endpoint changed source port")
 		}
 	}
 	a.installNetwork(a.plan.Load().Snapshot)

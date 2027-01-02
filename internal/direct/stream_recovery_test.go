@@ -177,6 +177,90 @@ func TestStreamGapAcrossTCPWrap(t *testing.T) {
 	expectStream(t, b, 0, 100)
 }
 
+func TestStreamMissingUnrelatedSerial(t *testing.T) {
+	for i, name := range []string{"before", "after"} {
+		t.Run(name, func(t *testing.T) {
+			foreign := i + 1
+			a, b := recoveryPair(t)
+			sendStreamFrame(t, a, 0, 80, 0)
+			for i := 1; i <= 2; i++ {
+				if i == foreign {
+					sendStreamFrame(t, a, 999, 443, 0)
+				} else {
+					sendStreamFrame(t, a, 100, 80, 0)
+				}
+			}
+			sendStreamFrame(t, a, 200, 80, 0)
+			transferStream(t, a, b, 0)
+			transferStream(t, a, b, 3)
+			transferStream(t, b, a, 0)
+			// The sender can only repair the segment from the requested flow.
+			transferStream(t, a, b, 4)
+			expectStream(t, b, 0, 100, 200)
+			if b.order.next != 0 || b.order.timeout != nil {
+				t.Fatal("an unrelated serial still blocks contiguous bytes")
+			}
+			transferStream(t, a, b, foreign)
+			expectStream(t, b, 999)
+		})
+	}
+}
+
+func TestStreamInterleavedRepair(t *testing.T) {
+	a, b := recoveryPair(t)
+	for i, port := range []uint16{80, 443, 80, 443, 80, 80, 80, 80} {
+		sendStreamFrame(t, a, []uint32{0, 0, 100, 100, 200, 300, 400, 500}[i], port, 0)
+	}
+	for _, i := range []int{0, 5, 7} {
+		transferStream(t, a, b, i)
+	}
+	deadline := b.order.pending[7].until
+	transferStream(t, b, a, 0)
+	transferStream(t, a, b, 9) // Bytes 200..299 arrive before 100..199.
+	expectStream(t, b, 0)
+	transferStream(t, a, b, 8)
+	expectStream(t, b, 100, 200, 300)
+	if b.order.next != 7 || b.order.pending[7].until != deadline {
+		t.Fatal("a second hole must retain its original deadline")
+	}
+	transferStream(t, a, b, 6)
+	expectStream(t, b, 400, 500)
+}
+
+func TestStreamRetransmissionOverlap(t *testing.T) {
+	a, b := recoveryPair(t)
+	for _, start := range []uint32{0, 100, 200, 50, 150} {
+		sendStreamFrame(t, a, start, 80, 0)
+	}
+	for _, i := range []int{0, 2, 3} {
+		transferStream(t, a, b, i)
+	}
+	expectStream(t, b, 0, 50)
+	transferStream(t, a, b, 4)
+	expectStream(t, b, 150, 200)
+}
+
+func TestStreamNativeRetransmissionClosesGap(t *testing.T) {
+	a, b := recoveryPair(t)
+	for _, start := range []uint32{0xffffff9c, 0, 100, 200, 300, 0, 100, 400} {
+		sendStreamFrame(t, a, start, 80, 0)
+	}
+	for _, i := range []int{0, 3, 4, 5} {
+		transferStream(t, a, b, i)
+	}
+	expectStream(t, b, 0xffffff9c, 0)
+	if b.order.next == 0 {
+		t.Fatal("released across an unresolved TCP byte range")
+	}
+	transferStream(t, a, b, 6)
+	transferStream(t, a, b, 7)
+	expectStream(t, b, 100, 200, 300, 400)
+	transferStream(t, b, a, 0)
+	transferStream(t, a, b, 8)
+	transferStream(t, a, b, 9)
+	expectStream(t, b)
+}
+
 func TestStreamHistoryWrap(t *testing.T) {
 	a, _ := recoveryPair(t)
 	for i := range historySlots + 2 {

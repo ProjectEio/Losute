@@ -26,34 +26,33 @@ type localCandidates struct {
 	mapped      <-chan struct{}
 }
 
-func (s *Session) candidateHandler(ctx context.Context, p *peer, l *path, n ice.NetworkType, user string, plan *network.Plan) func(ice.Candidate) {
-	g := localCandidates{session: s, peer: p, path: l, network: n, user: user, plan: plan}
+func (s *Session) candidateHandler(ctx context.Context, p *peer, l *path, n ice.NetworkType, user string) func(ice.Candidate) {
+	g := localCandidates{session: s, peer: p, path: l, network: n, user: user, plan: l.plan}
 	return func(c ice.Candidate) {
 		if c == nil {
 			g.finish(ctx)
 			return
 		}
-		if !s.allowed(c, n) {
+		if g.plan.Context.Err() != nil || !s.allowed(c, n) {
 			return
 		}
-		if !s.opts.LoopbackOnly && plan != nil && c.Type() == ice.CandidateTypeHost {
-			if addr, err := netip.ParseAddr(c.Address()); err != nil || !plan.Snapshot.AllowHostIP(addr) {
+		var host netip.Addr
+		if !s.opts.LoopbackOnly && c.Type() == ice.CandidateTypeHost {
+			addr, err := netip.ParseAddr(c.Address())
+			if err != nil || !g.plan.Snapshot.AllowHostIP(addr) {
 				return
 			}
+			host = addr.Unmap()
 		}
 		s.gather(p, l, user, c.Marshal())
-		if plan != nil && n.IsIPv4() && c.Type() == ice.CandidateTypeHost {
-			g.addHost(ctx, c)
+		if host.Is4() && host.IsPrivate() {
+			g.addHost(ctx, host, uint16(c.Port()))
 		}
 	}
 }
 
-func (g *localCandidates) addHost(ctx context.Context, c ice.Candidate) {
-	ip, err := netip.ParseAddr(c.Address())
-	if err != nil || !ip.Is4() || !ip.IsPrivate() {
-		return
-	}
-	ep := netip.AddrPortFrom(ip, uint16(c.Port()))
+func (g *localCandidates) addHost(ctx context.Context, ip netip.Addr, port uint16) {
+	ep := netip.AddrPortFrom(ip, port)
 	if g.hosts == nil {
 		g.hosts = make(map[netip.Addr]netip.AddrPort, 2)
 	}
@@ -127,7 +126,7 @@ func (s *Session) gather(p *peer, l *path, user string, raw string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	o := &l.local
-	if p.ctx.Err() != nil || o.User != user || o.Complete {
+	if p.ctx.Err() != nil || o.User != user || o.Complete || s.obsolete(l, o.Generation) {
 		return
 	}
 	if raw == "" {

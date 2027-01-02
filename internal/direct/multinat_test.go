@@ -289,11 +289,10 @@ func newMultiTestEnv(t *testing.T, kinds ...multiNATKind) []Options {
 		}
 		r := w.addRouter(fmt.Sprintf("198.51.100.%d", i+10), fmt.Sprintf("10.%d.0.2", i+1), kind, uint64(100+i))
 		opts = append(opts, Options{
-			Name:           fmt.Sprint(i + 1),
-			iceNet:         &multiNetAdapter{Net: v, router: r},
-			STUN:           urls,
-			STUNInterfaces: true,
-			Networks:       []ice.NetworkType{ice.NetworkTypeUDP4},
+			Name:     fmt.Sprint(i + 1),
+			iceNet:   &multiNetAdapter{Net: v, router: r},
+			STUN:     urls,
+			Networks: []ice.NetworkType{ice.NetworkTypeUDP4},
 		})
 	}
 	return opts

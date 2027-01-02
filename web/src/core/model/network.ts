@@ -36,11 +36,14 @@ type IceStatus = {
   PathMTU?: number
   ShardBytes?: number
   Gateway: string
-  TCPMapping?: string
-  LocalMode?: string
-  RemoteMode?: string
-  Strategy?: string
+  LocalMode?: NatMode
+  RemoteMode?: NatMode
+  LocalDelta?: number
+  RemoteDelta?: number
+  Strategy?: 'endpoint' | 'scan' | 'spray' | 'seq-asc' | 'seq-desc'
+  PunchError?: 'sock-error' | 'stun-error' | 'local-invalid' | 'wait-peer-timeout'
 }
+export type NatMode = 'unknown' | 'stable' | 'variable' | 'multi-exit' | 'single'
 export type Peer = {
   Plan: Plan
   Sent: number

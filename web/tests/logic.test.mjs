@@ -13,6 +13,27 @@ const vite = await createServer({
 after(() => vite.close())
 const load = (id) => vite.ssrLoadModule('/src/' + id + '.ts')
 
+test('ICE details format only the observations and phase reported for this attempt', async () => {
+  const { punchSummary } = await load('features/diagnostics/format')
+  assert.equal(punchSummary({}), '')
+  assert.equal(punchSummary({ PunchError: 'stun-error' }), 'STUN 观测失败')
+  assert.equal(punchSummary({ LocalMode: 'single' }), '本机 单个样本')
+  assert.equal(
+    punchSummary({ LocalMode: 'single', RemoteMode: 'unknown', Strategy: 'scan' }),
+    '本机 单个样本 · 对端 未知 · 生日扫描',
+  )
+  assert.equal(
+    punchSummary({
+      LocalMode: 'variable',
+      LocalDelta: -1,
+      RemoteMode: 'variable',
+      RemoteDelta: 2,
+      Strategy: 'seq-asc',
+    }),
+    '本机 端口随目标变化（-1） · 对端 端口随目标变化（+2） · 顺序对角（升）',
+  )
+})
+
 test('Parallel sockets retain their address family and channel number', async () => {
   const { pathName } = await load('features/diagnostics/format')
   assert.equal(pathName('udp4#2'), 'UDP · IPv4 · 通道 2')

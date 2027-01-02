@@ -1,6 +1,9 @@
 package direct
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestPredictPorts(t *testing.T) {
 	ports, seqCount := predictPorts(50000, 2, punchScanTargets, punchSpraySockets/2, 42)
@@ -24,7 +27,11 @@ func TestPredictPorts(t *testing.T) {
 	if ports[0] != 50002 || ports[1] != 50004 {
 		t.Fatalf("unexpected sequential prefix: %v", ports[:4])
 	}
-
+	same, _ := predictPorts(50000, 2, punchScanTargets, punchSpraySockets/2, 42)
+	next, _ := predictPorts(50000, 2, punchScanTargets, punchSpraySockets/2, 43)
+	if !slices.Equal(ports, same) || slices.Equal(ports, next) || !slices.Equal(ports[:seqCount], next[:seqCount]) {
+		t.Fatal("port schedule must be reproducible per generation and rotate only the sample set")
+	}
 }
 
 func TestPredictPortsDeterministicGridCollision(t *testing.T) {

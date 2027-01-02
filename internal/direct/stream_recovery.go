@@ -115,6 +115,7 @@ type streamOrder struct {
 	high         uint64
 	last, recent streamSpan
 	next         uint64
+	frontier     uint32 // next TCP byte needed, independent of path serials
 	pending      *[historySlots]streamSlot
 	timer        *time.Timer
 	timeout      <-chan time.Time
@@ -169,9 +170,6 @@ func (l *livePath) orderStream(seq uint64, owned **rxFrame) (bool, error) {
 		}
 		return false, nil
 	}
-	if span.ports != 0 {
-		o.recent = span
-	}
 	prev := o.high
 	gap := seq - prev - 1
 	same := span.ports != 0 && span.ports == o.last.ports
@@ -179,16 +177,29 @@ func (l *livePath) orderStream(seq uint64, owned **rxFrame) (bool, error) {
 	if o.next != 0 {
 		if seq-o.next >= historySlots || (gap != 0 && !request) {
 			l.drainGap(true)
+		} else if same && gap == 0 && span.covers(o.frontier) {
+			// TCP can retransmit before the repair arrives. Its new path
+			// serial belongs at the tail, but its bytes unblock the head.
+			o.high, o.frontier = seq, span.end
+			l.room.receiveOwned(l.peer, f.buf[wire.DataHeader:f.n], owned)
+			l.drainGap(false)
+			return true, nil
 		} else if !same {
 			// A pure ACK or another connection can pass without releasing
 			// this stream's out-of-order data to the TCP stack.
 			o.high = seq
+			if span.ports != 0 {
+				o.recent = span
+			}
 			return false, nil
 		}
 	}
+	if request && o.next == 0 {
+		o.frontier = o.last.end
+	}
 	o.high = seq
 	if span.ports != 0 {
-		o.last = span
+		o.last, o.recent = span, span
 	}
 	if request {
 		o.request(prev+1, gap, l.beats.Sample.ResponseBudget())
@@ -221,12 +232,12 @@ func (l *livePath) receiveRepair(data []byte, owned **rxFrame) {
 
 func (l *livePath) fillGap(seq uint64, owned **rxFrame) {
 	o := &l.order
-	ptr := &o.pending[seq%historySlots].frame
-	if *ptr != nil {
+	slot := &o.pending[seq%historySlots]
+	if slot.frame != nil {
 		return
 	}
-	*ptr, *owned = *owned, nil
-	if seq == o.next {
+	slot.frame, *owned = *owned, nil
+	if seq == o.next || !slot.until.IsZero() {
 		l.drainGap(false)
 	}
 }
@@ -247,6 +258,31 @@ func (l *livePath) releaseGapSlot(seq uint64, f *rxFrame, owned **rxFrame) bool 
 	return true
 }
 
+func streamPayload(pkt *rxFrame) []byte {
+	if pkt.buf[0] == wire.StreamRepair {
+		return pkt.buf[wire.RepairHeader:pkt.n]
+	}
+	return pkt.buf[wire.DataHeader:pkt.n]
+}
+
+// TCP retransmissions can be resegmented. Serial arithmetic is valid across
+// wrap because a pending window contains far less than half the byte space.
+func (s streamSpan) covers(next uint32) bool {
+	return next-s.start < s.end-s.start
+}
+
+// The path numbers every flow. A missing serial may name a different
+// connection or an ACK that was never retained in the repair history.
+// Only skip a hole when the first queued segment proves byte continuity.
+func (o *streamOrder) contiguous() bool {
+	for i := range min(o.high-o.next, pathBatch) {
+		if pkt := o.pending[(o.next+i+1)%historySlots].frame; pkt != nil {
+			return readSpan(streamPayload(pkt)).covers(o.frontier)
+		}
+	}
+	return false
+}
+
 func (l *livePath) drainGap(force bool) {
 	o := &l.order
 	if o.next == 0 {
@@ -255,7 +291,7 @@ func (l *livePath) drainGap(force bool) {
 	for {
 		slot := &o.pending[o.next%historySlots]
 		pkt := slot.frame
-		if pkt == nil && !force && !slot.until.IsZero() {
+		if pkt == nil && !force && !slot.until.IsZero() && !o.contiguous() {
 			if remaining := time.Until(slot.until); remaining > 0 {
 				o.arm(remaining)
 				return
@@ -263,11 +299,11 @@ func (l *livePath) drainGap(force bool) {
 		}
 		*slot = streamSlot{}
 		if pkt != nil {
-			off := wire.DataHeader
-			if pkt.buf[0] == wire.StreamRepair {
-				off = wire.RepairHeader
+			frame := streamPayload(pkt)
+			if end := readSpan(frame).end; int32(end-o.frontier) > 0 {
+				o.frontier = end
 			}
-			l.room.receiveOwned(l.peer, pkt.buf[off:pkt.n], &pkt)
+			l.room.receiveOwned(l.peer, frame, &pkt)
 			releaseRxFrame(pkt)
 		}
 		if o.next == o.high {
