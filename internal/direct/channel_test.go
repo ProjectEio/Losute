@@ -1,12 +1,13 @@
 package direct
 
 import (
-	"github.com/pion/ice/v4"
-	"losute/internal/update"
-	"losute/pkg/tunnel"
 	"os"
 	"testing"
 	"time"
+
+	"github.com/pion/ice/v4"
+	"losute/internal/update"
+	"losute/pkg/tunnel"
 )
 
 func TestLiveChannel(t *testing.T) {
@@ -41,14 +42,15 @@ func TestLiveChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	wait(func() bool { return len(b.Status().Peers) == 1 && len(a.Status().Peers) == 1 })
+	wait(func() bool { return entryReady(a, 1) && entryReady(b, 1) })
 	t.Log("Joined with signed directory")
-	a.CloseInvite()
-	time.Sleep(time.Second)
-	if err = a.Switch(tunnel.ProviderServer); err != nil {
-		t.Fatal(err)
+	if next, _ := a.nominate(a.inviteCtx, a.id); next != b.id {
+		t.Fatal("no eligible successor")
 	}
-	wait(func() bool { return a.Status().Code != "" })
+	wait(func() bool { return b.Status().ServingInvite && !a.Status().ServingInvite })
+	t.Log("Rotated to the guest")
+	b.Close()
+	wait(func() bool { return a.Status().ServingInvite })
 	if a.Status().Code != token {
 		t.Fatal("lost previous token")
 	}

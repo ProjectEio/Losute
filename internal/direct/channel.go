@@ -46,7 +46,7 @@ func (s *Session) bootstrap() error {
 	if !s.invite.provider.Public() || s.book != nil {
 		return err
 	}
-	if errors.Is(err, errSignaling) {
+	if errors.Is(err, errSignaling) && s.ctx.Err() == nil {
 		err = s.refresh(allowBootstrap)
 	}
 	if !errors.Is(err, errNoListener) {

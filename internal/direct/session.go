@@ -52,6 +52,7 @@ type Session struct {
 	publicSignal, inviteError string
 	signalHTTP                int
 	pendingHost               *channel.Host
+	vacant                    bool
 	entry                     entryRole
 	entryChange               notice
 	entryRetry                notice
@@ -83,7 +84,11 @@ func newSession(parent context.Context, o Options) (*Session, error) {
 	if len(o.Networks) == 0 {
 		o.Networks = []ice.NetworkType{ice.NetworkTypeUDP6, ice.NetworkTypeUDP4, ice.NetworkTypeTCP6, ice.NetworkTypeTCP4}
 	}
-	s := &Session{profileRevision: 1, opts: o, peers: map[string]*peer{}, wake: make(notice, 1), entryChange: make(notice, 1), entryRetry: make(notice, 1), punchSem: make(chan struct{}, punchConcurrency)}
+	s := &Session{
+		profileRevision: 1, opts: o, peers: map[string]*peer{},
+		wake: make(notice, 1), entryChange: make(notice, 1), entryRetry: make(notice, 1),
+		punchSem: make(chan struct{}, punchConcurrency),
+	}
 	if err := s.configureNetwork(o); err != nil {
 		return nil, err
 	}

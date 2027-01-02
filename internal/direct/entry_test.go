@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,12 +16,14 @@ import (
 
 	"github.com/ProjectEio/LosuteServer/channel"
 	"github.com/pion/ice/v4"
+	"losute/internal/direct/directory"
 	"losute/pkg/tunnel"
 )
 
 type testEntry struct {
 	invitation    Invitation
 	calls, active atomic.Int32
+	last          atomic.Pointer[net.Conn]
 }
 
 func newTestEntry(t *testing.T) *testEntry {
@@ -33,18 +36,24 @@ func newTestEntry(t *testing.T) *testEntry {
 	if err != nil {
 		t.Fatal(err)
 	}
-	broker, err := channel.NewBroker(key, 5*time.Second, 16)
+	broker, err := channel.NewBroker(key, 30*time.Second, 16)
 	if err != nil {
 		t.Fatal(err)
 	}
 	entry := new(testEntry)
 	handler := broker.Handler()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		entry.calls.Add(1)
 		entry.active.Add(1)
 		defer entry.active.Add(-1)
 		handler.ServeHTTP(w, r)
 	}))
+	server.Config.ConnState = func(c net.Conn, state http.ConnState) {
+		if state == http.StateHijacked {
+			entry.last.Store(&c)
+		}
+	}
+	server.Start()
 	t.Cleanup(server.Close)
 	inv, err := newInvitation(false)
 	if err != nil {
@@ -129,4 +138,67 @@ func TestEntryRotation(t *testing.T) {
 	if a.Status().Code != c.Status().Code {
 		t.Fatal("lost shared invitation")
 	}
+}
+
+func TestEntryReunitesDisconnectedReplicas(t *testing.T) {
+	e := newTestEntry(t)
+	first := e.join(t, "existing")
+	waitFor(t, func() bool { return first.Status().ServingInvite })
+	// Construct a live member of the same room that has lost all contacts.
+	other, err := newSession(t.Context(), Options{Name: "partition", LoopbackOnly: true, Networks: []ice.NetworkType{ice.NetworkTypeUDP4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	other.invite = e.invitation
+	other.book = directory.New(other.id, other.wake)
+	if err = other.start(); err != nil {
+		t.Fatal(err)
+	}
+	other.runSession()
+	waitFor(t, func() bool { return entryReady(first, 1) && entryReady(other, 1) && e.active.Load() == 1 })
+	if !first.Status().ServingInvite || other.Status().ServingInvite {
+		t.Fatal("duplicate listener or unexpected handoff")
+	}
+}
+
+func TestEntryLostDuringBootstrap(t *testing.T) {
+	e := newTestEntry(t)
+	first := e.join(t, "first")
+	waitFor(t, func() bool { return first.Status().ServingInvite })
+	second, err := e.invitation.Join(t.Context(), Options{Name: "second", LoopbackOnly: true, Networks: []ice.NetworkType{ice.NetworkTypeTCP4}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if second.Status().ServingInvite {
+		t.Fatal("guest registered before confirmed vacancy")
+	}
+	first.Close()
+	waitFor(t, func() bool { return second.Status().ServingInvite && e.active.Load() == 1 })
+}
+
+func TestEntryUnexpectedSocketClose(t *testing.T) {
+	e := newTestEntry(t)
+	a := e.join(t, "listener")
+	waitFor(t, func() bool { return a.Status().ServingInvite })
+	socket := e.last.Load()
+	if socket == nil {
+		t.Fatal("listener socket missing")
+	}
+	b := e.join(t, "standby")
+	waitFor(t, func() bool { return entryReady(a, 1) && entryReady(b, 1) && e.active.Load() == 1 })
+	before := e.calls.Load()
+	start := time.Now()
+	if err := (*socket).Close(); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		return e.calls.Load() > before && e.active.Load() == 1 && entryReady(a, 1) && entryReady(b, 1) && a.Status().ServingInvite != b.Status().ServingInvite
+	})
+	t.Logf("recovered one listener after %v with %d registration attempts", time.Since(start), e.calls.Load()-before)
+	if err := a.SendMessage(b.id, "after socket loss"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(b.Status().Messages) == 1 })
 }

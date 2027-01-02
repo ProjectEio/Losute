@@ -30,6 +30,7 @@ func (s *Session) leave() {
 // Batch simultaneous interface changes without holding the transport lock.
 func (s *Session) run() {
 	defer s.leave()
+	backoff := signalPoll
 	timer := time.NewTimer(signalPoll)
 	defer timer.Stop()
 	for {
@@ -51,6 +52,12 @@ func (s *Session) run() {
 		}
 		err := s.refresh(allowBootstrap)
 		s.mu.Lock()
+		if s.book == nil && s.invite.provider.Public() {
+			s.vacant = errors.Is(err, errNoListener) && s.seat.Cursor != 0 && time.Since(s.lastSignal) > 3*time.Second
+			if s.vacant {
+				s.entryChange.send()
+			}
+		}
 		delay := signalPoll
 		s.warning = ""
 		if err != nil {
@@ -62,6 +69,21 @@ func (s *Session) run() {
 			delay = min(delay, time.Until(s.repairAt))
 		}
 		s.mu.Unlock()
+		if RetryInvitation(err) {
+			// A failed public bootstrap must not turn every new candidate
+			// into a TLS connection while the server is unreachable.
+			delay = backoff
+			backoff = min(backoff*2, 8*time.Second)
+			timer.Reset(delay)
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-timer.C:
+			}
+			s.wake.send()
+			continue
+		}
+		backoff = signalPoll
 		timer.Reset(delay)
 	}
 }

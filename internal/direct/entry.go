@@ -62,14 +62,17 @@ func (s *Session) openChannel() error {
 	return nil
 }
 
-// A detached replica must not win an election before its first ICE link.
+// Before the first ICE link a confirmed vacancy is required for takeover.
 // Among live replicas the lowest ID fills a vacancy. The current owner
 // otherwise stays in place until it nominates its successor.
 func (s *Session) candidate(ctx context.Context, cooling bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.inviteCtx != ctx || s.book == nil || s.signal.cursor == 0 {
+	if s.inviteCtx != ctx || s.signal.cursor == 0 {
 		return false
+	}
+	if s.book == nil {
+		return s.vacant && !cooling
 	}
 	if !cooling {
 		s.setEntry(entryRole{State: standby})
@@ -126,6 +129,9 @@ func (s *Session) manageEntry(ctx context.Context, i Invitation, host *channel.H
 		if host == nil && ctx.Err() == nil && s.candidate(ctx, time.Now().Before(retry)) {
 			var err error
 			host, err = i.register(ctx)
+			if errors.Is(err, channel.ErrUnavailable) {
+				s.repairEntry(ctx, i)
+			}
 			if err != nil {
 				retry = s.entryFailed(ctx, delay, err)
 				delay = min(delay*2, time.Minute)
@@ -168,6 +174,10 @@ func (s *Session) entryFailed(ctx context.Context, delay time.Duration, err erro
 }
 
 func (s *Session) serveEntry(ctx context.Context, h *channel.Host, start time.Time) {
+	if !s.prepareListener(ctx) {
+		h.Close()
+		return
+	}
 	s.mu.Lock()
 	if s.inviteCtx != ctx || ctx.Err() != nil || s.book == nil {
 		s.mu.Unlock()

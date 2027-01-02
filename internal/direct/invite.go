@@ -39,6 +39,7 @@ func (s *Session) openDirectory(provider tunnel.Provider) error {
 	s.inviteError = ""
 	s.inviteCtx, s.stopInvite = ctx, cancel
 	s.invite.base, s.invite.provider = url, provider
+	s.setEntry(entryRole{})
 	s.publicSignal = ""
 	listener := &http.Server{Handler: signaling.Endpoint{Book: s.book, Token: s.invite.token}, ReadTimeout: 6 * time.Second, WriteTimeout: 6 * time.Second, MaxHeaderBytes: 8192}
 	s.workers.Go(func() { defer cancel(); _ = listener.Serve(ln) })
