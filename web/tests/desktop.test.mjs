@@ -10,6 +10,19 @@ test('Windows keeps the desktop UI even in a narrow browser', async (t) => {
   assert.ok(await page.locator('.topbar').isVisible())
 })
 
+test('Desktop lobby tabs keep rounded corners in both modes', async (t) => {
+  const { page, button } = await desktop(t)
+  const tabs = page.locator('.lobbyTabs button')
+  for (const width of [384, 960, 1280]) {
+    await page.setViewportSize({ width, height: 788 })
+    for (const mode of ['加入网络', '创建网络']) {
+      await button(mode).click()
+      const radii = await tabs.evaluateAll((items) => items.map((el) => getComputedStyle(el).borderRadius))
+      assert.deepEqual(radii, ['12px', '12px'], `${width}px ${mode}`)
+    }
+  }
+})
+
 test('Desktop member detail stacks below the list when the window narrows', async (t) => {
   const { page } = await desktop(t, network())
   for (const width of [1280, 960, 550, 384]) {
