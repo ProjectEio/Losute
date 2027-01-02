@@ -7,23 +7,25 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+
+	"losute/internal/direct/directory"
 	"losute/pkg/tunnel"
 )
 
 func TestSignalSnapshotsRemainIndependent(t *testing.T) {
-	h := newBook("", "", nil)
-	h.update(record{ID: "A", Body: []byte("a")})
-	first := h.update(record{ID: "B", Body: []byte("observer")})
-	h.update(record{ID: "A", Body: []byte("b")})
-	next := h.update(record{ID: "B", Cursor: first["B"].Cursor})
+	h := directory.New("", nil)
+	h.Update(directory.Record{ID: "A", Body: []byte("a")})
+	first := h.Update(directory.Record{ID: "B", Body: []byte("observer")})
+	h.Update(directory.Record{ID: "A", Body: []byte("b")})
+	next := h.Update(directory.Record{ID: "B", Cursor: first["B"].Cursor})
 	for i := 2; i < maxMembers; i++ {
 		id := fmt.Sprintf("node-%d", i)
-		h.update(record{ID: id, Body: []byte(id)})
+		h.Update(directory.Record{ID: id, Body: []byte(id)})
 	}
-	if h.update(record{ID: "overflow", Body: []byte("e")}) != nil {
+	if h.Update(directory.Record{ID: "overflow", Body: []byte("e")}) != nil {
 		t.Fatal("room limit lost")
 	}
-	h.update(record{ID: "A"})
+	h.Update(directory.Record{ID: "A"})
 	if len(first) != 2 || string(first["A"].Body) != "a" || len(next) != 2 || string(next["A"].Body) != "b" {
 		t.Fatal("later heartbeats modified an in-flight response")
 	}

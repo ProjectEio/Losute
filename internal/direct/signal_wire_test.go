@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"slices"
 	"testing"
+
+	"losute/internal/direct/directory"
 )
 
 func TestSignalWireRoundTripAndBounds(t *testing.T) {
@@ -28,32 +30,32 @@ func TestSignalWireRoundTripAndBounds(t *testing.T) {
 		t.Fatal("truncated offers accepted")
 	}
 
-	req := record{
+	req := directory.Record{
 		ID: "0123456789abcdef", Attached: true, AvatarSet: true, Slot: 2, Want: 3,
 		Seq: 11, Beat: 9, Cursor: 7, Order: 4,
 		Body: []byte("body"), Avatar: []byte("avatar"),
 		Mail: map[string][]byte{"fedcba9876543210": []byte("letter")},
 	}
-	rawReq := encodeSignalRequest(req)
-	gotReq, ok := decodeSignalRequest(rawReq)
+	rawReq := directory.EncodeRequest(req)
+	gotReq, ok := directory.DecodeRequest(rawReq)
 	if !ok || gotReq.ID != req.ID || !gotReq.Attached || !gotReq.AvatarSet || gotReq.Slot != 2 || gotReq.Want != 3 ||
 		gotReq.Seq != 11 || gotReq.Beat != 9 || gotReq.Cursor != 7 || gotReq.Order != 4 ||
 		!bytes.Equal(gotReq.Body, req.Body) || !bytes.Equal(gotReq.Avatar, req.Avatar) || !bytes.Equal(gotReq.Mail["fedcba9876543210"], req.Mail["fedcba9876543210"]) {
 		t.Fatalf("request round trip mismatch: ok=%v got=%+v", ok, gotReq)
 	}
-	if _, ok := decodeSignalRequest(append(rawReq, 0)); ok {
+	if _, ok := directory.DecodeRequest(append(rawReq, 0)); ok {
 		t.Fatal("trailing byte accepted in request")
 	}
 
-	resp := map[string]record{
+	resp := map[string]directory.Record{
 		req.ID: {ID: req.ID, Cursor: 7, Slot: 2, Order: 4, Full: true, Body: []byte("b"), Letter: []byte("l")},
 	}
-	rawResp := encodeSignalResponse(resp)
-	gotResp, ok := decodeSignalResponse(rawResp)
+	rawResp := directory.EncodeResponse(resp)
+	gotResp, ok := directory.DecodeResponse(rawResp)
 	if !ok || len(gotResp) != 1 || !gotResp[req.ID].Full || !bytes.Equal(gotResp[req.ID].Letter, []byte("l")) {
 		t.Fatalf("response round trip mismatch: ok=%v got=%+v", ok, gotResp)
 	}
-	if _, ok := decodeSignalResponse([]byte{99}); ok {
+	if _, ok := directory.DecodeResponse([]byte{99}); ok {
 		t.Fatal("bad version accepted in response")
 	}
 }

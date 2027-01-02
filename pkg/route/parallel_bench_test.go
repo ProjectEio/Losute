@@ -48,7 +48,16 @@ func BenchmarkChannelFeedback(b *testing.B) {
 				s.slot(name)
 				p.Paths = append(p.Paths, Sample{Name: name, Up: true, Rate: 1e6, Delivery: 900000, Queue: 10})
 				if i > 0 && i%2 == 1 {
-					s.coupled[i-1][i], s.coupled[i][i-1] = true, true
+					a, other := &s.tracks[i-1].signal, &s.tracks[i].signal
+					for k := range 10 {
+						delay := float64(10 + k%3*5)
+						a.Observe(time.Time{}, delay, 0)
+						other.Observe(time.Time{}, delay, 0)
+						s.pair(i-1, i).Observe(time.Time{}, a, other)
+					}
+					if !s.coupled(i-1, i) {
+						b.Fatal("missing pair")
+					}
 				}
 			}
 			b.ReportAllocs()

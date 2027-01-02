@@ -8,6 +8,9 @@ import (
 	"time"
 
 	"github.com/ProjectEio/LosuteServer/channel"
+
+	"losute/internal/direct/directory"
+	"losute/internal/direct/signaling"
 	"losute/pkg/tunnel"
 )
 
@@ -44,7 +47,7 @@ func (s *Session) openChannel() error {
 		stop := context.AfterFunc(ctx, h.Close)
 		timer := time.AfterFunc(h.Lifetime, h.Close)
 		_ = h.Serve(func(req []byte) []byte {
-			status, body := book.respond(req)
+			status, body := signaling.Respond(book, req)
 			return append(binary.BigEndian.AppendUint16(nil, uint16(status)), body...)
 		})
 		timer.Stop()
@@ -64,22 +67,8 @@ func (s *Session) openChannel() error {
 	return nil
 }
 
-func (h *hub) respond(raw []byte) (int, []byte) {
-	in, ok := decodeSignalRequest(raw)
-	if !ok || in.ID == h.self || !in.valid() {
-		return http.StatusBadRequest, nil
-	}
-	records := h.update(in)
-	if records != nil && len(records) == 0 && in.Cursor != 0 {
-		return http.StatusGone, nil
-	}
-	if records == nil {
-		return http.StatusConflict, nil
-	}
-	return http.StatusOK, encodeSignalResponse(records)
-}
-func (i Invitation) remote(ctx context.Context, rec record) (map[string]record, error) {
-	data, err := channel.Exchange(ctx, i.server, i.seed[:], encodeSignalRequest(rec))
+func (i Invitation) remote(ctx context.Context, rec directory.Record) (map[string]directory.Record, error) {
+	data, err := channel.Exchange(ctx, i.server, i.seed[:], directory.EncodeRequest(rec))
 	if errors.Is(err, channel.ErrUnavailable) {
 		return nil, errors.New("邀请已关闭或过期，可用原令牌重建房间")
 	}
@@ -92,8 +81,8 @@ func (i Invitation) remote(ctx context.Context, rec record) (map[string]record, 
 	case http.StatusConflict:
 		return nil, errors.New("房间已满")
 	case http.StatusOK:
-		if len(data) <= maxSignalResponse+2 {
-			if items, ok := decodeSignalResponse(data[2:]); ok {
+		if len(data) <= directory.MaxSignalResponse+2 {
+			if items, ok := directory.DecodeResponse(data[2:]); ok {
 				return items, nil
 			}
 		}

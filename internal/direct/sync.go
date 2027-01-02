@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"losute/internal/direct/directory"
 )
 
 const (
@@ -21,7 +23,7 @@ func (s *Session) leave() {
 	s.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_, _ = i.exchange(ctx, record{ID: s.id})
+	_, _ = i.exchange(ctx, directory.Record{ID: s.id})
 }
 
 // After bootstrap this worker only operates on the local replica.
@@ -120,15 +122,15 @@ func (s *Session) refresh(mode syncMode) error {
 	}
 
 	pub := s.publication()
-	var items map[string]record
+	var items map[string]directory.Record
 	var err error
 	if book != nil {
-		items = book.update(pub.record)
+		items = book.Update(pub.Record)
 		if len(items) == 0 {
 			err = errExpired
 		}
 	} else {
-		items, err = pub.invite.exchange(s.ctx, pub.record)
+		items, err = pub.invite.exchange(s.ctx, pub.Record)
 	}
 	if err != nil {
 		if errors.Is(err, errExpired) {
@@ -160,7 +162,7 @@ func (s *Session) resetPublication() {
 
 // Commit a single directory revision under the session lock. Platform
 // callbacks run in refresh after this method releases the lock.
-func (s *Session) applyPublication(pub publication, self record, peers map[string]member) ([]peerEvent, error) {
+func (s *Session) applyPublication(pub publication, self directory.Record, peers map[string]member) ([]peerEvent, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.ctx.Err(); err != nil {

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
 
@@ -75,14 +76,14 @@ func (s *Session) reroute(now time.Time) {
 		update.learn(&links[i], s.lan.prefix[3])
 	}
 	s.routes.update(update.table.Finish(), now)
-	var shared targets
+	var shared wire.Slots
 	for _, p := range s.peers {
 		s.pick(p)
 		if len(links) > 2 && overlaps(p.selected.hops, p.backup.hops) {
-			shared.add(p.slot)
+			shared.Add(p.slot)
 		}
 	}
-	if shared != (targets{}) {
+	if shared != (wire.Slots{}) {
 		update.independentStandby(shared, s.lan.prefix[3])
 	}
 }
@@ -102,14 +103,14 @@ func (s *Session) pick(dst *peer) {
 
 // A new occupant must never inherit the old occupant's transit routes.
 // A later full advertisement installs routes for the current roster.
-func (s *Session) invalidateRoutes(removed targets) {
+func (s *Session) invalidateRoutes(removed wire.Slots) {
 	for _, p := range s.peers {
 		p.advert.paths = slices.DeleteFunc(p.advert.paths, func(v learnedPath) bool {
 			if s.lan.bySlot[v.dst.slot] != v.dst {
 				return true
 			}
 			for i := range len(v.Hops) {
-				if removed.has(v.Hops[i]) {
+				if removed.Has(v.Hops[i]) {
 					return true
 				}
 			}
@@ -117,7 +118,7 @@ func (s *Session) invalidateRoutes(removed targets) {
 		})
 		p.fullAt = time.Time{}
 		p.advert.tableSeq, p.advert.expected = 0, 0
-		p.advert.missing = targets{}
+		p.advert.missing = wire.Slots{}
 		p.advert.refresh = p.advert.tree != nil
 	}
 	s.routes = routeCache{}

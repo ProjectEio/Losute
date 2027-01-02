@@ -149,3 +149,55 @@ test('All four STUN transports distinguish pending, incomplete and missing evide
   assert.equal(observationLabel({ Pattern: 'sequential', Delta: 2 }), '连续等差 · 步长 +2')
   assert.equal(observationLabel({ Pattern: 'unobserved' }), '无响应')
 })
+
+test('Commands serialize changes, reject duplicate foreground work and release after errors', async () => {
+  const { createCommandQueue } = await load('core/dashboard/commandQueue')
+  const queue = createCommandQueue()
+  const order = []
+  const save = queue.enqueue(async () => {
+    order.push('save')
+    return true
+  })
+  const join = queue.foreground(async () => {
+    order.push('join')
+    throw new Error('offline')
+  })
+  assert.equal(
+    queue.foreground(async () => true),
+    undefined,
+  )
+  const later = queue.enqueue(async () => {
+    order.push('preference')
+    return false
+  })
+  assert.equal(await save, true)
+  await assert.rejects(join, /offline/)
+  assert.equal(await later, false)
+  assert.equal(await queue.foreground(async () => true), true)
+  assert.deepEqual(order, ['save', 'join', 'preference'])
+})
+
+test('Port form and command payloads keep peer identity and reject noncanonical ports', async () => {
+  const { portMapping } = await load('platforms/android/network/ports')
+  assert.deepEqual(portMapping('a', '', '', 'both'), { invalid: false, share: undefined })
+  for (const raw of ['0', '65536', '01', '1.5', '1e3', ' 99']) {
+    assert.equal(portMapping('a', raw, '', 'both').invalid, true)
+    assert.equal(portMapping('a', '1', raw, 'tcp').share, undefined)
+  }
+  const { createActions } = await load('core/dashboard/actions')
+  const calls = []
+  const actions = createActions(
+    async (path, body) => {
+      calls.push([path, body])
+      return true
+    },
+    async () => true,
+  )
+  const { share } = portMapping('a', '65535', '', 'udp')
+  await actions.openPort(share, () => {})
+  await actions.closePort(share, () => {})
+  assert.deepEqual(calls, [
+    ['room', { Action: 'open_port', PeerID: 'a', TargetPort: 65535, ListenPort: 65535, Protocol: 'udp' }],
+    ['room', { Action: 'close_port', PeerID: 'a', ListenPort: 65535 }],
+  ])
+})

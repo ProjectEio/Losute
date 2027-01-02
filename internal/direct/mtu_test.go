@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+
+	"losute/internal/direct/directory"
 	"losute/internal/direct/heartbeat"
 	"losute/internal/direct/pmtu"
 	"losute/internal/direct/wire"
@@ -84,7 +86,7 @@ func TestMTUPaddedPingLocalRefusal(t *testing.T) {
 func TestMTUShortWriteAndMigration(t *testing.T) {
 	link, c := limitedMTULink(t)
 	p, path4, m := link.peer, link.path, link.mtu
-	data := make([]byte, meshChunk+13)
+	data := make([]byte, directory.MaxFrameSize)
 	data[0] = wire.Sync
 	if err := link.writeControl(data); err != nil {
 		t.Fatal(err)

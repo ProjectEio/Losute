@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
 
@@ -55,7 +56,7 @@ func TestMeshBroadcastSlotMask(t *testing.T) {
 	}
 	for _, slot := range []byte{0, 1, 255} {
 		invalid := bytes.Clone(raw)
-		(*targets)(invalid).add(slot)
+		(*wire.Slots)(invalid).Add(slot)
 		var partial broadcastTree
 		if partial.decode(append(invalid, 9), 1, 9, 128) != nil {
 			t.Fatal("accepted reserved slot or origin", slot)

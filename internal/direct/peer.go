@@ -7,13 +7,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"losute/internal/direct/directory"
 	"losute/internal/network"
 	"losute/pkg/route"
 )
 
 type peer struct {
-	mesh                   meshLink
-	card                   record
+	mesh                   directory.Link
+	card                   directory.Record
 	avatar                 []byte
 	fullAt                 time.Time
 	lastVersion, sentTable uint64

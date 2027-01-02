@@ -3,6 +3,8 @@ package fec
 import (
 	"encoding/binary"
 	"slices"
+
+	"losute/pkg/fec/internal/gf256"
 )
 
 const (
@@ -20,7 +22,7 @@ const (
 func WindowCoeff(repairID byte, seq uint64) byte {
 	y := byte(seq & (MaxWindowSpan - 1))
 	x := byte(MaxWindowSpan + (int(repairID-1) % MaxRepairID))
-	return gfInv(x ^ y)
+	return gf256.Inv(x ^ y)
 }
 
 // EncodeWindowRepair builds one systematic GF(2^8) linear-combination repair
@@ -45,9 +47,9 @@ func EncodeWindowRepair(repairID byte, seqs []uint64, packets [][]byte) []byte {
 }
 
 func addSource(dst, src []byte, c byte) {
-	dst[0] ^= gfMul(byte(len(src)>>8), c)
-	dst[1] ^= gfMul(byte(len(src)), c)
-	gfAddMulSlice(dst[2:2+len(src)], src, c)
+	dst[0] ^= gf256.Mul(byte(len(src)>>8), c)
+	dst[1] ^= gf256.Mul(byte(len(src)), c)
+	gf256.AddMul(dst[2:2+len(src)], src, c)
 }
 
 type winSource struct {
@@ -175,7 +177,7 @@ func (d *WindowDecoder) Solve(emit func(uint64, []byte)) int {
 	for i := range d.count {
 		d.buildRow(i, width)
 	}
-	rank := reduceRows(d.rows[:d.count], winRingSize)
+	rank := gf256.Reduce(d.rows[:d.count], winRingSize)
 	recovered := 0
 	for _, row := range d.rows[:rank] {
 		col := isolated(row[:winRingSize])

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+
 	"losute/internal/vnet"
 	"losute/pkg/tunnel"
 )
@@ -187,9 +188,7 @@ func TestDeviceFailureReleasesSlot(t *testing.T) {
 	if s, err := Join(t.Context(), o, first.Status().Code); s != nil || !errors.Is(err, refusal) {
 		t.Fatal("silent downgrade", err)
 	}
-	first.book.mu.Lock()
-	remaining := len(first.book.records)
-	first.book.mu.Unlock()
+	remaining, _ := first.book.Size()
 	if remaining != 1 {
 		t.Fatalf("failed adapter kept its lease, %d records", remaining)
 	}

@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+
+	"losute/internal/direct/signaling"
 	"losute/internal/loopback"
 	"losute/pkg/tunnel"
 )
@@ -89,7 +91,7 @@ func TestUSBNetwork(t *testing.T) {
 	}
 	signal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		res := httptest.NewRecorder()
-		host.book.ServeHTTP(res, r)
+		signaling.Endpoint{Book: host.book, Token: host.invite.token}.ServeHTTP(res, r)
 		var listeners []int
 		host.mu.Lock()
 		for _, p := range host.peers {

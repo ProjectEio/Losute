@@ -14,7 +14,7 @@ type announcement struct {
 	tableAt            time.Time
 	tableSeq, expected uint64
 	refresh            bool
-	missing            targets
+	missing            wire.Slots
 	seq                uint64
 	at                 time.Time
 	paths              []learnedPath
@@ -113,14 +113,14 @@ func (a *announcement) matches(seq uint64, now time.Time) bool {
 // and re-expand only when a previously unknown slot joins the local book.
 func (s *Session) expandTable(p *peer) {
 	a := &p.advert
-	a.missing = targets{}
+	a.missing = wire.Slots{}
 	previous := a.paths
 	a.paths = a.paths[:0]
 	known := func(slot byte) bool {
 		if s.lan.bySlot[slot] != nil {
 			return true
 		}
-		a.missing.add(slot)
+		a.missing.Add(slot)
 		return false
 	}
 	a.tree.Walk(p.slot, s.lan.prefix[3], known, func(slot byte, v route.Vector) {

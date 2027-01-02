@@ -68,12 +68,11 @@ func (l *livePath) handle(data []byte) error {
 		s.mu.Lock()
 		book := s.book
 		s.mu.Unlock()
-		if book != nil && p.mesh.receive(book, p.ID, data) {
-			data[0] = wire.Ack
-			return l.write(data[:11])
+		if book != nil && p.mesh.Receive(book, p.ID, data) {
+			return l.write(wire.AckSync(data))
 		}
 	case wire.Ack:
-		if next := p.mesh.confirm(data, time.Now()); next != nil {
+		if next := p.mesh.Confirm(data, time.Now()); next != nil {
 			return l.writeControl(next)
 		}
 	case wire.Bye:
@@ -82,7 +81,7 @@ func (l *livePath) handle(data []byte) error {
 		var events []peerEvent
 		s.mu.Lock()
 		if s.book != nil && s.peers[p.ID] == p {
-			s.book.depart(p.ID)
+			s.book.Depart(p.ID)
 			events = s.reconcile(s.seat, nil, false)
 		}
 		s.mu.Unlock()

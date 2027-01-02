@@ -2,6 +2,8 @@ package direct
 
 import (
 	"crypto/cipher"
+
+	"losute/internal/direct/directory"
 )
 
 // The single signal worker owns the cursor. Candidate revisions are
@@ -16,7 +18,7 @@ type publication struct {
 	profile  uint64
 	picture  []byte
 	metadata bool
-	record
+	directory.Record
 	invite Invitation
 	desc   hello
 	sent   map[string]uint64
@@ -50,7 +52,7 @@ func (s *Session) snapshot() (publication, []outgoingLetter) {
 	i := s.invite
 	s.clock++
 	st := s.signal
-	pub := publication{invite: i, record: record{Attached: s.book != nil, Seq: s.clock, ID: s.id, Cursor: st.cursor}}
+	pub := publication{invite: i, Record: directory.Record{Attached: s.book != nil, Seq: s.clock, ID: s.id, Cursor: st.cursor}}
 	var letters []outgoingLetter
 	for id, p := range s.peers {
 		if p.dirty == 0 {
@@ -61,7 +63,7 @@ func (s *Session) snapshot() (publication, []outgoingLetter) {
 			p.dirty = 0
 			continue
 		}
-		if len(letters) >= maxBatch {
+		if len(letters) >= directory.MaxBatch {
 			s.wake.send()
 			break
 		}

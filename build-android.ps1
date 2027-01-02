@@ -142,7 +142,7 @@ try {
             'MessageDirection', 'MessageHistory', 'VNetOverICE', 'GenericIPNetwork',
             'WriterHandoff.*', 'Handoff.*', 'FirstPacketAfterIdle.*', 'LateHeartbeat.*', 'Live.*PayloadBlackhole',
             'LANPort.*', 'ReceiveReady', 'DeviceFairness', 'DeviceQueueBoundAndLease', 'DeviceWriterBackpressure', 'PacedBurstUsesFeedbackWindow',
-            'FirstPongResumesIdleWriter', 'RepeatedProfileStillAcceptsChanges', 'RosterPreservesNewLettersOnly'
+            'FirstPongResumesIdleWriter', 'RepeatedProfileStillAcceptsChanges'
         )
         Test-LosuteUsb 'direct' ('^Test(' + ($directTests -join '|') + ')$')
     }

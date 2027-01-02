@@ -1,4 +1,4 @@
-package direct
+package directory
 
 import (
 	"hash/crc32"
@@ -13,21 +13,20 @@ type letter struct {
 	body     []byte
 }
 
-type hub struct {
+type Book struct {
 	self             string
 	gone             map[string]departure
 	routes           map[string]string
 	mu               sync.Mutex
-	token            string
-	records          map[string]record
-	membership       notice
+	records          map[string]Record
+	membership       chan<- struct{}
 	occupied         [256]bool
 	inbox            map[string]map[string]letter
 	revision, roster uint64
 	sweep            time.Time
 }
 
-func (h *hub) remove(id string) {
+func (h *Book) remove(id string) {
 	r, ok := h.records[id]
 	if !ok {
 		return
@@ -41,10 +40,10 @@ func (h *hub) remove(id string) {
 	}
 	h.revision++
 	h.roster = h.revision
-	h.membership.send()
+	h.changed()
 }
 
-func (h *hub) reserve(want byte, id string) byte {
+func (h *Book) reserve(want byte, id string) byte {
 	if want == 0 || want > maxMembers {
 		want = byte(crc32.ChecksumIEEE([]byte(id))%maxMembers + 1)
 	}
@@ -57,19 +56,19 @@ func (h *hub) reserve(want byte, id string) byte {
 
 // Each request owns its reply map. Version counters and immutable
 // ciphertext are shared between invitation and mesh updates.
-func (h *hub) update(in record) map[string]record {
+func (h *Book) Update(in Record) map[string]Record {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := time.Now()
 	h.expire(now)
 	if len(in.Body) == 0 && in.Cursor == 0 {
 		h.forget(in.ID)
-		return map[string]record{}
+		return map[string]Record{}
 	}
 	r, known := h.records[in.ID]
 	if !known {
 		if in.Cursor != 0 {
-			return map[string]record{}
+			return map[string]Record{}
 		}
 		if len(h.records) >= maxMembers {
 			return nil
@@ -77,8 +76,8 @@ func (h *hub) update(in record) map[string]record {
 		h.revision++
 		h.roster = h.revision
 		slot := h.reserve(in.Want, in.ID)
-		r = record{ID: in.ID, Slot: slot, Want: slot, Order: h.revision}
-		h.membership.send()
+		r = Record{ID: in.ID, Slot: slot, Want: slot, Order: h.revision}
+		h.changed()
 	}
 	if len(in.Body) > 0 {
 		h.revision++
@@ -97,7 +96,7 @@ func (h *hub) update(in record) map[string]record {
 	return h.snapshot(r, in.Cursor, known)
 }
 
-func (h *hub) expire(now time.Time) {
+func (h *Book) expire(now time.Time) {
 	if now.Before(h.sweep) {
 		return
 	}
@@ -108,7 +107,7 @@ func (h *hub) expire(now time.Time) {
 		}
 	}
 	for id, rec := range h.records {
-		if id != h.self && now.Sub(rec.seen) > lease {
+		if id != h.self && now.Sub(rec.seen) > Lease {
 			h.remove(id)
 		}
 	}
@@ -116,8 +115,8 @@ func (h *hub) expire(now time.Time) {
 
 // Each address pair has one replaceable, sequenced ICE snapshot. A relay
 // can forward it without opening the sender's encrypted description.
-func (h *hub) storeLetter(msg meshMail, via string, need *pendingIDs) {
-	if msg.From == msg.To || msg.Seq == 0 || len(msg.Body) == 0 || len(msg.Body) > maxLetter {
+func (h *Book) storeLetter(msg meshMail, via string, need *pendingIDs) {
+	if msg.From == msg.To || msg.Seq == 0 || len(msg.Body) == 0 || len(msg.Body) > MaxLetter {
 		return
 	}
 	if h.records[msg.To].ID == "" || h.records[msg.From].ID == "" {
@@ -140,18 +139,18 @@ func (h *hub) storeLetter(msg meshMail, via string, need *pendingIDs) {
 	h.revision++
 	box[msg.From] = letter{seq: msg.Seq, revision: h.revision, body: msg.Body, via: via}
 	if msg.To == h.self {
-		h.membership.send()
+		h.changed()
 	}
 }
 
-func (h *hub) snapshot(r record, cursor uint64, known bool) map[string]record {
+func (h *Book) snapshot(r Record, cursor uint64, known bool) map[string]Record {
 	full := !known || cursor < h.roster || cursor > h.revision
 	size := 1
 	if full {
 		size = len(h.records)
 	}
-	out := make(map[string]record, size)
-	out[r.ID] = record{ID: r.ID, Cursor: h.revision, Slot: r.Slot, Order: r.Order, Full: full}
+	out := make(map[string]Record, size)
+	out[r.ID] = Record{ID: r.ID, Cursor: h.revision, Slot: r.Slot, Order: r.Order, Full: full}
 	if !full && cursor == h.revision {
 		return out
 	}
@@ -176,4 +175,33 @@ func (h *hub) snapshot(r record, cursor uint64, known bool) map[string]record {
 		out[id] = src
 	}
 	return out
+}
+
+func (h *Book) changed() {
+	select {
+	case h.membership <- struct{}{}:
+	default:
+	}
+}
+
+// Size returns the current membership count and publication cursor together.
+func (h *Book) Size() (int, uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.records), h.revision
+}
+
+// Admit validates an external request. A neighbor cannot update our own seat.
+func (h *Book) Admit(in Record) (map[string]Record, bool) {
+	if in.ID == h.self || !in.ValidRequest() {
+		return nil, false
+	}
+	return h.Update(in), true
+}
+
+// Expire evicts stale members without publishing explicit departures.
+func (h *Book) Expire(now time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.expire(now)
 }

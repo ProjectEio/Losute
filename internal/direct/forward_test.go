@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"losute/internal/direct/directory"
 	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
@@ -370,11 +371,11 @@ func TestDepartureInvalidatesStaleNeighborRoutes(t *testing.T) {
 	}
 	// The authenticated goodbye arrives before the next membership poll.
 	// C must disappear even from a route whose first hop is still B.
-	a.seat = record{ID: a.id, Slot: 1}
-	a.book = newBook(a.id, "", nil)
+	a.seat = directory.Record{ID: a.id, Slot: 1}
+	a.book = directory.New(a.id, nil)
 	p := a.peers[c.id]
 	p.ctx, p.cancel = context.WithCancel(a.ctx)
-	a.book.update(record{ID: p.ID, Seq: 1, Want: p.slot, Body: []byte{1}})
+	a.book.Update(directory.Record{ID: p.ID, Seq: 1, Want: p.slot, Body: []byte{1}})
 	left := 0
 	a.opts.OnPeerEvent = func(joined bool, name, ip string) {
 		if joined || name != p.Name || !a.mu.TryLock() {
@@ -399,7 +400,7 @@ func TestDepartureInvalidatesStaleNeighborRoutes(t *testing.T) {
 		t.Fatalf("stale advertisement retained %v", []byte(dst.selected.hops))
 	}
 	plan := a.planGroup()
-	if plan.recipients.has(c.lan.prefix[3]) || !plan.recipients.has(dst.slot) {
+	if plan.recipients.Has(c.lan.prefix[3]) || !plan.recipients.Has(dst.slot) {
 		t.Fatal("broadcast addressed a departed member or lost the alternative")
 	}
 }

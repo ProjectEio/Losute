@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"losute/internal/direct/directory"
 )
 
 // Removing the first two volunteers must leave the rest connected
@@ -112,7 +114,7 @@ func TestAnyTwoVolunteersLeave(t *testing.T) {
 	var links [maxMembers][]int
 	var participating [maxMembers][maxMembers]bool
 	for i, id := range ids {
-		s := &Session{id: id, book: newBook(id, "", nil), networkState: networkState{networks: allTransports},
+		s := &Session{id: id, book: directory.New(id, nil), networkState: networkState{networks: allTransports},
 			peers: make(map[string]*peer, maxMembers-1)}
 		// Groups share the same order to exercise admission ties.
 		for j, other := range ids {
@@ -121,7 +123,7 @@ func TestAnyTwoVolunteersLeave(t *testing.T) {
 			}
 			s.peers[other] = &peer{order: uint64(1 + j/4), networks: allTransports, PeerView: PeerView{ID: other, OnDemand: true}}
 		}
-		s.connectRoom(record{Order: uint64(1 + i/4)})
+		s.connectRoom(directory.Record{Order: uint64(1 + i/4)})
 		for j, other := range ids {
 			if i == j || s.peers[other].OnDemand || participating[i][j] {
 				continue

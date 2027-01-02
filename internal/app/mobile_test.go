@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"losute/internal/app/settings"
 	"losute/internal/direct"
 	"losute/internal/network/inventory"
 	"losute/internal/vnet"
@@ -20,7 +21,7 @@ import (
 func TestMobileNetworkLifecycle(t *testing.T) {
 	var requests, releases, observations atomic.Int32
 	a := app{ctx: t.Context(), configFile: filepath.Join(t.TempDir(), "settings.json"),
-		prefs: preferences{Port: 8787}, mobile: &Mobile{
+		prefs: settings.Preferences{Port: 8787}, mobile: &Mobile{
 			NetworkSource: func() (inventory.Inventory, error) {
 				observations.Add(1)
 				return inventory.FromAndroid([]byte(`{"RoutesKnown":true,"Links":[{"Name":"test-wlan","Default4":true,"Default6":true,"Addresses":["192.168.54.4","2001:db8::5"],"Gateways":["192.168.54.1","fe80::1%wlan0"],"Server4":"192.168.54.9"}]}`))

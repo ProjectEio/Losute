@@ -3,6 +3,8 @@ package direct
 import (
 	"context"
 	"time"
+
+	"losute/internal/direct/directory"
 )
 
 type peerEvent struct {
@@ -28,7 +30,7 @@ func (s *Session) removePeer(id string, p *peer, events *[]peerEvent) {
 	}
 }
 
-func (s *Session) reconcile(self record, changes map[string]member, full bool) []peerEvent {
+func (s *Session) reconcile(self directory.Record, changes map[string]member, full bool) []peerEvent {
 	// The first directory is a baseline, not a burst of join notifications.
 	var events []peerEvent
 	var notify *[]peerEvent
@@ -68,7 +70,7 @@ func (s *Session) reconcile(self record, changes map[string]member, full bool) [
 		return events
 	}
 	for id, p := range s.peers {
-		if p.absent && !p.hasTransport() {
+		if p.absent && !p.hasTransportExcept(nil) {
 			s.removePeer(id, p, notify)
 		}
 	}
@@ -109,9 +111,7 @@ func (s *Session) applyDepartures(changes map[string]member, events *[]peerEvent
 	if h == nil {
 		return
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for id := range h.gone {
+	for _, id := range h.Departures() {
 		delete(changes, id)
 		if p := s.peers[id]; p != nil {
 			s.removePeer(id, p, events)
@@ -122,9 +122,9 @@ func (s *Session) applyDepartures(changes map[string]member, events *[]peerEvent
 
 // A missed heartbeat can disable scheduling while the last authenticated
 // socket is still recovering. Keep that socket until ICE closes it.
-func (p *peer) hasTransport() bool {
+func (p *peer) hasTransportExcept(exclude *path) bool {
 	for _, l := range p.paths {
-		if l.out != nil {
+		if l != exclude && l.out != nil {
 			return true
 		}
 	}
@@ -132,7 +132,7 @@ func (p *peer) hasTransport() bool {
 }
 
 // An explicit leave, a reused virtual IP or a full room takes precedence.
-func (s *Session) prune(self record, changes map[string]member, events *[]peerEvent) {
+func (s *Session) prune(self directory.Record, changes map[string]member, events *[]peerEvent) {
 	occupied := [256]bool{}
 	occupied[self.Slot] = true
 	for _, m := range changes {
@@ -142,7 +142,7 @@ func (s *Session) prune(self record, changes map[string]member, events *[]peerEv
 		if _, present := changes[id]; present {
 			continue
 		}
-		if p.ctx.Err() == nil && p.hasTransport() && !occupied[p.slot] {
+		if p.ctx.Err() == nil && p.hasTransportExcept(nil) && !occupied[p.slot] {
 			p.absent = true
 			continue
 		}

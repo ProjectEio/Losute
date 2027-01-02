@@ -1,4 +1,6 @@
-package direct
+package directory
+
+import "losute/internal/direct/wire"
 
 // A short partition can outlast the local membership lease. A later beat
 // carries an origin sequence, never enough information to assign an IP.
@@ -15,7 +17,7 @@ func (p *pendingIDs) add(id string) {
 	(*p)[id] = struct{}{}
 }
 
-func (h *hub) requestMissing(need *pendingIDs, id string) {
+func (h *Book) requestMissing(need *pendingIDs, id string) {
 	if id == h.self || len(h.records) >= maxMembers || h.records[id].ID != "" {
 		return
 	}
@@ -27,11 +29,11 @@ func (h *hub) requestMissing(need *pendingIDs, id string) {
 // Repair pages do not advance the regular stream. A full card includes
 // the current picture and only the ICE offer addressed to this neighbor.
 // Keep large replies within the same page budget as ordinary updates.
-func (h *hub) repair(to string, pending pendingIDs) meshDelta {
+func (h *Book) repair(to string, pending pendingIDs) meshDelta {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var out meshDelta
-	var restored targets
+	var restored wire.Slots
 	size := 0
 	for id := range pending {
 		r, ok := h.records[id]
@@ -41,12 +43,12 @@ func (h *hub) repair(to string, pending pendingIDs) meshDelta {
 		}
 		offer := h.inbox[to][id]
 		page := size + len(r.Body) + len(r.Avatar) + len(offer.body) + 96
-		if size != 0 && page > maxLetter {
+		if size != 0 && page > MaxLetter {
 			break
 		}
 		delete(pending, id)
 		out.Cards = append(out.Cards, r)
-		restored.add(r.Slot)
+		restored.Add(r.Slot)
 		if offer.seq != 0 {
 			out.Mail = append(out.Mail, meshMail{id, to, offer.seq, offer.body})
 		}
@@ -60,14 +62,14 @@ func (h *hub) repair(to string, pending pendingIDs) meshDelta {
 
 // The neighbor may also be a forwarder. Replay only the affected offers
 // already routed through that neighbor, after the repair page is acknowledged.
-func (h *hub) replayTransit(to string, restored targets) {
+func (h *Book) replayTransit(to string, restored wire.Slots) {
 	for dst, box := range h.inbox {
 		if dst == h.self || dst == to || h.mailHop(dst) != to {
 			continue
 		}
 		sources := restored
-		if restored.has(h.records[dst].Slot) {
-			sources = targets{}
+		if restored.Has(h.records[dst].Slot) {
+			sources = wire.Slots{}
 		}
 		h.requeue(box, to, sources)
 	}

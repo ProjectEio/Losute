@@ -1,4 +1,4 @@
-package direct
+package directory
 
 import (
 	"bytes"
@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+
+	"losute/internal/direct/wire"
 )
 
 func exampleChanges() meshDelta {
 	const a, b = "0123456789abcdef", "fedcba9876543210"
 	return meshDelta{
-		Cards: []record{
+		Cards: []Record{
 			{ID: a, Seq: 157, Beat: 64341, Order: 6723443, Slot: 3, Want: 2, Attached: true, AvatarSet: true, Avatar: []byte{8, 9, 10}, Body: []byte("ciphertext")},
 			{ID: b, Seq: 528, Order: 74, Slot: 4, Want: 5, AvatarSet: true, Body: []byte{12, 13}},
 		},
@@ -41,7 +43,7 @@ func TestMeshWireFormat(t *testing.T) {
 			t.Fatal("retained page storage")
 		}
 	}
-	d.Mail[0].Body = make([]byte, maxLetter+1)
+	d.Mail[0].Body = make([]byte, MaxLetter+1)
 	var invalid meshDelta
 	if invalid.decode(d.encode(), false) {
 		t.Fatal("oversized letter accepted")
@@ -57,7 +59,7 @@ func TestMeshPageSize(t *testing.T) {
 	jsonSize := func(v meshDelta) int {
 		raw, err := json.Marshal(struct {
 			Beats map[string]uint64 `json:",omitempty"`
-			Cards []record          `json:",omitempty"`
+			Cards []Record          `json:",omitempty"`
 		}{v.Beats, v.Cards})
 		if err != nil {
 			t.Fatal(err)
@@ -70,7 +72,7 @@ func TestMeshPageSize(t *testing.T) {
 	}
 	t.Logf("254 heartbeats, binary=%d JSON=%d", len(raw), jsonSize(d))
 	for i := range 10 {
-		d.Cards = append(d.Cards, record{ID: fmt.Sprintf("%016x", i), Seq: 1, Order: 10, Slot: byte(i + 1), Body: bytes.Repeat([]byte{11}, 320), AvatarSet: true, Avatar: bytes.Repeat([]byte{22}, 5460)})
+		d.Cards = append(d.Cards, Record{ID: fmt.Sprintf("%016x", i), Seq: 1, Order: 10, Slot: byte(i + 1), Body: bytes.Repeat([]byte{11}, 320), AvatarSet: true, Avatar: bytes.Repeat([]byte{22}, 5460)})
 	}
 	raw = d.encode()
 	if len(raw) >= 64<<10 {
@@ -97,4 +99,17 @@ func FuzzMeshPage(f *testing.F) {
 			t.Fatal("invalid canonical transfer")
 		}
 	})
+}
+
+func TestDuplicateInventory(t *testing.T) {
+	const id = "1234567890abcdef"
+	versions := wire.Encoder{2}
+	for i := range 2 {
+		versions.ID(id)
+		versions.Number(uint64(i + 1))
+	}
+	var delta meshDelta
+	if delta.decode(versions, true) {
+		t.Fatal("duplicate inventory entry")
+	}
 }

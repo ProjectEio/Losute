@@ -44,8 +44,8 @@ type flight struct {
 
 // FeedbackInterval relaxes idle heartbeat cadence in large rooms.
 // An active or late path always uses the transport feedback clock.
-func (m *Window) FeedbackInterval(now time.Time, f route.Report, peerCount int) time.Duration {
-	next := m.clock.Next(m.Sample, f)
+func (m *Window) FeedbackInterval(now time.Time, f route.Report, peerCount int, alternate bool) time.Duration {
+	next := m.clock.Next(m.Sample, f, alternate)
 	last := m.lastData
 	if last.IsZero() {
 		last = m.start

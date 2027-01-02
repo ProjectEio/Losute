@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"losute/internal/direct/directory"
 	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
@@ -154,7 +155,7 @@ func TestRecoverLostRouteWithdrawal(t *testing.T) {
 
 func TestRouteRepairOnlyWhenMissingSlotArrives(t *testing.T) {
 	s := Session{peers: map[string]*peer{}}
-	self := record{Slot: 1}
+	self := directory.Record{Slot: 1}
 	add := func(slot byte) *peer {
 		p := &peer{slot: slot, PeerView: PeerView{ID: fmt.Sprint(slot)}}
 		s.peers[p.ID] = p
@@ -284,7 +285,7 @@ func TestIndexFollowsAddressChanges(t *testing.T) {
 	s := fullRoom(time.Now())
 	clear(s.lan.bySlot[:])
 	s.lan.prefix = [4]byte{10, 0, 42, 0}
-	self := record{Slot: maxMembers}
+	self := directory.Record{Slot: maxMembers}
 	s.indexRoom(self)
 	a, b := s.lan.bySlot[1], s.lan.bySlot[2]
 	a.slot, b.slot = b.slot, a.slot
@@ -310,7 +311,7 @@ func BenchmarkIndexRoom254(b *testing.B) {
 	s := fullRoom(time.Now())
 	clear(s.lan.bySlot[:])
 	s.lan.prefix = [4]byte{10, 0, 42, 0}
-	self := record{Slot: maxMembers}
+	self := directory.Record{Slot: maxMembers}
 	s.indexRoom(self)
 	b.ReportAllocs()
 	for b.Loop() {

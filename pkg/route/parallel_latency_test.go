@@ -120,10 +120,13 @@ func TestFeedbackQueueEvidence(t *testing.T) {
 		var c FeedbackClock
 		v := Sample{Name: tc.name, Up: true, RTT: 44, MinRTT: 40, Jitter: 8}
 		f := Report{Delivery: 1e6, Queue: tc.queue, Jitter: 4, Burst: tc.burst}
-		if c.Next(v, f) != ReportInterval || c.Next(v, f) != tc.want {
+		if c.Next(v, f, true) != ReportInterval || c.Next(v, f, true) != tc.want {
 			t.Errorf("unexpected cadence for %+v", tc)
 		}
-		if c.Next(v, Report{}) != ReportInterval || c.Next(v, f) != ReportInterval {
+		if c.Next(v, f, false) != ReportInterval {
+			t.Fatal("a single path shortened its delay measurement")
+		}
+		if c.Next(v, Report{}, true) != ReportInterval || c.Next(v, f, true) != ReportInterval {
 			t.Fatal("stale load carried across idle period")
 		}
 	}

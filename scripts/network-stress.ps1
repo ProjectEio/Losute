@@ -14,8 +14,8 @@ $previousSize = $env:LOSUTE_CHAOS_SIZE
 $previousDeep = $env:LOSUTE_DEEP
 $previousFlow = $env:LOSUTE_FLOW
 $packages = @(
-    './internal/direct', './internal/direct/heartbeat', './internal/network/stunpool',
-    './pkg/netsim', './pkg/route', './internal/vnet'
+    './internal/direct/...', './internal/network/stunpool',
+    './pkg/netsim/...', './pkg/route/...', './internal/vnet'
 )
 
 Push-Location -LiteralPath (Join-Path $PSScriptRoot '..')

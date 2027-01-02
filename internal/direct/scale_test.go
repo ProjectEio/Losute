@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+
 	"losute/pkg/tunnel"
 )
 
@@ -181,20 +182,5 @@ func waitFullRoom(t *testing.T, sessions []*Session, photos bool) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
-	}
-}
-
-func BenchmarkRenew254(b *testing.B) {
-	h := newBook("", "", nil)
-	for i := range maxMembers {
-		h.update(record{ID: fmt.Sprintf("%016x", i), Body: []byte("v")})
-	}
-	req := record{ID: "0000000000000000", Cursor: h.revision}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for range b.N {
-		if len(h.update(req)) != 1 {
-			b.Fatal("idle roster")
-		}
 	}
 }

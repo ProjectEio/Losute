@@ -1,8 +1,7 @@
-package direct
+package directory
 
 import (
 	"bytes"
-	"encoding/binary"
 	"sync"
 	"time"
 
@@ -14,12 +13,15 @@ import (
 // have their own sequence so a repair never moves the directory cursor.
 const (
 	meshChunk    = 980
+	MaxFrameSize = meshChunk + wire.SyncHeader
 	meshWindow   = 12
 	maxFragments = 144
 	meshRetry    = 400 * time.Millisecond
 )
 
-type meshLink struct {
+// Link synchronizes a single neighbor across all of its transports.
+// Its zero value is ready to use.
+type Link struct {
 	mu                                 sync.Mutex
 	cursor, end, tx, rx, done          uint64
 	known                              map[string]uint64
@@ -29,7 +31,14 @@ type meshLink struct {
 	outstanding, next, credit, missing int
 }
 
-func (m *meshLink) prepare(h *hub, to string) bool {
+// Cursor reports the latest directory revision acknowledged by this neighbor.
+func (m *Link) Cursor() uint64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cursor
+}
+
+func (m *Link) prepare(h *Book, to string) bool {
 	var d meshDelta
 	end := m.cursor
 	if m.tx == 0 {
@@ -65,15 +74,15 @@ func (m *meshLink) prepare(h *hub, to string) bool {
 	m.outstanding, m.next = n, 0
 	m.frames = make([][]byte, n)
 	m.until = make([]time.Time, n)
-	storage := make([]byte, len(data)+13*n)
+	storage := make([]byte, len(data)+wire.SyncHeader*n)
 	for i := range n {
-		size := 13 + min(meshChunk, len(data))
+		payload := min(meshChunk, len(data))
+		size := wire.SyncHeader + payload
 		f := storage[:size:size]
-		f[0] = wire.Sync
-		putFrame(f, m.tx, i, n)
-		copy(f[13:], data)
+		wire.PutSyncHeader(f, m.tx, i, n)
+		copy(f[wire.SyncHeader:], data)
 		m.frames[i] = f
-		data, storage = data[size-13:], storage[size:]
+		data, storage = data[payload:], storage[size:]
 	}
 	return true
 }
@@ -88,7 +97,8 @@ func syncBudget(busy bool) meshBudget {
 	return meshBudget{burst: meshWindow, credit: 2 * meshWindow}
 }
 
-func (m *meshLink) send(h *hub, to string, now time.Time, budget meshBudget) [][]byte {
+func (m *Link) Send(h *Book, to string, now time.Time, busy bool) [][]byte {
+	budget := syncBudget(busy)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if len(m.frames) == 0 && !m.prepare(h, to) {
@@ -111,13 +121,13 @@ func (m *meshLink) send(h *hub, to string, now time.Time, budget meshBudget) [][
 }
 
 // Each ACK can refill one slot without waiting for another heartbeat.
-func (m *meshLink) confirm(f []byte, now time.Time) []byte {
-	if len(f) != 11 {
+func (m *Link) Confirm(f []byte, now time.Time) []byte {
+	if len(f) != wire.SyncAckSize || f[0] != wire.Ack {
 		return nil
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	seq, i := readFrame(f)
+	seq, i := wire.SyncPosition(f)
 	if seq != m.tx || i >= m.next || m.frames[i] == nil {
 		return nil
 	}
@@ -139,12 +149,14 @@ func (m *meshLink) confirm(f []byte, now time.Time) []byte {
 	return m.frames[j]
 }
 
-func (m *meshLink) receive(h *hub, from string, f []byte) bool {
-	if len(f) <= 13 || len(f) > 13+meshChunk {
+// Receive retains the immutable payload until the page completes. It
+// returns true for accepted fragments and duplicates requiring an ACK.
+func (m *Link) Receive(h *Book, from string, f []byte) bool {
+	if len(f) <= wire.SyncHeader || len(f) > MaxFrameSize || f[0] != wire.Sync {
 		return false
 	}
-	seq, i := readFrame(f)
-	n := int(binary.BigEndian.Uint16(f[11:]))
+	seq, i := wire.SyncPosition(f)
+	n := wire.SyncCount(f)
 	if seq == 0 || n > maxFragments || i >= n {
 		return false
 	}
@@ -162,7 +174,7 @@ func (m *meshLink) receive(h *hub, from string, f []byte) bool {
 		return false
 	}
 	if m.parts[i] == nil {
-		m.parts[i] = f[13:]
+		m.parts[i] = f[wire.SyncHeader:]
 		m.missing--
 	}
 	if m.missing != 0 {
@@ -184,14 +196,4 @@ func (m *meshLink) receive(h *hub, from string, f []byte) bool {
 	}
 	h.merge(from, d, &m.need)
 	return true
-}
-
-func putFrame(b []byte, seq uint64, i, n int) {
-	binary.BigEndian.PutUint64(b[1:], seq)
-	binary.BigEndian.PutUint16(b[9:], uint16(i))
-	binary.BigEndian.PutUint16(b[11:], uint16(n))
-}
-
-func readFrame(f []byte) (uint64, int) {
-	return binary.BigEndian.Uint64(f[1:]), int(binary.BigEndian.Uint16(f[9:]))
 }

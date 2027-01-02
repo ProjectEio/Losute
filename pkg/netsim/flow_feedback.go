@@ -45,7 +45,7 @@ func (s *flowSim) feedback(p *flowPipe, at time.Time) {
 	}
 	report := p.rx.Snapshot(at)
 	base := p.probe(at)
-	next := at.Add(p.interval(p.cadence.Next(base, report)))
+	next := at.Add(p.interval(p.cadence.Next(base, report, s.multi && len(s.pipes) > 1)))
 	s.clock.Add(next, func() { s.feedback(p, next) })
 	// A report reaches the sender only after traversing the reverse link.
 	l := p.instant(at)

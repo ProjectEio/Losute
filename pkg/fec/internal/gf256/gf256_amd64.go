@@ -1,6 +1,6 @@
 //go:build amd64
 
-package fec
+package gf256
 
 import (
 	"crypto/subtle"
@@ -29,7 +29,8 @@ func init() {
 //go:noescape
 func gfAddMulSSSE3(dst, src, lo, hi *byte, n int)
 
-func gfAddMulSlice(dst, src []byte, coeff byte) {
+// AddMul adds the scaled source to dst. The source must cover all of dst.
+func AddMul(dst, src []byte, coeff byte) {
 	if coeff == 0 || len(dst) == 0 {
 		return
 	}

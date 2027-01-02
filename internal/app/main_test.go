@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"losute/internal/app/settings"
 )
 
 func TestControlBoundaries(t *testing.T) {
@@ -40,7 +42,7 @@ func TestControlBoundaries(t *testing.T) {
 }
 
 func TestSignalHasNoDashboard(t *testing.T) {
-	a := app{ctx: t.Context(), prefs: preferences{LoopbackOnly: true}}
+	a := app{ctx: t.Context(), prefs: settings.Preferences{LoopbackOnly: true}}
 	r := httptest.NewRequest("POST", "/api/room", strings.NewReader(`{"Action":"host","Provider":"local","Name":"owner"}`))
 	if err := a.roomAction(r); err != nil {
 		t.Fatal(err)
@@ -62,7 +64,7 @@ func TestSignalHasNoDashboard(t *testing.T) {
 }
 
 func TestDashboardState(t *testing.T) {
-	a := app{ctx: t.Context(), prefs: defaults()}
+	a := app{ctx: t.Context(), prefs: settings.Defaults()}
 	w := httptest.NewRecorder()
 	a.state(w, httptest.NewRequest("GET", "/api/state", nil))
 	var state map[string]json.RawMessage
@@ -75,7 +77,7 @@ func TestDashboardState(t *testing.T) {
 }
 
 func BenchmarkDashboardSnapshot(b *testing.B) {
-	a := app{ctx: b.Context(), prefs: defaults()}
+	a := app{ctx: b.Context(), prefs: settings.Defaults()}
 	req := httptest.NewRequest("GET", "http://localhost:8787/api/state", nil)
 	w := httptest.NewRecorder()
 	b.ReportAllocs()

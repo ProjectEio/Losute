@@ -1,4 +1,4 @@
-package fec
+package gf256
 
 import (
 	"bytes"
@@ -21,9 +21,9 @@ func TestShardArithmetic(t *testing.T) {
 				i, j := 1+offset, 16-offset
 				got, want := base, base
 				for k := range length {
-					want[i+k] ^= gfMul(byte(c), input[j+k])
+					want[i+k] ^= Mul(byte(c), input[j+k])
 				}
-				gfAddMulSlice(got[i:i+length], src[j:j+length], byte(c))
+				AddMul(got[i:i+length], src[j:j+length], byte(c))
 				if !bytes.Equal(got[:], want[:]) || src != input {
 					t.Fatalf("bad shard c=%d size=%d offset=%d", c, length, offset)
 				}

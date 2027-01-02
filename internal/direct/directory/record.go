@@ -1,4 +1,4 @@
-package direct
+package directory
 
 import (
 	"encoding/hex"
@@ -10,20 +10,22 @@ import (
 
 const (
 	maxMembers        = wire.MaxMembers
-	maxLetter         = 64 << 10
-	maxProfile        = 2048
-	maxAvatarEnvelope = profile.MaxBytes + 32
+	MeshSize          = 6
+	Lease             = 15 * time.Second
+	MaxLetter         = 64 << 10
+	MaxProfile        = 2048
+	MaxAvatarEnvelope = profile.MaxBytes + 32
 
 	// Up to four 64-bit counters, the assigned and preferred slots, identity, flags and lengths.
 	maxRecordHeader   = 64
-	maxSignalRequest  = 1 << 20
-	maxBatch          = (maxSignalRequest - maxRecordHeader - maxProfile - maxAvatarEnvelope) / (8 + 3 + maxLetter)
-	maxSignalResponse = 3 + maxMembers*(maxRecordHeader+maxProfile+maxAvatarEnvelope+maxLetter)
+	MaxSignalRequest  = 1 << 20
+	MaxBatch          = (MaxSignalRequest - maxRecordHeader - MaxProfile - MaxAvatarEnvelope) / (8 + 3 + MaxLetter)
+	MaxSignalResponse = 3 + maxMembers*(maxRecordHeader+MaxProfile+MaxAvatarEnvelope+MaxLetter)
 )
 
 // A zero cursor starts a registration. Later updates contain only changed
 // member data and ICE letters addressed to individual recipients.
-type record struct {
+type Record struct {
 	Attached       bool
 	Seq            uint64
 	Beat           uint64
@@ -46,11 +48,11 @@ type record struct {
 	revision       uint64
 }
 
-func (r record) validCard() bool {
+func (r Record) ValidCard() bool {
 	if len(r.ID) != 16 || r.Seq == 0 || r.Order == 0 || r.Slot == 0 || r.Slot > maxMembers {
 		return false
 	}
-	if len(r.Body) == 0 || len(r.Body) > maxProfile || len(r.Avatar) > maxAvatarEnvelope {
+	if len(r.Body) == 0 || len(r.Body) > MaxProfile || len(r.Avatar) > MaxAvatarEnvelope {
 		return false
 	}
 	_, err := hex.DecodeString(r.ID)
@@ -58,23 +60,23 @@ func (r record) validCard() bool {
 }
 
 // Strip inbox contents and local revision counters before replication.
-func (r record) card() record {
-	return record{
+func (r Record) Card() Record {
+	return Record{
 		ID: r.ID, Seq: r.Seq, Beat: r.Beat, Attached: r.Attached,
 		Slot: r.Slot, Want: r.Want, Order: r.Order,
 		Body: r.Body, Avatar: r.Avatar, AvatarSet: r.AvatarSet,
 	}
 }
 
-func (r record) valid() bool {
+func (r Record) ValidRequest() bool {
 	// Only the invitation endpoint may assign slots and issue addressed replies.
 	if r.Beat != 0 || r.Slot != 0 || r.Order != 0 || r.Full || len(r.Letter) != 0 {
 		return false
 	}
-	if len(r.Body) > maxProfile || len(r.Mail) > maxBatch {
+	if len(r.Body) > MaxProfile || len(r.Mail) > MaxBatch {
 		return false
 	}
-	if r.AvatarSet && len(r.Body) == 0 || len(r.Avatar) != 0 && !r.AvatarSet || len(r.Avatar) > maxAvatarEnvelope {
+	if r.AvatarSet && len(r.Body) == 0 || len(r.Avatar) != 0 && !r.AvatarSet || len(r.Avatar) > MaxAvatarEnvelope {
 		return false
 	}
 	if r.Cursor == 0 && len(r.Body) == 0 {
@@ -84,7 +86,7 @@ func (r record) valid() bool {
 		return false
 	}
 	for id, b := range r.Mail {
-		if len(id) != 16 || len(b) == 0 || len(b) > maxLetter || id == r.ID {
+		if len(id) != 16 || len(b) == 0 || len(b) > MaxLetter || id == r.ID {
 			return false
 		}
 		if _, err := hex.DecodeString(id); err != nil {
@@ -94,7 +96,7 @@ func (r record) valid() bool {
 	return true
 }
 
-func (r *record) setAvatar(src record, revision uint64) {
+func (r *Record) setAvatar(src Record, revision uint64) {
 	if src.AvatarSet {
 		r.Avatar, r.AvatarSet, r.avatarRevision = src.Avatar, true, revision
 	}

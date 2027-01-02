@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"losute/internal/app/settings"
 	"losute/internal/desktop"
 	"losute/internal/network/inventory"
 	"losute/internal/profile"
@@ -92,7 +93,7 @@ func (d *Dashboard) NetworkChanged() {
 
 func Start(parent context.Context, dir, displayName string, mobile *Mobile) (*Dashboard, error) {
 	file := filepath.Join(dir, "Losute", "settings.json")
-	prefs, warning := loadSettings(file)
+	prefs, warning := settings.Load(file)
 	port := prefs.Port
 	if mobile != nil {
 		port = 0
@@ -105,7 +106,7 @@ func Start(parent context.Context, dir, displayName string, mobile *Mobile) (*Da
 	a := &app{ctx: ctx, quit: cancel, prefs: prefs, configFile: file, settingsWarning: warning,
 		mobile: mobile, recent: loadRecent(file, prefs.LoopbackOnly)}
 	a.updates = update.New(filepath.Dir(file))
-	a.avatar = prefs.picture(a.systemAvatar)
+	a.avatar = prefs.Picture(a.systemAvatar)
 	name := []rune(strings.TrimSpace(displayName))
 	if display := string(name[:min(len(name), profile.MaxName)]); profile.ValidName(display) {
 		a.windowsName = display

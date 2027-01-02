@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"losute/internal/app/settings"
 	"losute/internal/network/inventory"
 	"losute/internal/vnet"
 )
@@ -27,7 +28,7 @@ func TestRecentSessionRecoveryAndReconnect(t *testing.T) {
 		}
 	}
 
-	a := &app{ctx: t.Context(), configFile: cfg, prefs: preferences{Port: 8787, LoopbackOnly: true}, windowsName: "Xiaomi 15 Pro", mobile: newMobile()}
+	a := &app{ctx: t.Context(), configFile: cfg, prefs: settings.Preferences{Port: 8787, LoopbackOnly: true}, windowsName: "Xiaomi 15 Pro", mobile: newMobile()}
 	post := func(target *app, body string) error {
 		return target.roomAction(httptest.NewRequest("POST", "/api/room", strings.NewReader(body)))
 	}
@@ -50,7 +51,7 @@ func TestRecentSessionRecoveryAndReconnect(t *testing.T) {
 	}
 
 	// New app instance auto-loads Recent and supports one-shot reconnect.
-	b := &app{ctx: t.Context(), configFile: cfg, prefs: preferences{Port: 8787, LoopbackOnly: true}, windowsName: "Xiaomi 15 Pro", mobile: newMobile(), recent: rec}
+	b := &app{ctx: t.Context(), configFile: cfg, prefs: settings.Preferences{Port: 8787, LoopbackOnly: true}, windowsName: "Xiaomi 15 Pro", mobile: newMobile(), recent: rec}
 	snap := httptest.NewRecorder()
 	b.state(snap, httptest.NewRequest("GET", "/api/state", nil))
 	var state struct {
@@ -101,7 +102,7 @@ func TestPeerJoinLeaveNotifications(t *testing.T) {
 	newApp := func(events *[]notice) *app {
 		return &app{
 			ctx:   t.Context(),
-			prefs: preferences{Port: 8787, LoopbackOnly: true},
+			prefs: settings.Preferences{Port: 8787, LoopbackOnly: true},
 			mobile: &Mobile{
 				NetworkSource: func() (inventory.Inventory, error) { return inventory.Inventory{}, nil },
 				Prepare:       func(bool) error { return nil },
@@ -176,7 +177,7 @@ func TestJoinRecoveryKeepsCodeOutOfDashboard(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	prefs := preferences{LoopbackOnly: true, Port: 8787}
+	prefs := settings.Preferences{LoopbackOnly: true, Port: 8787}
 	host := &app{ctx: t.Context(), prefs: prefs}
 	post(host, `{"Action":"host","Provider":"local","Name":"host"}`)
 	defer host.leave()

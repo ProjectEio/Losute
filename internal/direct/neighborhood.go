@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+
+	"losute/internal/direct/directory"
 )
 
 // The four bits are part of the room protocol. They do not depend on the
@@ -38,7 +40,6 @@ func transportBit(n ice.NetworkType) transports {
 func (ns transports) breadth() int { return bits.OnesCount8(uint8(ns)) }
 
 // Small rooms mesh eagerly. Larger rooms expand on demand.
-const meshSize = 6
 
 type relayCandidate struct {
 	id      string
@@ -58,9 +59,9 @@ func (best *relayCandidate) consider(candidate relayCandidate) {
 	}
 }
 
-func (s *Session) connectRoom(self record) {
+func (s *Session) connectRoom(self directory.Record) {
 	s.bootstrapSpare = ""
-	if len(s.peers) < meshSize {
+	if len(s.peers) < directory.MeshSize {
 		s.connectAll()
 		return
 	}
@@ -140,7 +141,7 @@ func (s *Session) connectAll() {
 // attempts while the room is only partially reachable. Stop as soon as
 // the routes recover, even if an earlier pair is still gathering.
 func (s *Session) repairConnectivity(now time.Time) {
-	if len(s.peers) < meshSize {
+	if len(s.peers) < directory.MeshSize {
 		s.repairAt = time.Time{}
 		return
 	}

@@ -69,7 +69,7 @@ func (s *Session) choose(p *peer) {
 	p.Plan = p.picker.ChooseAt(samples, true, true, now)
 	p.sbd.Apply(&p.Plan)
 	s.refreshPressure(now)
-	if p.absent && !p.hasTransport() {
+	if p.absent && !p.hasTransportExcept(nil) {
 		s.lan.recheck = true
 		s.wake.send()
 	}

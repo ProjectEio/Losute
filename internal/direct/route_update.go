@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
 
@@ -88,25 +89,25 @@ func (u *routeUpdate) learn(link *relaySource, self byte) {
 
 // Only rooms with three or more volunteers and overlapping first choices
 // need a second pass. Keep the original standby if every path shares a hop.
-func (u *routeUpdate) independentStandby(shared targets, self byte) {
-	var replaced targets
+func (u *routeUpdate) independentStandby(shared wire.Slots, self byte) {
+	var replaced wire.Slots
 	for i := range u.sources[:u.count] {
 		link := &u.sources[i]
 		for j := range link.via.advert.paths {
 			v := &link.via.advert.paths[j]
 			dst := v.dst
-			if !shared.has(dst.slot) {
+			if !shared.Has(dst.slot) {
 				continue
 			}
 			if overlaps(dst.selected.hops, v.Hops) {
 				continue
 			}
 			alt := link.path(self, v, link.first.Through(v.Leg))
-			if replaced.has(dst.slot) && !alt.BetterThan(dst.backup.Hop, "") {
+			if replaced.Has(dst.slot) && !alt.BetterThan(dst.backup.Hop, "") {
 				continue
 			}
 			dst.backup, dst.BackupRTT = alt, alt.RTT
-			replaced.add(dst.slot)
+			replaced.Add(dst.slot)
 		}
 	}
 }

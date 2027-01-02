@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+
+	"losute/internal/direct/directory"
 	"losute/pkg/route"
 )
 
@@ -27,7 +29,7 @@ func TestParallelOffers(t *testing.T) {
 		}
 	}
 	raw := encodeOffers(offers)
-	if len(raw)+16 > maxLetter {
+	if len(raw)+16 > directory.MaxLetter {
 		t.Fatal("exceeded sealed offer budget", len(raw))
 	}
 	got, ok := decodeOffers(raw)

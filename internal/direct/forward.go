@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"time"
 
+	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
 
@@ -89,12 +90,12 @@ func (s *Session) unwrap(from *peer, b []byte, now time.Time) (*peer, []byte) {
 	if path[at] != s.lan.prefix[3] || path[at-1] != from.slot || !from.advert.current(now) {
 		return nil, nil
 	}
-	var used targets
+	var used wire.Slots
 	for i, slot := range path {
-		if used.has(slot) || i != at && s.lan.bySlot[slot] == nil {
+		if used.Has(slot) || i != at && s.lan.bySlot[slot] == nil {
 			return nil, nil
 		}
-		used.add(slot)
+		used.Add(slot)
 	}
 	if at+1 < n {
 		s.forward(from.slot, s.lan.bySlot[path[at+1]], b, now)

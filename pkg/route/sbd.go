@@ -8,8 +8,7 @@ import (
 
 type sbdTrack struct {
 	name   string
-	signal bottleneck.Signal
-	lastAt time.Time
+	signal bottleneck.Series
 }
 
 // SharedBottleneck implements lightweight RFC 8382-style Shared Bottleneck
@@ -19,9 +18,7 @@ type sbdTrack struct {
 // counter-productive cross-path duplication onto the same bottleneck.
 type SharedBottleneck struct {
 	tracks  [maxPaths]sbdTrack
-	coupled [maxPaths][maxPaths]bool
-	hits    [maxPaths][maxPaths]uint8
-	misses  [maxPaths][maxPaths]uint8
+	pairs   [maxPaths * (maxPaths - 1) / 2]bottleneck.Pair
 	nTracks int
 }
 
@@ -47,15 +44,15 @@ func (s *SharedBottleneck) slot(name string) int {
 	// Replace the stalest slot.
 	oldest := 0
 	for i := 1; i < maxPaths; i++ {
-		if s.tracks[i].lastAt.Before(s.tracks[oldest].lastAt) {
+		if s.tracks[i].signal.Last().Before(s.tracks[oldest].signal.Last()) {
 			oldest = i
 		}
 	}
 	s.tracks[oldest] = sbdTrack{name: name}
 	for k := range maxPaths {
-		s.coupled[oldest][k], s.coupled[k][oldest] = false, false
-		s.hits[oldest][k], s.hits[k][oldest] = 0, 0
-		s.misses[oldest][k], s.misses[k][oldest] = 0, 0
+		if k != oldest {
+			*s.pair(oldest, k) = bottleneck.Pair{}
+		}
 	}
 	return oldest
 }
@@ -70,50 +67,35 @@ func (s *SharedBottleneck) Observe(now time.Time, samples []Sample) {
 		}
 		i := s.slot(v.Name)
 		t := &s.tracks[i]
-		if !now.IsZero() && !t.lastAt.IsZero() && now.Sub(t.lastAt) < MinReportInterval/2 {
-			continue
-		}
 		sig := v.Queue
 		if v.MinRTT > 0 {
 			sig = max(sig, max(0, v.RTT-v.MinRTT))
 		}
-		t.signal.Observe(sig)
-		t.lastAt = now
-		updated[i] = true
+		if t.signal.Observe(now, sig, MinReportInterval/2) {
+			updated[i] = true
+		}
 	}
 
 	for i := range s.nTracks {
 		for j := i + 1; j < s.nTracks; j++ {
 			if updated[i] || updated[j] {
-				s.updatePair(now, i, j)
+				s.pair(i, j).Observe(now, &s.tracks[i].signal, &s.tracks[j].signal)
 			}
 		}
 	}
 }
 
-func (s *SharedBottleneck) updatePair(now time.Time, i, j int) {
-	a, b := &s.tracks[i], &s.tracks[j]
-	if !now.IsZero() && (now.Sub(a.lastAt) > 2*time.Second || now.Sub(b.lastAt) > 2*time.Second) {
-		s.coupled[i][j], s.coupled[j][i] = false, false
-		s.hits[i][j], s.misses[i][j] = 0, 0
-		return
+// Each unordered pair occupies one slot below the diagonal.
+// A path cannot share its bottleneck with itself.
+func (s *SharedBottleneck) pair(i, j int) *bottleneck.Pair {
+	if i < j {
+		i, j = j, i
 	}
-	if bottleneck.Correlated(&a.signal, &b.signal) {
-		s.misses[i][j] = 0
-		s.hits[i][j] = min(6, s.hits[i][j]+1)
-		if s.hits[i][j] >= 2 {
-			s.coupled[i][j], s.coupled[j][i] = true, true
-		}
-		return
-	}
-	s.misses[i][j] = min(3, s.misses[i][j]+1)
-	if s.hits[i][j] > 0 {
-		s.hits[i][j]--
-	}
-	if s.misses[i][j] >= 3 {
-		s.coupled[i][j], s.coupled[j][i] = false, false
-		s.hits[i][j] = 0
-	}
+	return &s.pairs[i*(i-1)/2+j]
+}
+
+func (s *SharedBottleneck) coupled(i, j int) bool {
+	return i >= 0 && j >= 0 && i != j && s.pair(i, j).Coupled()
 }
 
 // Coupled reports whether two named paths are currently classified as sharing
@@ -123,7 +105,7 @@ func (s *SharedBottleneck) Coupled(a, b string) bool {
 		return false
 	}
 	ia, ib := s.index(a), s.index(b)
-	return ia >= 0 && ib >= 0 && s.coupled[ia][ib]
+	return s.coupled(ia, ib)
 }
 
 // Apply annotates Plan.SharedGroup, suppresses cross-path duplication when all
@@ -199,7 +181,7 @@ func (s *SharedBottleneck) groups(paths []Sample) (group [maxPaths]uint8) {
 			continue
 		}
 		for j := range i {
-			if tracks[j] < 0 || group[i] == group[j] || !s.coupled[tracks[i]][tracks[j]] {
+			if group[i] == group[j] || !s.coupled(tracks[i], tracks[j]) {
 				continue
 			}
 			old := group[i]

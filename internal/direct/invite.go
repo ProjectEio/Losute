@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"losute/internal/direct/signaling"
 	"losute/pkg/tunnel"
 )
 
@@ -40,7 +41,7 @@ func (s *Session) openDirectory(provider tunnel.Provider) error {
 	s.invite.base, s.invite.provider = url, provider
 	s.publicSignal = ""
 	s.inviteExpires = time.Time{}
-	listener := &http.Server{Handler: s.book, ReadTimeout: 6 * time.Second, WriteTimeout: 6 * time.Second, MaxHeaderBytes: 8192}
+	listener := &http.Server{Handler: signaling.Endpoint{Book: s.book, Token: s.invite.token}, ReadTimeout: 6 * time.Second, WriteTimeout: 6 * time.Second, MaxHeaderBytes: 8192}
 	s.workers.Go(func() { defer cancel(); _ = listener.Serve(ln) })
 	s.workers.Go(func() { <-ctx.Done(); _ = listener.Close() })
 	return nil

@@ -94,7 +94,7 @@ func TestFeedbackInterval(t *testing.T) {
 		{route.InitialRate * 2, Interval},
 		{0, Interval},
 	} {
-		if got := w.FeedbackInterval(w.start, route.Report{Delivery: step.delivery}, 1); got != step.want {
+		if got := w.FeedbackInterval(w.start, route.Report{Delivery: step.delivery}, 1, false); got != step.want {
 			t.Fatalf("step %d: got %v, want %v", i, got, step.want)
 		}
 	}
@@ -107,11 +107,11 @@ func TestDualRateIdleHeartbeat254Nodes(t *testing.T) {
 
 	// Small room stays at standard 150ms even when idle.
 	later := start.Add(route.PathIdle + time.Second)
-	if got := w.FeedbackInterval(later, route.Report{}, 4); got != Interval {
+	if got := w.FeedbackInterval(later, route.Report{}, 4, false); got != Interval {
 		t.Fatalf("small room idle interval=%v want %v", got, Interval)
 	}
 	// 254-node room relaxes idle peers to 750ms (80% control traffic reduction).
-	if got := w.FeedbackInterval(later, route.Report{}, 253); got != IdleInterval {
+	if got := w.FeedbackInterval(later, route.Report{}, 253, false); got != IdleInterval {
 		t.Fatalf("254-node idle interval=%v want %v", got, IdleInterval)
 	}
 	// Idle 750ms heartbeat must not falsely mark a healthy path down.
@@ -122,7 +122,7 @@ func TestDualRateIdleHeartbeat254Nodes(t *testing.T) {
 	}
 	// Resuming data traffic immediately restores active 150ms cadence.
 	w.Written(later.Add(IdleInterval))
-	if got := w.FeedbackInterval(later.Add(IdleInterval+100*time.Millisecond), route.Report{Delivery: 50000}, 253); got != Interval {
+	if got := w.FeedbackInterval(later.Add(IdleInterval+100*time.Millisecond), route.Report{Delivery: 50000}, 253, false); got != Interval {
 		t.Fatalf("active peer interval=%v want %v", got, Interval)
 	}
 }
@@ -148,7 +148,7 @@ func TestFeedbackRequiresHealthyPath(t *testing.T) {
 		w := New(time.Unix(0, 0), sample)
 		report := route.Report{Delivery: route.InitialRate * 2}
 		tc.change(&w.Sample, &report)
-		if got := w.FeedbackInterval(w.start, report, 1); got != Interval {
+		if got := w.FeedbackInterval(w.start, report, 1, false); got != Interval {
 			t.Errorf("%s accelerated to %v", tc.name, got)
 		}
 	}

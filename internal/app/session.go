@@ -119,7 +119,7 @@ func (a *app) reconnect(name string) error {
 		return errors.New("没有可恢复的会话")
 	}
 	if strings.TrimSpace(name) == "" {
-		name = a.prefs.name(a.windowsName)
+		name = a.prefs.Name(a.windowsName)
 	}
 	err := a.enter(roomRequest{Action: rec.Action, Name: name, Provider: rec.Provider, Code: rec.Code})
 	if err != nil {

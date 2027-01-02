@@ -1,4 +1,5 @@
-package fec
+// Package gf256 implements the byte operations shared by both FEC decoders.
+package gf256
 
 import "crypto/subtle"
 
@@ -30,11 +31,13 @@ func init() {
 	}
 }
 
-func gfMul(a, b byte) byte {
+// Mul returns the product of two field elements.
+func Mul(a, b byte) byte {
 	return gfMulTable[a][b]
 }
 
-func gfInv(a byte) byte {
+// Inv returns the multiplicative inverse of a nonzero element.
+func Inv(a byte) byte {
 	if a == 0 {
 		panic("fec: zero has no inverse in GF(2^8)")
 	}

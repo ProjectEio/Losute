@@ -10,8 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"losute/internal/direct/directory"
+	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
+
+const maxMembers = wire.MaxMembers
 
 type LANView struct {
 	Adapter                                                                   string
@@ -79,7 +83,7 @@ func (l *switchboard) addr(slot byte) string {
 	return netip.AddrFrom4(ip).String()
 }
 
-func (s *Session) indexRoom(self record) {
+func (s *Session) indexRoom(self directory.Record) {
 	l := &s.lan
 	if l.prefix[3] != self.Slot {
 		l.prefix[3] = self.Slot
@@ -96,7 +100,7 @@ func (s *Session) indexRoom(self record) {
 		}
 		l.bySlot[p.slot] = p
 	}
-	var removed, added targets
+	var removed, added wire.Slots
 	for slot, p := range &old {
 		if p == l.bySlot[slot] {
 			continue
@@ -105,20 +109,20 @@ func (s *Session) indexRoom(self record) {
 			if l.device != nil && l.device.mapper != nil {
 				l.device.mapper.DropPeer(byte(slot))
 			}
-			removed.add(byte(slot))
+			removed.Add(byte(slot))
 		} else {
-			added.add(byte(slot))
+			added.Add(byte(slot))
 		}
 	}
-	if removed != (targets{}) {
+	if removed != (wire.Slots{}) {
 		s.invalidateRoutes(removed)
 		return
 	}
-	if added == (targets{}) {
+	if added == (wire.Slots{}) {
 		return
 	}
 	for _, p := range s.peers {
-		if p.advert.missing.intersects(added) {
+		if p.advert.missing.Intersects(added) {
 			s.expandTable(p)
 		}
 	}

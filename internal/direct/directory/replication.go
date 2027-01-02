@@ -1,4 +1,4 @@
-package direct
+package directory
 
 import "losute/internal/direct/wire"
 
@@ -87,7 +87,7 @@ func (d *meshDelta) decode(data []byte, inventory bool) bool {
 	d.Beats = readVersions(&r)
 	n := r.Count(maxMembers)
 	for range n {
-		card := record{ID: r.ID()}
+		card := Record{ID: r.ID()}
 		fields := r.Take(3)
 		if len(fields) != 3 || fields[2] > 3 {
 			return false
@@ -95,11 +95,11 @@ func (d *meshDelta) decode(data []byte, inventory bool) bool {
 		card.Slot, card.Want = fields[0], fields[1]
 		card.Attached, card.AvatarSet = fields[2]&1 != 0, fields[2]&2 != 0
 		card.Order, card.Seq, card.Beat = r.Number(), r.Number(), r.Number()
-		card.Body, card.Avatar = r.Blob(maxProfile), r.Blob(maxAvatarEnvelope)
+		card.Body, card.Avatar = r.Blob(MaxProfile), r.Blob(MaxAvatarEnvelope)
 		d.Cards = append(d.Cards, card)
 	}
 	for range r.Count(r.Remaining() / 18) {
-		mail := meshMail{From: r.ID(), To: r.ID(), Seq: r.Number(), Body: r.Blob(maxLetter)}
+		mail := meshMail{From: r.ID(), To: r.ID(), Seq: r.Number(), Body: r.Blob(MaxLetter)}
 		if r.Failed() {
 			return false
 		}

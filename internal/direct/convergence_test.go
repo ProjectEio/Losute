@@ -107,18 +107,18 @@ func (rooms *testTopology) verifyPath(t *testing.T, src, dst byte, path forwardi
 	if path.Via == "" {
 		return
 	}
-	var seen targets
+	var seen wire.Slots
 	from := src
-	seen.add(from)
+	seen.Add(from)
 	for k := 0; k <= len(path.hops); k++ {
 		next := dst
 		if k < len(path.hops) {
 			next = path.hops[k]
 		}
-		if seen.has(next) || rooms[from].lan.bySlot[next].Plan.Primary == "" {
+		if seen.Has(next) || rooms[from].lan.bySlot[next].Plan.Primary == "" {
 			t.Fatalf("stale or cyclic path %d -> %v -> %d", src, []byte(path.hops), dst)
 		}
-		seen.add(next)
+		seen.Add(next)
 		from = next
 	}
 }

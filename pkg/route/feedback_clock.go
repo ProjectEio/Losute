@@ -12,7 +12,7 @@ func denseSample(rate float64) bool {
 // for small RTT changes. Active paths normally allow two response windows.
 type FeedbackClock struct{ previous float64 }
 
-func (c *FeedbackClock) Next(v Sample, f Report) time.Duration {
+func (c *FeedbackClock) Next(v Sample, f Report, alternate bool) time.Duration {
 	previous := c.previous
 	c.previous = f.Delivery
 	if !v.Up || v.Late || v.RTT <= 0 || f.Delivery == 0 {
@@ -33,7 +33,9 @@ func (c *FeedbackClock) Next(v Sample, f Report) time.Duration {
 		return ReportInterval
 	}
 	horizon := 2 * budget
-	if denseSample(min(previous, f.Delivery)) && queueUrgent(v, f) {
+	// A faster report lets the sender move work to another transport.
+	// Keep the full measurement window when the only action is rate control.
+	if alternate && denseSample(min(previous, f.Delivery)) && queueUrgent(v, f) {
 		// Growing queues inflate the measured RTT. Feed back within one
 		// propagation round trip, bounded by the normal reporting limits.
 		horizon = time.Duration(v.MinRTT * float64(time.Millisecond))

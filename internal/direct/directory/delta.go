@@ -1,4 +1,4 @@
-package direct
+package directory
 
 import (
 	"cmp"
@@ -15,7 +15,7 @@ type meshMail struct {
 }
 type meshDelta struct {
 	Have  map[string]uint64
-	Cards []record
+	Cards []Record
 	Beats map[string]uint64
 	Mail  []meshMail
 	Left  []string
@@ -30,10 +30,10 @@ type change struct {
 
 // Exchange origin revisions once per neighbor. A new arrival should not
 // upload its entire initial roster back through every volunteer.
-func (h *hub) inventory() map[string]uint64 {
+func (h *Book) inventory() map[string]uint64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if len(h.records) <= meshSize {
+	if len(h.records) <= MeshSize {
 		return nil
 	}
 	known := make(map[string]uint64, len(h.records))
@@ -43,7 +43,7 @@ func (h *hub) inventory() map[string]uint64 {
 	return known
 }
 
-func (h *hub) changes(to string, cursor uint64, known map[string]uint64) (meshDelta, uint64) {
+func (h *Book) changes(to string, cursor uint64, known map[string]uint64) (meshDelta, uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var d meshDelta
@@ -57,7 +57,7 @@ func (h *hub) changes(to string, cursor uint64, known map[string]uint64) (meshDe
 	return d, end
 }
 
-func (h *hub) memberChanges(d *meshDelta, to string, cursor uint64, known map[string]uint64) []change {
+func (h *Book) memberChanges(d *meshDelta, to string, cursor uint64, known map[string]uint64) []change {
 	var changed []change
 	for id, r := range h.records {
 		if id == to || r.via == to {
@@ -80,7 +80,7 @@ func (h *hub) memberChanges(d *meshDelta, to string, cursor uint64, known map[st
 	return changed
 }
 
-func (h *hub) mailChanges(changed []change, to string, cursor uint64) []change {
+func (h *Book) mailChanges(changed []change, to string, cursor uint64) []change {
 	for dst, box := range h.inbox {
 		if dst == h.self {
 			continue
@@ -99,7 +99,7 @@ func (h *hub) mailChanges(changed []change, to string, cursor uint64) []change {
 }
 
 // The page cursor must not skip the first card or message that didn't fit.
-func (h *hub) fillPage(d *meshDelta, changed []change, cursor uint64) uint64 {
+func (h *Book) fillPage(d *meshDelta, changed []change, cursor uint64) uint64 {
 	end := h.revision
 	total := 0
 	for _, c := range changed {
@@ -122,7 +122,7 @@ func (h *hub) fillPage(d *meshDelta, changed []change, cursor uint64) uint64 {
 	return end
 }
 
-func (h *hub) merge(from string, d meshDelta, need *pendingIDs) {
+func (h *Book) merge(from string, d meshDelta, need *pendingIDs) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := time.Now()

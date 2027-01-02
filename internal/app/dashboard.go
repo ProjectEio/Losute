@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 
+	"losute/internal/app/settings"
 	"losute/internal/direct"
 	"losute/internal/update"
 )
@@ -21,7 +22,7 @@ type app struct {
 	mu                          sync.Mutex
 	room                        *direct.Session
 	recent                      *savedSession
-	prefs                       preferences
+	prefs                       settings.Preferences
 	configFile, settingsWarning string
 	identity                    [32]byte
 	quit                        context.CancelFunc

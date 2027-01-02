@@ -3,12 +3,9 @@ package app.losute;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.net.Uri;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
@@ -17,28 +14,18 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
-import android.webkit.ValueCallback;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
-import java.io.ByteArrayInputStream;
 import java.lang.ref.WeakReference;
 
 public final class MainActivity extends Activity {
-    private static final int VPN = 10, PHOTO = 11, NOTIFICATIONS = 12;
+    private static final int VPN = 10, NOTIFICATIONS = 12;
     private static final int PAPER = Color.rgb(255, 252, 253);
-    private WebView web;
-    private DashboardBridge bridge;
+    private DashboardView dashboard;
     private boolean keyboard;
     private String safeInsets = "0,0,0,0";
     private Core.Pending permission;
-    private ValueCallback<Uri[]> picker;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -80,10 +67,7 @@ public final class MainActivity extends Activity {
         int bottom = keyboard ? 0 : Math.round(bars.bottom / density);
         int left = Math.round(bars.left / density);
         safeInsets = top + "," + right + "," + bottom + "," + left;
-        if (bridge != null) {
-            bridge.insets(safeInsets);
-            bridge.keyboard(keyboard);
-        }
+        if (dashboard != null) dashboard.viewport(safeInsets, keyboard);
         return WindowInsets.CONSUMED;
     }
 
@@ -107,78 +91,14 @@ public final class MainActivity extends Activity {
             startup.setText("启动失败，请重新打开 Losute");
             return;
         }
-        web = dashboard(Uri.parse(url), startup);
-        content.addView(web, 0);
-        web.setVisibility(View.INVISIBLE);
-        web.loadUrl(url);
+        dashboard = new DashboardView(this, content, startup, url, PAPER);
+        dashboard.viewport(safeInsets, keyboard);
     }
 
     private String deviceName() {
         String name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
         if (name != null && !name.trim().isEmpty()) return name.trim();
         return Build.MODEL != null && !Build.MODEL.trim().isEmpty() ? Build.MODEL.trim() : "Android";
-    }
-
-    @SuppressLint("SetJavaScriptEnabled")
-    private WebView dashboard(Uri origin, TextView startup) {
-        WebView view = new WebView(this);
-        bridge = new DashboardBridge(this, origin);
-        bridge.insets(safeInsets);
-        bridge.keyboard(keyboard);
-        view.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        view.setVerticalScrollBarEnabled(false);
-        view.setHorizontalScrollBarEnabled(false);
-        view.setBackgroundColor(PAPER);
-        WebSettings settings = view.getSettings();
-        settings.setJavaScriptEnabled(true);
-        settings.setDomStorageEnabled(true);
-        settings.setAllowFileAccess(false);
-        settings.setAllowContentAccess(false);
-        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
-        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        view.setWebViewClient(new WebViewClient() {
-            @Override public void onPageStarted(WebView v, String url, Bitmap favicon) {
-                bridge.detach();
-            }
-
-            @Override public void onPageFinished(WebView v, String url) {
-                if (v != web || isDestroyed() || isFinishing()) return;
-                bridge.attach(v, url);
-                if (startup.getParent() != null) {
-                    ((FrameLayout) v.getParent()).removeView(startup);
-                    v.setVisibility(View.VISIBLE);
-                }
-            }
-
-            private boolean local(Uri uri) {
-                return "http".equals(uri.getScheme()) && origin.getEncodedAuthority().equals(uri.getEncodedAuthority());
-            }
-
-            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
-                return !local(request.getUrl());
-            }
-
-            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
-                if (local(request.getUrl())) return null;
-                return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
-            }
-        });
-        view.setWebChromeClient(new WebChromeClient() {
-            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> callback, FileChooserParams params) {
-                if (picker != null) picker.onReceiveValue(null);
-                picker = callback;
-                try {
-                    Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                            .setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/png", "image/jpeg", "image/webp"});
-                    startActivityForResult(open, PHOTO);
-                } catch (ActivityNotFoundException error) {
-                    picker = null;
-                    callback.onReceiveValue(null);
-                }
-                return true;
-            }
-        });
-        return view;
     }
 
     void prepareNetwork(Core.Pending request) {
@@ -223,36 +143,20 @@ public final class MainActivity extends Activity {
             if (result == RESULT_OK) startNetwork(request);
             else request.complete(1);
         }
-        if (code == PHOTO && picker != null) {
-            ValueCallback<Uri[]> callback = picker;
-            picker = null;
-            callback.onReceiveValue(selectedPhoto(result, data));
-        }
-    }
-
-    private static Uri[] selectedPhoto(int result, Intent data) {
-        if (result != RESULT_OK || data == null) return null;
-        Uri image = data.getData();
-        if (image == null || !"content".equals(image.getScheme())) return null;
-        return new Uri[]{image};
+        if (code == PhotoPicker.REQUEST && dashboard != null) dashboard.photoResult(result, data);
     }
 
     // API 33+ uses OnBackInvokedCallback registered in DashboardBridge.
     @SuppressWarnings("deprecation")
     @SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed() {
-        if (bridge == null || !bridge.back()) moveTaskToBack(true);
+        if (dashboard == null || !dashboard.back()) moveTaskToBack(true);
     }
 
     @Override protected void onDestroy() {
         if (Core.activity.get() == this) Core.activity.clear();
         if (permission != null) permission.complete(2);
-        if (picker != null) picker.onReceiveValue(null);
-        if (web != null) {
-            bridge.detach();
-            ((FrameLayout) web.getParent()).removeView(web);
-            web.destroy();
-        }
+        if (dashboard != null) dashboard.close();
         super.onDestroy();
     }
 }

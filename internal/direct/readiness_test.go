@@ -10,7 +10,7 @@ import (
 )
 
 func TestSignalReadiness(t *testing.T) {
-	serve := &hub{}
+	serve := signaling.Endpoint{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "HEAD" || r.Header.Get("Authorization") != "" {
 			t.Error("unexpected invitation request")

@@ -10,12 +10,13 @@ import (
 	"strings"
 	"testing"
 
+	"losute/internal/app/settings"
 	"losute/internal/profile"
 )
 
 func TestRejectedPhotoKeepsLiveBytes(t *testing.T) {
-	before := profilePhoto{4, 5, 6}
-	a := app{prefs: preferences{Photo: before}}
+	before := []byte{4, 5, 6}
+	a := app{prefs: settings.Preferences{Photo: before}}
 	if err := a.saveSettings(httptest.NewRequest("POST", "/api/settings", strings.NewReader(`{"Photo":[1,2,3]}`))); err == nil {
 		t.Fatal("accepted an invalid thumbnail")
 	}
@@ -35,7 +36,7 @@ func TestRoomAvatarPrivacy(t *testing.T) {
 	}
 	// Independent, local sessions exercise registration and the dashboard
 	// without requiring a real account image or sending one off this machine.
-	owner := app{ctx: t.Context(), prefs: preferences{LoopbackOnly: true}, avatar: picture}
+	owner := app{ctx: t.Context(), prefs: settings.Preferences{LoopbackOnly: true}, avatar: picture}
 	if err := owner.roomAction(httptest.NewRequest("POST", "/api/room", strings.NewReader(`{"Action":"host","Provider":"local","Name":"owner"}`))); err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +58,7 @@ func TestRoomAvatarPrivacy(t *testing.T) {
 	}
 	var shared, private string
 	for _, hide := range []bool{false, true} {
-		guest := app{ctx: t.Context(), prefs: preferences{LoopbackOnly: true, HideAvatar: hide}, avatar: picture}
+		guest := app{ctx: t.Context(), prefs: settings.Preferences{LoopbackOnly: true, HideAvatar: hide}, avatar: picture}
 		body := fmt.Sprintf(`{"Action":"join","Name":"guest","Code":%q}`, owner.room.Status().Code)
 		if err := guest.roomAction(httptest.NewRequest("POST", "/api/room", strings.NewReader(body))); err != nil {
 			t.Fatal(err)
@@ -93,7 +94,7 @@ func TestRoomAvatarPrivacy(t *testing.T) {
 			t.Fatal("opt-out leaked avatar")
 		}
 	}
-	observer := app{ctx: t.Context(), prefs: preferences{LoopbackOnly: true}}
+	observer := app{ctx: t.Context(), prefs: settings.Preferences{LoopbackOnly: true}}
 	body := fmt.Sprintf(`{"Action":"join","Name":"observer","Code":%q}`, owner.room.Status().Code)
 	if err := observer.roomAction(httptest.NewRequest("POST", "/api/room", strings.NewReader(body))); err != nil {
 		t.Fatal(err)

@@ -12,16 +12,18 @@ import (
 	"time"
 
 	"github.com/pion/ice/v4"
+
+	"losute/internal/direct/directory"
 	"losute/internal/profile"
 	"losute/pkg/route"
 	"losute/pkg/tunnel"
 )
 
 type Session struct {
-	book                    *hub
+	book                    *directory.Book
 	stopInvite              context.CancelFunc
 	clock                   uint64
-	seat                    record
+	seat                    directory.Record
 	inviteMu                sync.Mutex
 	publishMu               sync.Mutex
 	profileRevision         uint64
@@ -120,7 +122,7 @@ func Host(ctx context.Context, o Options, provider tunnel.Provider) (*Session, e
 		s.Close()
 		return nil, err
 	}
-	s.book = newBook(s.id, s.invite.token, s.wake)
+	s.book = directory.New(s.id, s.wake)
 	s.invite.provider = provider
 	// A busy or unreachable server must not take down the network.
 	if publish {

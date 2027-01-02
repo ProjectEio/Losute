@@ -127,7 +127,7 @@ func TestFeedbackClockTracksLoadAndRoundTrip(t *testing.T) {
 	var c FeedbackClock
 	v := Sample{Up: true, RTT: 24}
 	f := Report{Delivery: 1e6}
-	if got := c.Next(v, f); got != ReportInterval {
+	if got := c.Next(v, f, false); got != ReportInterval {
 		t.Fatal("single burst changed cadence", got)
 	}
 	for _, tc := range []struct {
@@ -135,11 +135,11 @@ func TestFeedbackClockTracksLoadAndRoundTrip(t *testing.T) {
 		want time.Duration
 	}{{24, MinReportInterval}, {35, 2 * MinReportInterval}, {75, ReportInterval}} {
 		v.RTT = tc.rtt
-		if got := c.Next(v, f); got != tc.want {
+		if got := c.Next(v, f, false); got != tc.want {
 			t.Fatalf("rtt %.1f got %v", v.RTT, got)
 		}
 	}
-	if c.Next(v, Report{}) != ReportInterval {
+	if c.Next(v, Report{}, false) != ReportInterval {
 		t.Fatal("idle acceleration")
 	}
 }

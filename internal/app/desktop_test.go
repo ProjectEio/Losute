@@ -10,53 +10,35 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"losute/internal/app/settings"
 )
 
-func BenchmarkPreferenceToggle(b *testing.B) {
-	p := defaults()
-	update := []byte(`{"AutoOpen":false}`)
-	b.ReportAllocs()
-	for b.Loop() {
-		next := p
-		if err := json.Unmarshal(update, &next); err != nil {
-			b.Fatal(err)
-		}
-		if err := next.validate(); err != nil {
-			b.Fatal(err)
-		}
-		data, err := json.Marshal(next)
-		if err != nil {
-			b.Fatal(err)
-		}
-		b.ReportMetric(float64(len(data)), "bytes/settings")
-	}
-}
-
 func TestTCPSTUNFollowsNetworkPreferences(t *testing.T) {
-	p := defaults()
-	if o := p.options(); len(o.TCPSTUN) < 2 || o.TCPSTUN[0] == o.STUN[0] {
+	p := settings.Defaults()
+	if o := roomOptions(p); len(o.TCPSTUN) < 2 || o.TCPSTUN[0] == o.STUN[0] {
 		t.Fatal("no dedicated default TCP discovery endpoints")
 	}
 	p.STUN = []string{"stun:example.org:3478"}
-	if o := p.options(); len(o.TCPSTUN) != 1 || o.TCPSTUN[0] != p.STUN[0] {
+	if o := roomOptions(p); len(o.TCPSTUN) != 1 || o.TCPSTUN[0] != p.STUN[0] {
 		t.Fatal("custom STUN policy ignored")
 	}
 	p.STUN = nil
-	if len(p.options().TCPSTUN) != 0 {
+	if len(roomOptions(p).TCPSTUN) != 0 {
 		t.Fatal("empty STUN list enabled external TCP discovery")
 	}
-	p = defaults()
+	p = settings.Defaults()
 	p.LoopbackOnly = true
-	if len(p.options().TCPSTUN) != 0 {
+	if len(roomOptions(p).TCPSTUN) != 0 {
 		t.Fatal("loopback fixture enabled external TCP discovery")
 	}
 }
 
 func TestServerListPersistence(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "settings.json")
-	p := defaults()
+	p := settings.Defaults()
 	original := p.STUN[0]
-	roundTrip := func() (preferences, string) {
+	roundTrip := func() (settings.Preferences, string) {
 		t.Helper()
 		if err := storeJSON(file, p); err != nil {
 			t.Fatal(err)
@@ -65,20 +47,20 @@ func TestServerListPersistence(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, warning := loadSettings(file)
+		got, warning := settings.Load(file)
 		if warning != "" {
 			t.Fatal(warning)
 		}
 		return got, string(data)
 	}
 	got, data := roundTrip()
-	if strings.Contains(data, `"STUN":`) || len(got.options().TCPSTUN) == 0 {
+	if strings.Contains(data, `"STUN":`) || len(roomOptions(got).TCPSTUN) == 0 {
 		t.Fatal("built-in pool embedded or disabled")
 	}
 	if err := json.Unmarshal([]byte(`{"STUN":[" stun:example.org ", "stun:EXAMPLE.ORG:3478", ""]}`), &p); err != nil {
 		t.Fatal(err)
 	}
-	if len(p.STUN) != 1 || defaults().STUN[0] != original {
+	if len(p.STUN) != 1 || settings.Defaults().STUN[0] != original {
 		t.Fatal("STUN normalization changed the default pool")
 	}
 	if err := json.Unmarshal([]byte(`{"STUN":["stun:other.org", "turn:forbidden.test"]}`), &p); err == nil || p.STUN[0] != "stun:example.org:3478" {
@@ -89,7 +71,7 @@ func TestServerListPersistence(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, data = roundTrip()
-		if !strings.Contains(data, `"STUN":[]`) || len(got.options().STUN)+len(got.options().TCPSTUN) != 0 {
+		if !strings.Contains(data, `"STUN":[]`) || len(roomOptions(got).STUN)+len(roomOptions(got).TCPSTUN) != 0 {
 			t.Fatal("disabled discovery did not survive restart")
 		}
 	}
@@ -97,7 +79,7 @@ func TestServerListPersistence(t *testing.T) {
 
 func TestPreferencesPersistAndRecover(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "Losute", "settings.json")
-	p, warning := loadSettings(file)
+	p, warning := settings.Load(file)
 	if warning != "" || p.Port != 8787 || !p.AutoOpen || !p.STUNInterfaces || p.HideAvatar || p.Wintun != (runtime.GOOS == "windows") {
 		t.Fatal(p, warning)
 	}
@@ -126,19 +108,19 @@ func TestPreferencesPersistAndRecover(t *testing.T) {
 	if err != nil || strings.Contains(string(d), "secret") || strings.Contains(string(d), "private") {
 		t.Fatal("unsafe settings")
 	}
-	p, warning = loadSettings(file)
-	if warning != "" || a.settingsWarning != "" || p.Port != 8999 || a.prefs.Port != 8999 || p.AutoOpen || p.Wintun || !p.HideAvatar || len(p.STUN) != 1 || p.STUN[0] != "stun:example.org:3478" || p.LoopbackOnly || len(p.options().STUN) != 1 {
+	p, warning = settings.Load(file)
+	if warning != "" || a.settingsWarning != "" || p.Port != 8999 || a.prefs.Port != 8999 || p.AutoOpen || p.Wintun || !p.HideAvatar || len(p.STUN) != 1 || p.STUN[0] != "stun:example.org:3478" || p.LoopbackOnly || len(roomOptions(p).STUN) != 1 {
 		t.Fatal(p, warning)
 	}
 	if err = os.WriteFile(file, []byte("{"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if p, warning = loadSettings(file); warning == "" || p.Port != 8787 {
+	if p, warning = settings.Load(file); warning == "" || p.Port != 8787 {
 		t.Fatal("missing recovery")
 	}
 }
 func TestSettingsOnlyPublishAfterSave(t *testing.T) {
-	p := defaults()
+	p := settings.Defaults()
 	p.LoopbackOnly, p.Wintun = true, false
 	p.Nickname = "original"
 	a := app{ctx: t.Context(), configFile: filepath.Join(t.TempDir(), "blocked"), prefs: p}

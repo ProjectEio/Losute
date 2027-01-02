@@ -4,12 +4,10 @@ package direct
 
 import (
 	"slices"
-	"time"
 
+	"losute/internal/direct/directory"
 	"losute/internal/traversal"
 )
-
-const lease = 15 * time.Second
 
 type offer struct {
 	Generation        int
@@ -31,7 +29,7 @@ func (o *offer) addCandidate(name, raw string) bool {
 	if len(raw) > maxCandidateBytes || len(o.Candidates) >= maxCandidates || slices.Contains(o.Candidates, raw) {
 		return false
 	}
-	const entryBudget = (maxLetter - 16 - 1) / maxPathEntries
+	const entryBudget = (directory.MaxLetter - 16 - 1) / maxPathEntries
 	const fixed = 1 + 10 + 1 + 2 + 2 + 1 + 9
 	size := fixed + len(name) + len(o.User) + len(o.Password) + 2 + len(raw)
 	for _, c := range o.Candidates {

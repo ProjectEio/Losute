@@ -35,7 +35,10 @@ func (l *livePath) heartbeat(tick *time.Ticker) error {
 	report := l.receiver.Snapshot(now)
 	s.mu.Lock()
 	peerCount := len(s.peers)
-	if next := l.beats.FeedbackInterval(now, report, peerCount); next != l.period {
+	// Count connected writers, including a sibling temporarily withheld
+	// from scheduling during recovery. The selector can change each tick.
+	alternate := p.hasTransportExcept(l.path)
+	if next := l.beats.FeedbackInterval(now, report, peerCount, alternate); next != l.period {
 		tick.Reset(next)
 		l.period = next
 	}
@@ -46,7 +49,6 @@ func (l *livePath) heartbeat(tick *time.Ticker) error {
 	book := s.book
 	active := p.Plan.Primary == l.path.sample.Name
 	busy := l.path.queued() > 0 || now.Sub(p.lastSend) < idleAfter || l.path.sample.Queue > 8
-	budget := syncBudget(busy)
 	s.mu.Unlock()
 
 	// Keep feedback ahead of bulk profile updates on the writer.
@@ -59,7 +61,7 @@ func (l *livePath) heartbeat(tick *time.Ticker) error {
 	if book == nil || !active {
 		return nil
 	}
-	for _, f := range p.mesh.send(book, p.ID, now, budget) {
+	for _, f := range p.mesh.Send(book, p.ID, now, busy) {
 		if err := l.writeControl(f); err != nil {
 			return err
 		}

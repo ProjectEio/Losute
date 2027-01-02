@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
 
@@ -58,13 +59,13 @@ func (s *Session) broadcast(data []byte) error {
 	// Encode each envelope once, only if at least one writer needs it.
 	// sendDirect copies the payload into the writer's own packet.
 	var small [directHeader + route.MaxPayload]byte
-	var large [groupHeader + len(targets{}) + maxMembers + route.MaxPayload]byte
+	var large [groupHeader + len(wire.Slots{}) + maxMembers + route.MaxPayload]byte
 	var direct, request []byte
-	var sent targets
-	for slot := range tree.roots.slots {
+	var sent wire.Slots
+	for slot := range tree.roots.All {
 		p := s.lan.bySlot[slot]
 		var frame []byte
-		if tree.branches.has(p.slot) {
+		if tree.branches.Has(p.slot) {
 			if request == nil {
 				large[0], large[1] = groupRequest, self
 				request = binary.BigEndian.AppendUint64(large[:2], lan.seq)
@@ -82,14 +83,14 @@ func (s *Session) broadcast(data []byte) error {
 			continue
 		}
 		p.Sent++
-		sent.add(p.slot)
+		sent.Add(p.slot)
 		lan.view.Copies++
 	}
-	if sent == (targets{}) {
+	if sent == (wire.Slots{}) {
 		return errors.New("暂无可用路径或发送队列已满")
 	}
-	for slot := range tree.recipients.slots {
-		if tree.first[slot] == slot || !sent.has(tree.first[slot]) {
+	for slot := range tree.recipients.All {
+		if tree.first[slot] == slot || !sent.Has(tree.first[slot]) {
 			continue
 		}
 		p := s.lan.bySlot[slot]
@@ -150,7 +151,7 @@ func (s *Session) forwardGroup(tree *broadcastTree, frame, payload []byte, now t
 			continue
 		}
 		p := s.lan.bySlot[slot]
-		branch := tree.branches.has(byte(slot))
+		branch := tree.branches.Has(byte(slot))
 		if p == nil || !p.advert.current(now) {
 			s.forwardDrops++
 			continue

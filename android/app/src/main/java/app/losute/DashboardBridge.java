@@ -21,24 +21,20 @@ import org.json.JSONObject;
 /** Private message channel to the single, local top-level dashboard. */
 final class DashboardBridge {
     private final Activity activity;
-    private final Uri origin;
+    private final DashboardOrigin origin;
     private WebMessagePort channel;
     private boolean canGoBack, keyboard;
     private String safeInsets = "0,0,0,0";
     private Runnable unregister;
 
-    DashboardBridge(Activity activity, Uri page) {
+    DashboardBridge(Activity activity, DashboardOrigin origin) {
         this.activity = activity;
-        origin = Uri.parse(page.getScheme() + "://" + page.getEncodedAuthority());
+        this.origin = origin;
     }
 
     void attach(WebView web, String url) {
         detach();
-        if (url == null) return;
-        Uri page = Uri.parse(url);
-        if (!origin.getScheme().equals(page.getScheme())
-                || !origin.getEncodedAuthority().equals(page.getEncodedAuthority())
-                || !"/".equals(page.getPath())) return;
+        if (url == null || !origin.isDashboard(Uri.parse(url))) return;
         WebMessagePort[] pipe = web.createWebMessageChannel();
         channel = pipe[0];
         channel.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
@@ -47,7 +43,7 @@ final class DashboardBridge {
                 handle(message.getData());
             }
         });
-        web.postWebMessage(new WebMessage("losute-android", new WebMessagePort[]{pipe[1]}), origin);
+        web.postWebMessage(new WebMessage("losute-android", new WebMessagePort[]{pipe[1]}), origin.uri);
         if (Build.VERSION.SDK_INT >= 30) {
             send("insets:" + safeInsets);
             send(keyboard ? "ime-open" : "ime-closed");

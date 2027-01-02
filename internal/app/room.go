@@ -26,7 +26,7 @@ func (a *app) enter(req roomRequest) error {
 	if req.Action != "host" && req.Action != "join" {
 		return errors.New("请先创建或加入网络")
 	}
-	opts := a.prefs.options()
+	opts := roomOptions(a.prefs)
 	opts.Name = req.Name
 	opts.Identity = a.identity
 	if err := a.inviteOptions(req, &opts); err != nil {

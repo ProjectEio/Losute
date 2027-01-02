@@ -21,7 +21,7 @@ func (a *app) state(w http.ResponseWriter, _ *http.Request) {
 	if a.recent != nil {
 		recent = &a.recent.RecentSession
 	}
-	profile := localProfile{Name: prefs.name(a.windowsName), WindowsName: a.windowsName, Custom: len(prefs.Photo) > 0, Hidden: prefs.HideAvatar, Version: a.profileVersion}
+	profile := localProfile{Name: prefs.Name(a.windowsName), WindowsName: a.windowsName, Custom: len(prefs.Photo) > 0, Hidden: prefs.HideAvatar, Version: a.profileVersion}
 	a.mu.Unlock()
 	v := struct {
 		Update           update.Status

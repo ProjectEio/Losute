@@ -2,52 +2,22 @@ package direct
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 
+	"losute/internal/direct/directory"
 	"losute/internal/direct/signaling"
 )
 
-func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodHead && r.URL.Path == signaling.Path {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Losute-ICE", signaling.Version)
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if r.Method != http.MethodPost || r.URL.Path != signaling.Path {
-		http.NotFound(w, r)
-		return
-	}
-	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+h.token)) != 1 {
-		http.Error(w, "denied", http.StatusForbidden)
-		return
-	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxSignalRequest))
-	if err != nil {
-		http.Error(w, "bad record", http.StatusBadRequest)
-		return
-	}
-	status, body := h.respond(raw)
-	if status != http.StatusOK {
-		w.WriteHeader(status)
-		return
-	}
-	w.Header().Set("Content-Type", "application/octet-stream")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(body)
-}
-
 var errExpired = errors.New("成员租期已过，重新注册")
 
-func (i Invitation) exchange(ctx context.Context, rec record) (map[string]record, error) {
+func (i Invitation) exchange(ctx context.Context, rec directory.Record) (map[string]directory.Record, error) {
 	if i.provider.Public() {
 		return i.remote(ctx, rec)
 	}
-	res, err := signaling.Post(ctx, i.base, i.provider, i.token, encodeSignalRequest(rec))
+	res, err := signaling.Post(ctx, i.base, i.provider, i.token, directory.EncodeRequest(rec))
 	if err != nil {
 		return nil, err
 	}
@@ -64,11 +34,11 @@ func (i Invitation) exchange(ctx context.Context, rec record) (map[string]record
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("邀请服务返回 %d，请检查邀请码", res.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxSignalResponse+1))
-	if err != nil || len(body) > maxSignalResponse {
+	body, err := io.ReadAll(io.LimitReader(res.Body, directory.MaxSignalResponse+1))
+	if err != nil || len(body) > directory.MaxSignalResponse {
 		return nil, errors.New("无效的邀请响应")
 	}
-	items, ok := decodeSignalResponse(body)
+	items, ok := directory.DecodeResponse(body)
 	if !ok {
 		return nil, errors.New("无效的邀请响应")
 	}

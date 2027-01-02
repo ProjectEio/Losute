@@ -8,6 +8,8 @@ import (
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/transport/v5/vnet"
+
+	"losute/internal/direct/directory"
 )
 
 // All seven clients offer UDP4. Only the third NAT will pass packets from
@@ -57,11 +59,11 @@ func TestRepairBlockedVolunteers(t *testing.T) {
 func TestStableNeighborOrder(t *testing.T) {
 	s := Session{id: "z", networkState: networkState{networks: udp4}, peers: make(map[string]*peer)}
 	for _, id := range []string{"d", "c", "a", "b", "incompatible", "leaf"} {
-		s.peers[id] = &peer{order: 1, networks: udp4, card: record{Attached: true}, PeerView: PeerView{ID: id, OnDemand: true}}
+		s.peers[id] = &peer{order: 1, networks: udp4, card: directory.Record{Attached: true}, PeerView: PeerView{ID: id, OnDemand: true}}
 	}
 	s.peers["incompatible"].networks = tcp4 | udp6
 	s.peers["leaf"].absent = true
-	s.connectRoom(record{Order: 1})
+	s.connectRoom(directory.Record{Order: 1})
 	for id, p := range s.peers {
 		if p.OnDemand == (id == "a" || id == "b") {
 			t.Fatal("unstable election", id)
@@ -77,7 +79,7 @@ func TestStableNeighborOrder(t *testing.T) {
 	if !s.peers["d"].OnDemand {
 		t.Fatal("attempts not staggered")
 	}
-	s.book = newBook(s.id, "", nil)
+	s.book = directory.New(s.id, nil)
 	for _, p := range s.peers {
 		p.ViaID = "c"
 	}
@@ -94,9 +96,9 @@ func TestStableNeighborOrder(t *testing.T) {
 
 func TestTwoNeighborsWithOverlappingCoverage(t *testing.T) {
 	now := time.Unix(145, 0)
-	s := Session{id: "A", networkState: networkState{networks: udp4}, book: newBook("A", "", nil), peers: make(map[string]*peer)}
+	s := Session{id: "A", networkState: networkState{networks: udp4}, book: directory.New("A", nil), peers: make(map[string]*peer)}
 	for _, id := range []string{"B", "C", "D", "E", "F", "G", "H"} {
-		p := &peer{networks: udp4, card: record{Attached: true}, PeerView: PeerView{ID: id, OnDemand: true, ViaID: "B"}}
+		p := &peer{networks: udp4, card: directory.Record{Attached: true}, PeerView: PeerView{ID: id, OnDemand: true, ViaID: "B"}}
 		s.peers[id] = p
 	}
 	for _, id := range []string{"B", "C"} {
@@ -123,13 +125,13 @@ func TestTwoNeighborsWithOverlappingCoverage(t *testing.T) {
 
 func TestBootstrapSpareUsesPlannedBranch(t *testing.T) {
 	s := Session{id: "last", networkState: networkState{networks: udp4}, peers: make(map[string]*peer)}
-	self := record{Order: maxMembers}
+	self := directory.Record{Order: maxMembers}
 	now := time.Unix(100, 0)
 	usage := make(map[string]int)
 	for size := 1; size < maxMembers; size++ {
 		id := fmt.Sprint(size)
-		s.peers[id] = &peer{order: uint64(size), networks: udp4, card: record{Attached: true}, PeerView: PeerView{ID: id}}
-		if size < meshSize {
+		s.peers[id] = &peer{order: uint64(size), networks: udp4, card: directory.Record{Attached: true}, PeerView: PeerView{ID: id}}
+		if size < directory.MeshSize {
 			continue
 		}
 		s.book = nil
@@ -152,7 +154,7 @@ func TestBootstrapSpareUsesPlannedBranch(t *testing.T) {
 		if reserved.OnDemand {
 			t.Fatal("reserve still idle", size)
 		}
-		s.book = newBook(s.id, "", nil)
+		s.book = directory.New(s.id, nil)
 		s.connectRoom(self)
 		active := 0
 		for _, p := range s.peers {
@@ -171,5 +173,5 @@ func TestBootstrapSpareUsesPlannedBranch(t *testing.T) {
 	if peak > 4 {
 		t.Fatal("overloaded standby", peak)
 	}
-	t.Logf("%d arrivals distributed across %d spare branches, peak %d", maxMembers-meshSize, len(usage), peak)
+	t.Logf("%d arrivals distributed across %d spare branches, peak %d", maxMembers-directory.MeshSize, len(usage), peak)
 }

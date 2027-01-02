@@ -1,8 +1,8 @@
-package direct
+package directory
 
 import "losute/internal/direct/wire"
 
-func writeRecord(w *wire.Encoder, rec record) {
+func writeRecord(w *wire.Encoder, rec Record) {
 	var flags byte
 	if rec.Attached {
 		flags |= recFlagAttached
@@ -49,8 +49,8 @@ func writeRecord(w *wire.Encoder, rec record) {
 	}
 }
 
-func readRecord(r *wire.Decoder) record {
-	var rec record
+func readRecord(r *wire.Decoder) Record {
+	var rec Record
 	rec.ID = r.ID()
 	flags := r.Byte()
 	rec.Slot = r.Byte()
@@ -67,16 +67,16 @@ func readRecord(r *wire.Decoder) record {
 	rec.Cursor = r.Number()
 	rec.Order = r.Number()
 	if flags&recFlagBody != 0 {
-		rec.Body = r.Blob(maxProfile)
+		rec.Body = r.Blob(MaxProfile)
 	}
 	if flags&recFlagAvatar != 0 {
-		rec.Avatar = r.Blob(maxAvatarEnvelope)
+		rec.Avatar = r.Blob(MaxAvatarEnvelope)
 	}
 	if flags&recFlagLetter != 0 {
-		rec.Letter = r.Blob(maxLetter)
+		rec.Letter = r.Blob(MaxLetter)
 	}
 	if flags&recFlagMail != 0 {
-		nm := r.Count(maxBatch)
+		nm := r.Count(MaxBatch)
 		if nm == 0 || r.Failed() {
 			r.Fail()
 			return rec
@@ -84,7 +84,7 @@ func readRecord(r *wire.Decoder) record {
 		rec.Mail = make(map[string][]byte, nm)
 		for range nm {
 			dst := r.ID()
-			body := r.Blob(maxLetter)
+			body := r.Blob(MaxLetter)
 			if r.Failed() {
 				return rec
 			}

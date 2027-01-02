@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 	"sync"
+
+	"losute/pkg/fec/internal/gf256"
 )
 
 var (
@@ -42,7 +44,7 @@ func NewRSCoder(dataShards, parityShards int) (*RSCoder, error) {
 		xi := byte(dataShards + i)
 		for j := range dataShards {
 			yj := byte(j)
-			row[j] = gfInv(xi ^ yj)
+			row[j] = gf256.Inv(xi ^ yj)
 		}
 		mat[dataShards+i] = row
 	}
@@ -69,7 +71,7 @@ func (c *RSCoder) EncodeParityInto(data, parity [][]byte) error {
 	for p, out := range parity {
 		clear(out)
 		for j, coeff := range c.encMatrix[c.DataShards+p] {
-			gfAddMulSlice(out, data[j], coeff)
+			gf256.AddMul(out, data[j], coeff)
 		}
 	}
 	return nil
@@ -127,12 +129,12 @@ func (c *RSCoder) ReconstructInto(shards, out [][]byte) error {
 // Solve one parity equation directly to avoid building a matrix for a single loss.
 func (c *RSCoder) recoverOne(shards [][]byte, dst []byte, lost int, parity byte) {
 	row := c.encMatrix[parity]
-	scale := gfInv(row[lost])
+	scale := gf256.Inv(row[lost])
 	clear(dst)
-	gfAddMulSlice(dst, shards[parity], scale)
+	gf256.AddMul(dst, shards[parity], scale)
 	for j, coeff := range row {
 		if j != lost {
-			gfAddMulSlice(dst, shards[j], gfMul(coeff, scale))
+			gf256.AddMul(dst, shards[j], gf256.Mul(coeff, scale))
 		}
 	}
 }
@@ -168,45 +170,15 @@ func (c *RSCoder) recoverMany(shards, out [][]byte, available []byte) error {
 		}
 		clear(dst)
 		for col, idx := range available {
-			gfAddMulSlice(dst, shards[idx], m.rows[r][n+col])
+			gf256.AddMul(dst, shards[idx], m.rows[r][n+col])
 		}
 	}
 	return nil
 }
 
 func invertAugmented(aug [][]byte) error {
-	if reduceRows(aug, len(aug)) != len(aug) {
+	if gf256.Reduce(aug, len(aug)) != len(aug) {
 		return errors.New("fec: singular matrix")
 	}
 	return nil
-}
-
-// reduceRows applies the same GF(256) elimination to the coefficient
-// columns and their appended data. Rectangular windows can be rank deficient.
-func reduceRows(rows [][]byte, columns int) int {
-	rank := 0
-	for col := 0; col < columns && rank < len(rows); col++ {
-		pivot := rank
-		for pivot < len(rows) && rows[pivot][col] == 0 {
-			pivot++
-		}
-		if pivot == len(rows) {
-			continue
-		}
-		rows[rank], rows[pivot] = rows[pivot], rows[rank]
-		src := rows[rank][col:]
-		if src[0] != 1 {
-			scale := &gfMulTable[gfInv(src[0])]
-			for i, b := range src {
-				src[i] = scale[b]
-			}
-		}
-		for r, row := range rows {
-			if r != rank && row[col] != 0 {
-				gfAddMulSlice(row[col:], src, row[col])
-			}
-		}
-		rank++
-	}
-	return rank
 }
