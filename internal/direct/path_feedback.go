@@ -39,6 +39,13 @@ func (l *livePath) feedback(data []byte) error {
 		l.controller.MissingFeedback()
 	}
 	l.lastReport = seq
+	// Reply with Pong immediately before acquiring Session.mu / recomputing
+	// routes so room lock contention never inflates the peer's RTT/jitter sample.
+	var pong [9]byte
+	pong[0] = wire.Pong
+	copy(pong[1:], data[1:9])
+	writeErr := l.write(pong[:])
+
 	feedback := wire.DecodeReport(data[9:])
 	now := time.Now()
 	if l.path.busy.Swap(false) {
@@ -54,8 +61,7 @@ func (l *livePath) feedback(data []byte) error {
 	l.update(now, sample)
 	l.room.scaleChannels(l.peer, l.path, now)
 	l.room.mu.Unlock()
-	data[0] = wire.Pong
-	return l.write(data[:9])
+	return writeErr
 }
 
 func (l *livePath) pong(data []byte) {

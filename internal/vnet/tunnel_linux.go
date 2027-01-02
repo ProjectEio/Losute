@@ -16,7 +16,7 @@ type tunnel struct {
 	ctx       context.Context
 	establish func([4]byte, int) int
 	mtu       int
-	mu        sync.Mutex
+	mu        sync.RWMutex
 	fd, event int
 	stop      func() bool
 }
@@ -72,9 +72,9 @@ func (d *tunnel) SetIP(ip [4]byte) error {
 
 func (d *tunnel) Read(b []byte) (int, error) {
 	for d.ctx.Err() == nil {
-		d.mu.Lock()
+		d.mu.RLock()
 		fd, event := d.fd, d.event
-		d.mu.Unlock()
+		d.mu.RUnlock()
 		if fd < 0 {
 			return 0, io.ErrClosedPipe
 		}
@@ -85,15 +85,15 @@ func (d *tunnel) Read(b []byte) (int, error) {
 			}
 			return 0, err
 		}
-		d.mu.Lock()
+		d.mu.RLock()
 		if p[1].Revents != 0 || d.fd != fd {
 			var drain [8]byte
 			_, _ = unix.Read(d.event, drain[:])
-			d.mu.Unlock()
+			d.mu.RUnlock()
 			continue
 		}
 		n, err := unix.Read(fd, b)
-		d.mu.Unlock()
+		d.mu.RUnlock()
 		if err == unix.EINTR || err == unix.EAGAIN {
 			continue
 		}
@@ -106,8 +106,8 @@ func (d *tunnel) Read(b []byte) (int, error) {
 }
 
 func (d *tunnel) Write(b []byte) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.mu.RLock()
+	defer d.mu.RUnlock()
 	if d.fd < 0 {
 		return io.ErrClosedPipe
 	}

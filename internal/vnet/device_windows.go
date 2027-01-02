@@ -95,7 +95,7 @@ func openAdapter(ctx context.Context, e Endpoint, mtu int) (Device, error) {
 	if err != nil {
 		return nil, fmt.Errorf("无法创建 Wintun 网卡 · %w", err)
 	}
-	ring, err := handle.StartSession(1 << 20)
+	ring, err := handle.StartSession(4 << 20)
 	if err != nil {
 		_ = handle.Close()
 		return nil, err

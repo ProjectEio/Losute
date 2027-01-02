@@ -24,10 +24,27 @@ func newProbeNet(ipv6 bool) (*probeNet, error) {
 	return &probeNet{Net: n, ipv6: ipv6}, nil
 }
 
+// Larger kernel socket buffers absorb 5G/Wi-Fi burst arrivals and keyframe
+// spikes without dropping encrypted UDP packets in RcvbufErrors.
+const transportSocketBuffer = 4 << 20
+
+func tuneSocketBuffers(conn any) {
+	if c, ok := conn.(interface {
+		SetReadBuffer(int) error
+		SetWriteBuffer(int) error
+	}); ok {
+		_ = c.SetReadBuffer(transportSocketBuffer)
+		_ = c.SetWriteBuffer(transportSocketBuffer)
+	}
+}
+
 func (n *probeNet) ListenUDP(network string, addr *net.UDPAddr) (transport.UDPConn, error) {
 	c, err := n.Net.ListenUDP(network, addr)
-	if err == nil && !enableDF(c, n.ipv6) {
-		n.disabled.Store(true)
+	if err == nil {
+		tuneSocketBuffers(c)
+		if !enableDF(c, n.ipv6) {
+			n.disabled.Store(true)
+		}
 	}
 	return c, err
 }

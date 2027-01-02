@@ -167,11 +167,27 @@ func (s *Pacer) streamWriter(p *Plan, now time.Time) int {
 	f := s.flows.slot(p.Flow)
 	if f.id == p.Flow && now.Sub(f.last) < PathIdle {
 		for i, v := range p.Paths {
-			if v.Name == f.path && v.Up && !v.Late && !v.Stalled {
-				return i
+			if v.Name != f.path {
+				continue
 			}
+			// Stay pinned while healthy, but escape if the writer degrades into
+			// tail-drop / over-budget queueing, or if a TCP-over-TCP binding
+			// develops jitter/queueing while a cleaner UDP path is available.
+			if !p.eligible(v) {
+				break
+			}
+			if isTCP(v.Name) && (v.Queue >= 12 || v.Jitter > 20 || v.Loss >= .01) {
+				for _, alt := range p.Paths {
+					if !isTCP(alt.Name) && p.eligible(alt) && alt.Queue < 6 &&
+						alt.RTT+2*alt.Jitter < v.RTT+2*v.Jitter {
+						goto reassign
+					}
+				}
+			}
+			return i
 		}
 	}
+reassign:
 	name := s.assignFlow(p, now, PathIdle)
 	for i, v := range p.Paths {
 		if v.Name == name {

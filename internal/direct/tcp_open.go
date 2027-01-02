@@ -24,6 +24,8 @@ func (s *Session) tcpVerifier(p *peer, network string, gen int, localUser, remot
 	var mu sync.Mutex
 	authed := make(map[*net.TCPConn]tcpOpenResult)
 	verify := func(ctx context.Context, tc *net.TCPConn) error {
+		_ = tc.SetNoDelay(true)
+		tuneSocketBuffers(tc)
 		stream := &tcpStream{Conn: tc}
 		rtt, err := stream.authenticate(ctx, p.pair, s.id < p.ID, tx, rx)
 		if err != nil {

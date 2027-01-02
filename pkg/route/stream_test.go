@@ -75,3 +75,43 @@ func TestStreamBudget(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamEscapesCongestedOrJitteryTCP(t *testing.T) {
+	now := time.Unix(100, 0)
+	data := make([]byte, 1200)
+
+	// 1. A TCP stream bound to tcp6 escapes to a clean udp6 path once tcp6 builds jitter/queue.
+	var pacer Pacer
+	tcp := Sample{Name: "tcp6", Up: true, RTT: 40, MinRTT: 30, Jitter: 5, Rate: 4e6, ShardBytes: MaxPayload}
+	udp := Sample{Name: "udp6", Up: true, RTT: 25, MinRTT: 20, Jitter: 5, Rate: 4e6, ShardBytes: 1394}
+	plan := Plan{Primary: "tcp6", Secondary: "udp6", Paths: []Sample{tcp, udp}, Flow: 99, K: 1}
+	p := pacer.StreamPlan(plan, now)
+	if _, err := pacer.Schedule(p, now, 1, data); err != nil {
+		t.Fatal(err)
+	}
+	if p.Primary != "tcp6" {
+		t.Fatalf("expected initial tcp6 binding, got %s", p.Primary)
+	}
+	// Degrade tcp6 with queue/jitter while udp6 is clean and lower latency.
+	tcp.Queue = 15
+	tcp.Jitter = 25
+	plan.Paths = []Sample{udp, tcp}
+	plan.Primary, plan.Secondary = "udp6", "tcp6"
+	p = pacer.StreamPlan(plan, now.Add(50*time.Millisecond))
+	if p.Primary != "udp6" {
+		t.Fatalf("stream remained stuck on jittery TCP-over-TCP instead of escaping to udp6: got %s", p.Primary)
+	}
+
+	// 2. A UDP writer that enters over-budget queueing also triggers escape to an eligible sibling.
+	if _, err := pacer.Schedule(p, now.Add(50*time.Millisecond), 2, data); err != nil {
+		t.Fatal(err)
+	}
+	udp.Queue = 40 // >= queueBudgetMS
+	udp2 := Sample{Name: "udp4", Up: true, RTT: 28, MinRTT: 22, Jitter: 4, Rate: 4e6, ShardBytes: 1414}
+	plan.Paths = []Sample{udp2, udp}
+	plan.Primary, plan.Secondary = "udp4", "udp6"
+	p = pacer.StreamPlan(plan, now.Add(100*time.Millisecond))
+	if p.Primary != "udp4" {
+		t.Fatalf("stream stayed on over-budget queued writer: got %s", p.Primary)
+	}
+}

@@ -36,18 +36,22 @@ func (p *peer) drainRecovered() (route.Datagram, bool) {
 }
 
 func (s *Session) receive(from *peer, frame []byte) {
+	s.receiveOwned(from, frame, nil)
+}
+
+func (s *Session) receiveOwned(from *peer, frame []byte, owned **rxFrame) {
 	packet := from.decode(frame)
-	s.deliverDatagram(from, &packet)
+	s.deliverDatagram(from, &packet, owned)
 	for {
 		extra, ok := from.drainRecovered()
 		if !ok {
 			return
 		}
-		s.deliverDatagram(from, &extra)
+		s.deliverDatagram(from, &extra, nil)
 	}
 }
 
-func (s *Session) deliverDatagram(from *peer, packet *route.Datagram) {
+func (s *Session) deliverDatagram(from *peer, packet *route.Datagram, owned **rxFrame) {
 	defer packet.Release()
 	data := packet.Data
 	if len(data) < 2 {
@@ -77,7 +81,7 @@ func (s *Session) deliverDatagram(from *peer, packet *route.Datagram) {
 		s.addMessage(Message{From: src.Name, FromIP: src.IP, Text: string(data[1:]), Target: target})
 	} else if s.lan.device != nil {
 		packet.Data = data[1:]
-		s.injectPacket(src, group, packet)
+		s.injectPacket(src, group, packet, owned)
 	}
 	s.mu.Unlock()
 }

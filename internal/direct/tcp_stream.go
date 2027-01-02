@@ -15,9 +15,10 @@ const maxTCPPacket = 2048
 
 type tcpStream struct {
 	net.Conn
-	reader *bufio.Reader
-	length [2]byte
-	frame  [maxTCPPacket + 2]byte
+	reader       *bufio.Reader
+	length       [2]byte
+	frame        [maxTCPPacket + 2]byte
+	deadlineNext time.Time
 }
 
 func (c *tcpStream) Read(p []byte) (int, error) {
@@ -40,8 +41,11 @@ func (c *tcpStream) Write(p []byte) (int, error) {
 	if len(p) == 0 || len(p) > maxTCPPacket {
 		return 0, errTCPFrame
 	}
-	if err := c.SetWriteDeadline(time.Now().Add(2 * time.Second)); err != nil {
-		return 0, err
+	if now := time.Now(); now.After(c.deadlineNext) {
+		if err := c.SetWriteDeadline(now.Add(2 * time.Second)); err != nil {
+			return 0, err
+		}
+		c.deadlineNext = now.Add(500 * time.Millisecond)
 	}
 	binary.BigEndian.PutUint16(c.frame[:], uint16(len(p)))
 	copy(c.frame[2:], p)

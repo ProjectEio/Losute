@@ -13,7 +13,7 @@ import (
 
 const (
 	interval       = heartbeat.Interval
-	pathBatch      = 32
+	pathBatch      = 16
 	pacingCoalesce = 250 * time.Microsecond
 )
 
@@ -93,8 +93,21 @@ func (l *livePath) run(out <-chan route.Packet) {
 	done := make(chan struct{})
 	defer close(done)
 	// Absorb a full writer burst before backpressuring the socket reader.
-	incoming := make(chan []byte, writerSlots)
-	l.room.workers.Go(func() { l.read(incoming, done) })
+	incoming := make(chan *rxFrame, writerSlots)
+	l.room.workers.Go(func() { l.readFrames(incoming, done) })
+	defer func() {
+		for {
+			select {
+			case pkt, ok := <-incoming:
+				if !ok {
+					return
+				}
+				releaseRxFrame(pkt)
+			default:
+				return
+			}
+		}
+	}()
 	l.period = interval
 	tick := time.NewTicker(l.period)
 	defer tick.Stop()
@@ -142,8 +155,8 @@ func (l *livePath) run(out <-chan route.Packet) {
 				return
 			}
 			continue
-		case data, ok := <-incoming:
-			if !ok || l.receiveReady(data, incoming, out) != nil {
+		case pkt, ok := <-incoming:
+			if !ok || l.receiveFrames(pkt, incoming, out) != nil {
 				return
 			}
 			continue

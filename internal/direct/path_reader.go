@@ -2,31 +2,66 @@ package direct
 
 import (
 	"encoding/binary"
+	"sync"
 	"time"
 
 	"losute/internal/direct/wire"
 	"losute/pkg/route"
 )
 
-func (l *livePath) read(incoming chan<- []byte, done <-chan struct{}) {
+// rxFrame avoids per-packet heap allocations on the high-rate decrypt path,
+// eliminating GC mark-assist jitter at 20+ Mbps. Ownership transfers to
+// writeDevice when injected into the virtual adapter, and returns to rxFrames
+// immediately after Build or on any non-injected exit path.
+type rxFrame struct {
+	buf [2048]byte
+	n   int
+}
+
+var rxFrames = sync.Pool{New: func() any { return new(rxFrame) }}
+
+func releaseRxFrame(f *rxFrame) {
+	if f != nil {
+		f.n = 0
+		rxFrames.Put(f)
+	}
+}
+
+func (l *livePath) readFrames(incoming chan<- *rxFrame, done <-chan struct{}) {
 	defer close(incoming)
-	buf := make([]byte, 2048)
+	var buf [2048]byte
 	for {
-		n, err := l.conn.Read(buf)
+		n, err := l.conn.Read(buf[:])
 		if err != nil {
 			return
 		}
-		// A decrypted packet may outlive this read, including in the
-		// reassembly window or virtual adapter queue.
-		data, err := l.peer.pair.Open(nil, nil, buf[:n], l.rx)
+		f := rxFrames.Get().(*rxFrame)
+		data, err := l.peer.pair.Open(f.buf[:0], nil, buf[:n], l.rx)
 		if err != nil || len(data) < 2 {
+			releaseRxFrame(f)
 			continue
 		}
+		f.n = len(data)
 		select {
-		case incoming <- data:
+		case incoming <- f:
 		case <-done:
+			releaseRxFrame(f)
 			return
 		}
+	}
+}
+
+func (l *livePath) receiveFrames(pkt *rxFrame, incoming <-chan *rxFrame, out <-chan route.Packet) error {
+	for n := 1; ; n++ {
+		kind := pkt.buf[0]
+		err := l.handleFrame(pkt.buf[:pkt.n], pkt)
+		if err != nil {
+			return err
+		}
+		if n == pathBatch || kind != wire.Data || len(incoming) == 0 || len(out) > 0 {
+			return nil
+		}
+		pkt = <-incoming
 	}
 }
 
@@ -45,6 +80,11 @@ func (l *livePath) receiveReady(data []byte, incoming <-chan []byte, out <-chan 
 }
 
 func (l *livePath) handle(data []byte) error {
+	return l.handleFrame(data, nil)
+}
+
+func (l *livePath) handleFrame(data []byte, owned *rxFrame) error {
+	defer func() { releaseRxFrame(owned) }()
 	s, p := l.room, l.peer
 	if data[0] == wire.ControlShard {
 		data = l.readControl(data[1:])
@@ -95,7 +135,7 @@ func (l *livePath) handle(data []byte) error {
 		sent := int64(binary.BigEndian.Uint64(data[9:]))
 		l.received++
 		l.receiver.Observe(seq, sent, len(frame)+route.Overhead, time.Now())
-		s.receive(p, frame)
+		s.receiveOwned(p, frame, &owned)
 	}
 	return nil
 }

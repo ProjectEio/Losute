@@ -21,7 +21,7 @@ func (l *livePath) write(data []byte) error {
 // Drain a short batch of already due frames, without waiting for another
 // one. Yield to inbound traffic and return any unfinished frame to the
 // pacing timer or the retire handler. This generation is the only reader.
-func (l *livePath) sendReady(pkt route.Packet, out <-chan route.Packet, incoming <-chan []byte) (route.Packet, error) {
+func (l *livePath) sendReady(pkt route.Packet, out <-chan route.Packet, incoming <-chan *rxFrame) (route.Packet, error) {
 	for sent := 1; ; sent++ {
 		backlog := len(out)
 		if backlog+len(l.path.urgent) == writerResume {

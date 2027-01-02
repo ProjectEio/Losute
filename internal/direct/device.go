@@ -26,6 +26,7 @@ type injection struct {
 	src, dst byte
 	group    bool
 	packet   route.Datagram
+	raw      *rxFrame
 }
 
 func (s *Session) startDevice() error {
@@ -78,6 +79,7 @@ func (s *Session) runDevice(d *roomDevice) {
 	// Cancellation may have stopped the writer before it drained the queue.
 	for x := range d.inject {
 		x.packet.Release()
+		releaseRxFrame(x.raw)
 	}
 }
 
@@ -99,11 +101,13 @@ func (s *Session) writeDevice(d *roomDevice) {
 		}
 		if x.dst != d.ep.IP[3] {
 			x.packet.Release()
+			releaseRxFrame(x.raw)
 			continue
 		}
 		// Build validates the segment and reconstructs headers outside the room lock.
 		b := d.ep.Build(buf, x.src, x.group, x.packet.Data)
 		x.packet.Release()
+		releaseRxFrame(x.raw)
 		if len(b) == 0 || d.Write(b) != nil {
 			s.mu.Lock()
 			s.lan.view.AdapterDrops++
@@ -164,16 +168,23 @@ func (s *Session) sendDevicePacket(d *roomDevice, packet []byte) {
 	s.dispatchDevice(d, slot, frame)
 }
 
-func (s *Session) injectPacket(p *peer, group bool, packet *route.Datagram) {
+func (s *Session) injectPacket(p *peer, group bool, packet *route.Datagram, owned **rxFrame) {
 	l := &s.lan
 	d := l.device
 	if d.ep.IP != l.prefix || l.bySlot[p.slot] != p {
 		l.view.AdapterDrops++
 		return
 	}
+	var raw *rxFrame
+	if owned != nil {
+		raw = *owned
+	}
 	select {
-	case d.inject <- injection{p.slot, d.ep.IP[3], group, *packet}:
+	case d.inject <- injection{p.slot, d.ep.IP[3], group, *packet, raw}:
 		*packet = route.Datagram{} // writeDevice owns the storage now.
+		if owned != nil {
+			*owned = nil
+		}
 	default:
 		l.view.AdapterDrops++
 	}

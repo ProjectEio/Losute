@@ -29,6 +29,7 @@ type directUDPConn struct {
 }
 
 func newDirectUDPConn(conn net.PacketConn, remote netip.AddrPort) *directUDPConn {
+	tuneSocketBuffers(conn)
 	c := &directUDPConn{conn: conn, remote: remote}
 	c.remoteUA.Store(net.UDPAddrFromAddrPort(remote))
 	return c

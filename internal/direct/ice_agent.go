@@ -88,7 +88,7 @@ func (s *Session) newAgent(n ice.NetworkType, l *path, gen int) (*ice.Agent, fun
 		if err != nil {
 			return nil, nil, err
 		}
-		mux := ice.NewTCPMuxDefault(ice.TCPMuxParams{Listener: listener, ReadBufferSize: 8192, WriteBufferSize: 1 << 18, FirstStunBindTimeout: 5 * time.Second})
+		mux := ice.NewTCPMuxDefault(ice.TCPMuxParams{Listener: listener, ReadBufferSize: 64 << 10, WriteBufferSize: 1 << 20, FirstStunBindTimeout: 5 * time.Second})
 		cleanup = func() { _ = mux.Close() }
 		opts = append(opts, ice.WithTCPMux(mux))
 	}
