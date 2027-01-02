@@ -38,7 +38,7 @@
     margin-top: 12px;
   }
 }
-@media (max-height: 540px), (min-width: 600px) and (max-height: 400px) {
+@media (max-height: 540px) {
   .meshHero {
     display: none;
   }
