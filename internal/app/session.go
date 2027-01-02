@@ -12,8 +12,8 @@ import (
 	"losute/pkg/tunnel"
 )
 
-// RecentSession is the dashboard summary. Only the local recovery file
-// contains the invitation that was used to join someone else's room.
+// RecentSession is the dashboard summary. Recovery credentials and the
+// virtual address seed are confined to the local savedSession.
 type RecentSession struct {
 	Action    string
 	Provider  tunnel.Provider `json:",omitempty"`
@@ -25,7 +25,8 @@ type RecentSession struct {
 
 type savedSession struct {
 	RecentSession
-	Code string `json:",omitempty"`
+	Code     string   `json:",omitempty"`
+	Identity [32]byte `json:",omitzero"`
 }
 
 func sessionFile(configFile string) string {

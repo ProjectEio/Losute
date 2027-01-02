@@ -43,7 +43,7 @@ func (a *app) enterContext(parent context.Context, req roomRequest) error {
 	}
 	opts := roomOptions(a.prefs)
 	opts.Name = req.Name
-	opts.Identity = a.identity
+	opts.Identity = a.roomIdentity(req.Code)
 	if err := a.inviteOptions(req, &opts); err != nil {
 		return err
 	}
@@ -93,7 +93,9 @@ func (a *app) enterContext(parent context.Context, req roomRequest) error {
 		room.Close()
 		return err
 	}
-	a.publishRoom(room, req.savedSession(room))
+	saved := req.savedSession(room)
+	saved.Identity = opts.Identity
+	a.publishRoom(room, saved)
 	joined = true
 	return nil
 }
@@ -116,4 +118,11 @@ func (req roomRequest) savedSession(room *direct.Session) *savedSession {
 		rec.Code = strings.TrimSpace(req.Code)
 	}
 	return &rec
+}
+
+func (a *app) roomIdentity(code string) [32]byte {
+	if saved := a.recent; saved != nil && saved.Code != "" && saved.Code == strings.TrimSpace(code) && saved.Identity != [32]byte{} {
+		return saved.Identity
+	}
+	return a.identity
 }

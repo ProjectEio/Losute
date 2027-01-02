@@ -31,7 +31,7 @@ type Options struct {
 	OpenDevice  func(context.Context, vnet.Endpoint, int) (vnet.Device, error)
 	OnPeerEvent func(joined bool, name, ip string)
 
-	Identity [32]byte // Random per instance, used only for the virtual MAC.
+	Identity [32]byte // Local seed, reused on resume only for the virtual MAC.
 	// Optional ICE network adapter and gateway discovery hook for isolated tests.
 	iceNet          transport.Net
 	discoverGateway func(context.Context, []portmap.RouteEntry) (portmap.Target, error)
