@@ -52,6 +52,42 @@ func bindingResponse(r io.Reader) ([]byte, error) {
 	return stun.BuildBindingResponse(tx, &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 45678})
 }
 
+func localSTUN(t *testing.T) netip.AddrPort {
+	t.Helper()
+	return localServer(t, func(c net.Conn) error {
+		res, err := bindingResponse(c)
+		if err != nil {
+			return err
+		}
+		if _, err := c.Write(res); err != nil {
+			return err
+		}
+		_, _ = c.Read(make([]byte, 1))
+		return nil
+	})
+}
+
+func discoverLocalSTUN(t *testing.T, ctx context.Context) *Binding {
+	t.Helper()
+	b, err := Discover(ctx, localSTUN(t).String(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	return b
+}
+
+func closedLocalPort(t *testing.T) netip.AddrPort {
+	t.Helper()
+	tmp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := tmp.Addr().(*net.TCPAddr).AddrPort()
+	_ = tmp.Close()
+	return addr
+}
+
 func TestBindingReusesSTUNSourceForPeer(t *testing.T) {
 	observation := make(chan netip.AddrPort, 1)
 	stunAddr := localServer(t, func(c net.Conn) error {
@@ -198,33 +234,13 @@ func TestDial6PreservesReleasedCandidate(t *testing.T) {
 }
 
 func TestDialRetriesRefusedAcrossSkew(t *testing.T) {
-	stunAddr := localServer(t, func(c net.Conn) error {
-		res, err := bindingResponse(c)
-		if err != nil {
-			return err
-		}
-		if _, err := c.Write(res); err != nil {
-			return err
-		}
-		_, _ = c.Read(make([]byte, 1))
-		return nil
-	})
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
-	b, err := Discover(ctx, stunAddr.String(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.Close()
+	b := discoverLocalSTUN(t, ctx)
 
 	// Reserve an ephemeral port, then close it so initial SYNs get refused
 	// for longer than the previous 650ms single-retry window.
-	tmp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	peerAddr := tmp.Addr().(*net.TCPAddr).AddrPort()
-	_ = tmp.Close()
+	peerAddr := closedLocalPort(t)
 
 	accepted := make(chan error, 1)
 	go func() {
@@ -262,34 +278,14 @@ func TestDialRetriesRefusedAcrossSkew(t *testing.T) {
 }
 
 func TestDialHybridAcceptsIncomingWhileAnchorOpen(t *testing.T) {
-	stunAddr := localServer(t, func(c net.Conn) error {
-		res, err := bindingResponse(c)
-		if err != nil {
-			return err
-		}
-		if _, err := c.Write(res); err != nil {
-			return err
-		}
-		_, _ = c.Read(make([]byte, 1))
-		return nil
-	})
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 	defer cancel()
-	b, err := Discover(ctx, stunAddr.String(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.Close()
+	b := discoverLocalSTUN(t, ctx)
 
 	// Pick a closed port on 127.0.0.1 so b.Dial's outbound attempts get refused,
 	// forcing the connection to arrive through the concurrent hybrid listener
 	// sharing b.Local() with the still-open STUN anchor.
-	tmp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	peerTarget := tmp.Addr().(*net.TCPAddr).AddrPort()
-	_ = tmp.Close()
+	peerTarget := closedLocalPort(t)
 
 	peerErr := make(chan error, 1)
 	go func() {
@@ -332,29 +328,8 @@ func TestDialHybridAcceptsIncomingWhileAnchorOpen(t *testing.T) {
 }
 
 func TestDialReturnsRefusedWhenPeerStaysClosed(t *testing.T) {
-	stunAddr := localServer(t, func(c net.Conn) error {
-		res, err := bindingResponse(c)
-		if err != nil {
-			return err
-		}
-		if _, err := c.Write(res); err != nil {
-			return err
-		}
-		_, _ = c.Read(make([]byte, 1))
-		return nil
-	})
-	b, err := Discover(t.Context(), stunAddr.String(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.Close()
-
-	tmp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	closedPeer := tmp.Addr().(*net.TCPAddr).AddrPort()
-	_ = tmp.Close()
+	b := discoverLocalSTUN(t, t.Context())
+	closedPeer := closedLocalPort(t)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 550*time.Millisecond)
 	defer cancel()
@@ -424,24 +399,9 @@ func TestDial6StaggeredPeers(t *testing.T) {
 }
 
 func TestScanFindsPeerPortAndVerifies(t *testing.T) {
-	stunAddr := localServer(t, func(c net.Conn) error {
-		res, err := bindingResponse(c)
-		if err != nil {
-			return err
-		}
-		if _, err := c.Write(res); err != nil {
-			return err
-		}
-		_, _ = c.Read(make([]byte, 1))
-		return nil
-	})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	b, err := Discover(ctx, stunAddr.String(), false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.Close()
+	b := discoverLocalSTUN(t, ctx)
 
 	// Decoy listener responds with wrong banner; real peer responds with "OK".
 	decoy := localServer(t, func(c net.Conn) error {
