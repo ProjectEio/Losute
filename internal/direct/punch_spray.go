@@ -24,16 +24,16 @@ func (s *Session) runPunchSpray(
 
 	deadline := time.NewTimer(budget)
 	defer deadline.Stop()
-	pace := time.NewTicker(6 * time.Millisecond)
+	pace := time.NewTicker(12 * time.Millisecond)
 	defer pace.Stop()
-	wave2 := time.NewTimer(320 * time.Millisecond)
+	wave2 := time.NewTimer(budget * 3 / 10)
 	defer wave2.Stop()
-	wave3 := time.NewTimer(720 * time.Millisecond)
+	wave3 := time.NewTimer(budget * 13 / 20)
 	defer wave3.Stop()
 
 	waveCursor := -1
 
-	s.openPunchBatch(pool, target, probePkt, 16)
+	s.openPunchBatch(pool, target, probePkt, 8)
 
 	for {
 		select {
@@ -51,9 +51,9 @@ func (s *Session) runPunchSpray(
 			waveCursor = 0
 		case <-pace.C:
 			if len(pool.socks) < punchSpraySockets {
-				s.openPunchBatch(pool, target, probePkt, 16)
+				s.openPunchBatch(pool, target, probePkt, 8)
 			} else if waveCursor >= 0 {
-				for range 32 {
+				for range 16 {
 					if waveCursor >= len(pool.socks) {
 						waveCursor = -1
 						break

@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	punchBatchSize     = 24
+	punchBatchSize     = 12
 	punchBatchInterval = 10 * time.Millisecond
 )
 

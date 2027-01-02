@@ -2,11 +2,13 @@ package direct
 
 import (
 	"net"
+	"net/netip"
 	"strings"
 	"time"
 
 	"github.com/pion/ice/v4"
 	"github.com/pion/stun/v4"
+	"losute/internal/network/inventory"
 )
 
 // ICEView deliberately omits candidate addresses and credentials.
@@ -73,7 +75,7 @@ func (s *Session) newAgent(n ice.NetworkType, l *path, gen int) (*ice.Agent, fun
 		// With an explicit filter Pion binds a STUN socket on each
 		// matching address instead of using only the default route.
 		if s.opts.STUNInterfaces {
-			opts = append(opts, ice.WithIPFilter(func(ip net.IP) bool { return ip.IsGlobalUnicast() }))
+			opts = append(opts, ice.WithIPFilter(hostIPFilter(s.plan.Load().Snapshot)))
 		}
 	}
 	if n.IsTCP() {
@@ -99,4 +101,11 @@ func (s *Session) newAgent(n ice.NetworkType, l *path, gen int) (*ice.Agent, fun
 		return nil, nil, err
 	}
 	return agent, func() { _ = agent.Close(); cleanup() }, nil
+}
+
+func hostIPFilter(snap inventory.Snapshot) func(net.IP) bool {
+	return func(ip net.IP) bool {
+		addr, ok := netip.AddrFromSlice(ip)
+		return ok && snap.AllowHostIP(addr)
+	}
 }

@@ -153,6 +153,33 @@ func (s Summary) PublicRoute(v6 bool) bool {
 	return !s.Known || !s.RoutesKnown || f.DefaultRoute
 }
 
+// AllowHostIP reports whether a local address may be advertised as an ICE host
+// candidate or bound for STUN. Private addresses stay allowed for LAN peering.
+// When routes are known and a family has a default route, non-private addresses
+// on links without a default route (e.g. split-tunnel VPN adapters) are excluded.
+func (s Snapshot) AllowHostIP(ip netip.Addr) bool {
+	ip = ip.Unmap().WithZone("")
+	if !ip.IsGlobalUnicast() {
+		return false
+	}
+	if !s.Known || !s.RoutesKnown || ip.IsPrivate() {
+		return true
+	}
+	if ip.Is4() && !s.IPv4.DefaultRoute || ip.Is6() && !s.IPv6.DefaultRoute {
+		return true
+	}
+	for _, link := range s.links {
+		defaultRoute := link.Default4
+		if ip.Is6() {
+			defaultRoute = link.Default6
+		}
+		if defaultRoute && slices.Contains(link.Addresses, ip) {
+			return true
+		}
+	}
+	return false
+}
+
 // GatewayRoute pairs a local private IPv4 address with a private IPv4 gateway
 // on the same link. It stays strictly local and is never serialized to status views.
 type GatewayRoute struct {

@@ -3,6 +3,7 @@ package direct
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/netip"
 	"strings"
 	"sync/atomic"
@@ -275,5 +276,37 @@ func TestAutoGatewayDiscoveryAndHandover(t *testing.T) {
 	})
 	if s.plan.Load().GatewayTarget().Local != ip("10.20.0.88") {
 		t.Fatalf("unexpected handover gateway: %+v", s.plan.Load().GatewayTarget())
+	}
+}
+
+func TestLocalCandidatesExcludeNonDefaultPublicHost(t *testing.T) {
+	ip := netip.MustParseAddr
+	source := func() (inventory.Inventory, error) {
+		return inventory.Inventory{
+			RoutesKnown: true,
+			Links: []inventory.Link{
+				{Name: "wlan", Addresses: []netip.Addr{ip("192.168.1.15"), ip("203.0.113.10")}, Gateways: []netip.Addr{ip("192.168.1.1")}, Default4: true},
+				{Name: "vpn", Addresses: []netip.Addr{ip("2.0.0.1")}},
+			},
+		}, nil
+	}
+	s := testSession(t, Options{Name: "filter", NetworkSource: source, Networks: []ice.NetworkType{ice.NetworkTypeUDP4}})
+	plan := s.plan.Load()
+	filter := hostIPFilter(plan.Snapshot)
+	if filter(net.ParseIP("2.0.0.1")) || filter(net.ParseIP("::ffff:2.0.0.1")) || !filter(net.ParseIP("192.168.1.15")) || !filter(net.ParseIP("203.0.113.10")) {
+		t.Fatal("unexpected hostIPFilter decision")
+	}
+	l := &path{local: offer{Generation: 1, User: "u"}, ice: ICEView{Network: "udp4"}, changed: make(notice, 1)}
+	p := &peer{ctx: t.Context(), paths: map[string]*path{"udp4": l}}
+	handler := s.candidateHandler(t.Context(), p, l, ice.NetworkTypeUDP4, "u", plan)
+	for _, addr := range []string{"2.0.0.1", "192.168.1.15", "203.0.113.10"} {
+		c, err := ice.NewCandidateHost(&ice.CandidateHostConfig{Network: "udp4", Address: addr, Port: 40000, Component: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		handler(c)
+	}
+	if len(l.local.Candidates) != 2 || strings.Contains(strings.Join(l.local.Candidates, " "), "2.0.0.1") {
+		t.Fatalf("unexpected gathered candidates: %v", l.local.Candidates)
 	}
 }

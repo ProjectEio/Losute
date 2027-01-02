@@ -21,8 +21,8 @@ const (
 	punchSpraySockets = 256
 	punchScanTargets  = 1024
 	punchHalfTargets  = 512
-	punchScanWindow   = 1150 * time.Millisecond
-	punchHalfWindow   = 850 * time.Millisecond
+	punchScanWindow   = 2200 * time.Millisecond
+	punchHalfWindow   = 1350 * time.Millisecond
 	punchSeqDiagA     = 95
 	punchSeqDiagB     = 160
 	punchConcurrency  = 2
