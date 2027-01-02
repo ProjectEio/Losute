@@ -2,7 +2,6 @@ package direct
 
 import (
 	"net"
-	"net/netip"
 	"time"
 
 	"losute/internal/traversal"
@@ -18,21 +17,26 @@ func (s *Session) runPunchSpray(
 	pool := newPunchPool(p.pair, rxAAD)
 	pool.add(baseSock)
 
-	target := net.UDPAddrFromAddrPort(netip.AddrPortFrom(remote.Addr, remote.Port))
+	target := net.UDPAddrFromAddrPort(remote.Endpoint())
 	probePkt := sealPunch(p.pair, txAAD, punchProbe, 0)
 	_, _ = baseSock.WriteTo(probePkt, target)
 
 	deadline := time.NewTimer(budget)
 	defer deadline.Stop()
-	pace := time.NewTicker(12 * time.Millisecond)
+	const openInterval = 12 * time.Millisecond
+	const openBatch = 8
+	pace := time.NewTicker(openInterval)
 	defer pace.Stop()
-	wave2 := time.NewTimer(budget * 4 / 10)
+	// The base and first batch send immediately. Leave a full 100 ms
+	// after the last opening tick even in the shorter role-swap window.
+	const lastOpen = (punchSpraySockets - 2) / openBatch * openInterval
+	wave2 := time.NewTimer(max(budget*4/10, lastOpen+100*time.Millisecond))
 	defer wave2.Stop()
 	wave3 := time.NewTimer(budget * 7 / 10)
 	defer wave3.Stop()
 
 	waveCursor := -1
-	openDone := !s.openPunchBatch(pool, target, probePkt, 8)
+	openDone := !s.openPunchBatch(pool, target, probePkt, openBatch)
 
 	for {
 		select {
@@ -50,9 +54,7 @@ func (s *Session) runPunchSpray(
 			waveCursor = 0
 		case <-pace.C:
 			if !openDone {
-				if !s.openPunchBatch(pool, target, probePkt, 8) {
-					openDone = true
-				}
+				openDone = !s.openPunchBatch(pool, target, probePkt, openBatch)
 			} else if waveCursor >= 0 {
 				for range 16 {
 					if waveCursor >= len(pool.socks) {

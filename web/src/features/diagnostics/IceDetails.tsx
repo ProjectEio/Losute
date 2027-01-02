@@ -1,5 +1,5 @@
-import type { Peer, PunchStatus } from '@/core/model/network'
-import { iceLabels, natModeText, pathName, strategyLabels, types } from './format'
+import type { Peer } from '@/core/model/network'
+import { iceLabels, pathName, punchSummary, types } from './format'
 
 type Status = Peer['ICE'][number]
 
@@ -10,35 +10,28 @@ function connectionState(peer: Peer, status: Status) {
   return iceLabels[status.State] || status.State
 }
 
-function punchSummary(p?: PunchStatus) {
-  if (!p) return null
-  const modes = p.Local?.Mode || p.Remote?.Mode ? `${natModeText(p.Local)} ↔ ${natModeText(p.Remote)}` : ''
-  const strat = p.Strategy ? strategyLabels[p.Strategy] || p.Strategy : ''
-  const text = [modes, strat].filter(Boolean).join(' · ')
-  if (!text) return null
+function transportDetails(x: Status) {
+  const summary = punchSummary(x.Punch)
   return (
     <>
-      <br />
-      {text}
+      {x.State === 'connected' && (
+        <>
+          <br />
+          {types[x.LocalType] || x.LocalType} → {types[x.RemoteType] || x.RemoteType}
+          {'　建连'} {x.SetupMS} ms
+          {'　数据帧 发 / 收 '} {x.SentFrames} / {x.ReceivedFrames}
+          {!!x.PathMTU && '　已验证路径 MTU ' + x.PathMTU + ' B'}
+          {!!x.ShardBytes && '　单片载荷 ' + x.ShardBytes + ' B'}
+        </>
+      )}
+      {summary && (
+        <>
+          <br />
+          {summary}
+        </>
+      )}
     </>
   )
-}
-
-function transportDetails(x: Status) {
-  if (x.State === 'connected') {
-    return (
-      <>
-        <br />
-        {types[x.LocalType] || x.LocalType} → {types[x.RemoteType] || x.RemoteType}
-        {'　建连'} {x.SetupMS} ms
-        {'　数据帧 发 / 收 '} {x.SentFrames} / {x.ReceivedFrames}
-        {x.PathMTU && '　已验证路径 MTU ' + x.PathMTU + ' B'}
-        {x.ShardBytes && '　单片载荷 ' + x.ShardBytes + ' B'}
-        {punchSummary(x.Punch)}
-      </>
-    )
-  }
-  return punchSummary(x.Punch)
 }
 
 export function IceDetails({ peer: p }: { peer: Peer }) {

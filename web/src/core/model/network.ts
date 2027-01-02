@@ -20,17 +20,6 @@ export type Path = {
 }
 export type Hop = { ID: string; Network: string; RTT: number }
 
-export type NatMode = {
-  Mode?: string
-  Pattern?: string
-  Delta?: number
-}
-export type PunchStatus = {
-  Local?: NatMode
-  Remote?: NatMode
-  Strategy?: string
-}
-
 type IceStatus = {
   Network: string
   State: string
@@ -48,6 +37,29 @@ type IceStatus = {
   ShardBytes?: number
   Gateway: string
   Punch?: PunchStatus
+}
+
+export type PunchStatus = {
+  Local?: NatMode
+  Remote?: NatMode
+  Strategy?: 'endpoint' | 'scan' | 'spray' | 'seq-asc' | 'seq-desc'
+  Error?: 'sock-error' | 'stun-error' | 'local-invalid' | 'peer-invalid' | 'wait-peer-timeout'
+}
+
+export type MappingPattern =
+  | 'stable'
+  | 'single'
+  | 'multi-exit'
+  | 'unobserved'
+  | 'incomplete'
+  | 'sequential'
+  | 'difference'
+  | 'alternating'
+  | 'irregular'
+export type NatMode = {
+  Mode?: 'stable' | 'variable' | 'multi-exit' | 'single'
+  Pattern?: MappingPattern
+  Delta?: number
 }
 export type Peer = {
   Plan: Plan

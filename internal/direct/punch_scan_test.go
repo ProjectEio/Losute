@@ -204,6 +204,7 @@ func TestPunchedSprayWaveScaling(t *testing.T) {
 				}
 				wave1End := times[punchSpraySockets-1].Sub(start)
 				wave2Start := times[punchSpraySockets].Sub(start)
+				t.Logf("wave1 ended at %v, wave2 started at %v, gap=%v", wave1End, wave2Start, wave2Start-wave1End)
 				if gap := wave2Start - wave1End; gap < 100*time.Millisecond {
 					t.Fatalf("wave1 to wave2 gap too tight: wave1End=%v wave2Start=%v gap=%v", wave1End, wave2Start, gap)
 				}

@@ -13,10 +13,10 @@ import (
 type Mode uint8
 
 const (
-	Unknown Mode = iota
-	Stable
+	Stable Mode = iota + 1
 	Variable
 	MultiExit
+	Single
 )
 
 type Offer struct {
@@ -26,8 +26,14 @@ type Offer struct {
 	Delta int16
 }
 
+func (p Offer) Endpoint() netip.AddrPort {
+	return netip.AddrPortFrom(p.Addr, p.Port)
+}
+
 func (p Offer) Valid() bool {
-	return p.Addr.Is4() && p.Addr.IsGlobalUnicast() && !p.Addr.IsPrivate() && p.Port >= 1024 && p.Mode <= MultiExit
+	return p.Addr.Is4() && p.Addr.IsGlobalUnicast() && !p.Addr.IsPrivate() && p.Port >= 1024 &&
+		p.Mode >= Stable && p.Mode <= Single &&
+		(p.Delta == 0 || p.Mode == Variable && p.Delta >= -32 && p.Delta <= 32)
 }
 
 // Use only this connection's endpoint. A single difference needs matching
@@ -49,7 +55,9 @@ func toNATMode(mode string) Mode {
 		return Variable
 	case "rainbow":
 		return MultiExit
+	case "single":
+		return Single
 	default:
-		return Unknown
+		return 0
 	}
 }

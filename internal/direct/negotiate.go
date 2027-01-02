@@ -20,9 +20,9 @@ func (s *Session) maintain(p *peer, l *path, n ice.NetworkType) {
 	for gen := 1; p.ctx.Err() == nil; gen++ {
 		s.mu.Lock()
 		gen = max(gen, l.remote.Generation)
-		if l.plan != s.plan.Load() {
+		if plan := s.plan.Load(); l.plan != plan {
 			failures = 0
-			l.plan = s.plan.Load()
+			l.plan = plan
 		}
 		l.local = offer{}
 		l.ice = ICEView{Network: l.ice.Network, Generation: gen, State: "gathering"}
@@ -84,13 +84,7 @@ func (s *Session) maintain(p *peer, l *path, n ice.NetworkType) {
 
 func (s *Session) attempt(p *peer, l *path, n ice.NetworkType, gen int) string {
 	start := time.Now()
-	s.mu.Lock()
-	plan := l.plan
-	s.mu.Unlock()
-	if plan == nil {
-		plan = s.plan.Load()
-	}
-	agent, closeAgent, err := s.newAgent(n, l, gen, plan)
+	agent, closeAgent, err := s.newAgent(n, l, gen)
 	if err != nil {
 		return "bind-error"
 	}
@@ -101,6 +95,10 @@ func (s *Session) attempt(p *peer, l *path, n ice.NetworkType, gen int) string {
 		return "agent-error"
 	}
 	s.mu.Lock()
+	if l.plan != s.plan.Load() || l.remote.Generation > gen {
+		s.mu.Unlock()
+		return "restart"
+	}
 	l.local = offer{Generation: gen, User: user, Password: pwd, OpenTCP: s.canOpenTCP(n)}
 	s.mu.Unlock()
 
@@ -129,7 +127,7 @@ func (s *Session) attempt(p *peer, l *path, n ice.NetworkType, gen int) string {
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	defer cancel()
-	handler := s.candidateHandler(ctx, p, l, n, user, plan)
+	handler := s.candidateHandler(ctx, p, l, n, user)
 	if agent.OnCandidate(handler) != nil || agent.GatherCandidates() != nil {
 		return "agent-error"
 	}

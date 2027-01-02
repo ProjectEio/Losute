@@ -49,20 +49,19 @@ func (p *profilePhoto) UnmarshalJSON(data []byte) error {
 
 // Persist user preferences only. Room secrets are kept out of preferences.
 type Preferences struct {
-	Nickname               string       `json:",omitempty"`
-	Photo                  profilePhoto `json:",omitempty"`
-	AutoOpen, HideAvatar   bool
-	Port                   int
-	STUNInterfaces, Wintun bool
-	LoopbackOnly           bool       `json:"-"` // Internal test fixture, never read from settings.
-	STUN                   serverList `json:",omitzero"`
+	Nickname             string       `json:",omitempty"`
+	Photo                profilePhoto `json:",omitempty"`
+	AutoOpen, HideAvatar bool
+	Port                 int
+	Wintun               bool
+	LoopbackOnly         bool       `json:"-"` // Internal test fixture, never read from settings.
+	STUN                 serverList `json:",omitzero"`
 }
 
 func Defaults() Preferences {
 	return Preferences{
 		AutoOpen: true, Port: 8787, Wintun: runtime.GOOS == "windows",
-		STUNInterfaces: true,
-		STUN:           stun.DefaultUDPServers,
+		STUN: stun.DefaultUDPServers,
 	}
 }
 

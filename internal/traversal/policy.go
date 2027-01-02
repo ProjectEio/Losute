@@ -1,95 +1,45 @@
 package traversal
 
-func needsPairedRetry(local, remote Offer) bool {
-	if local.Mode == MultiExit || remote.Mode == MultiExit {
-		return true
-	}
-	return local.Mode == Variable && remote.Mode == Variable && (local.Delta == 0 || remote.Delta == 0)
-}
-
-type UDPStrategy uint8
+// A strategy is also the address-free name shown for the current phase.
+type Strategy string
 
 const (
-	UDPSkip UDPStrategy = iota
-	UDPEndpoint
-	UDPBirthdayScan
-	UDPBirthdaySpray
-	UDPSeqDiagAsc
-	UDPSeqDiagDesc
-	UDPFallbackBoth
+	Endpoint Strategy = "endpoint"
+	Scan     Strategy = "scan"
+	Spray    Strategy = "spray"
+	SeqAsc   Strategy = "seq-asc"
+	SeqDesc  Strategy = "seq-desc"
 )
 
-func ChooseUDP(local, remote Offer, localSmaller bool) UDPStrategy {
-	if !local.Valid() || !remote.Valid() {
-		return UDPSkip
-	}
-	if needsPairedRetry(local, remote) || local.Mode == Stable && remote.Mode == Stable {
-		return UDPEndpoint
-	}
-	if local.Mode == Stable {
-		return UDPBirthdayScan
-	}
-	if remote.Mode == Stable {
-		return UDPBirthdaySpray
-	}
-	if local.Mode == Variable && remote.Mode == Variable {
+// Plan is shared by UDP4 and TCP4. Both peers derive the same number of
+// phases from the exchanged offers, with complementary roles in each phase.
+func Plan(local, remote Offer, localSmaller bool) []Strategy {
+	switch {
+	case !local.Valid() || !remote.Valid():
+		return nil
+	case local.Mode == Single && remote.Mode == Single:
+		// A single observation on both sides gives no evidence of direction.
 		if localSmaller {
-			return UDPSeqDiagAsc
+			return []Strategy{Endpoint, Scan, Spray}
 		}
-		return UDPSeqDiagDesc
-	}
-	if local.Mode == Variable && remote.Mode == Unknown {
-		return UDPBirthdaySpray
-	}
-	if local.Mode == Unknown && remote.Mode == Variable {
-		return UDPBirthdayScan
-	}
-	return UDPFallbackBoth
-}
-
-type TCPStrategy uint8
-
-const (
-	TCPDirect TCPStrategy = iota
-	TCPRetryEndpoint
-	TCPScan
-	TCPSpray
-	TCPSeqDiagAsc
-	TCPSeqDiagDesc
-	TCPDirectThenScan
-	TCPDirectThenSpray
-	TCPFallbackBoth
-)
-
-func ChooseTCP(local, remote Offer, localSmaller bool) TCPStrategy {
-	if !local.Valid() || !remote.Valid() {
-		return TCPDirect
-	}
-	if needsPairedRetry(local, remote) {
-		return TCPRetryEndpoint
-	}
-	if local.Mode == Stable && remote.Mode == Stable {
-		return TCPDirect
-	}
-	if local.Mode == Stable && remote.Mode == Variable {
-		return TCPScan
-	}
-	if local.Mode == Variable && remote.Mode == Stable {
-		return TCPSpray
-	}
-	if local.Mode == Variable && remote.Mode == Variable {
+		return []Strategy{Endpoint, Spray, Scan}
+	case local.Mode == MultiExit || remote.Mode == MultiExit:
+		return []Strategy{Endpoint}
+	case local.Mode == Variable && remote.Mode == Variable:
+		if local.Delta == 0 || remote.Delta == 0 {
+			return []Strategy{Endpoint}
+		}
 		if localSmaller {
-			return TCPSeqDiagAsc
+			return []Strategy{SeqAsc}
 		}
-		return TCPSeqDiagDesc
+		return []Strategy{SeqDesc}
+	case local.Mode == remote.Mode:
+		return []Strategy{Endpoint}
+	case local.Mode == Stable || remote.Mode == Variable:
+		return []Strategy{Scan}
+	default:
+		return []Strategy{Spray}
 	}
-	if local.Mode == Stable || remote.Mode == Variable {
-		return TCPDirectThenScan
-	}
-	if local.Mode == Variable || remote.Mode == Stable {
-		return TCPDirectThenSpray
-	}
-	return TCPFallbackBoth
 }
 
 func (m Mode) String() string {
@@ -100,49 +50,9 @@ func (m Mode) String() string {
 		return "variable"
 	case MultiExit:
 		return "multi-exit"
+	case Single:
+		return "single"
 	default:
-		return "unknown"
-	}
-}
-
-func (s UDPStrategy) String() string {
-	switch s {
-	case UDPEndpoint:
-		return "endpoint"
-	case UDPBirthdayScan:
-		return "birthday-scan"
-	case UDPBirthdaySpray:
-		return "birthday-spray"
-	case UDPSeqDiagAsc:
-		return "seq-asc"
-	case UDPSeqDiagDesc:
-		return "seq-desc"
-	case UDPFallbackBoth:
-		return "fallback-both"
-	default:
-		return "skip"
-	}
-}
-
-func (s TCPStrategy) String() string {
-	switch s {
-	case TCPDirect:
-		return "direct"
-	case TCPRetryEndpoint:
-		return "retry-endpoint"
-	case TCPScan:
-		return "scan"
-	case TCPSpray:
-		return "spray"
-	case TCPSeqDiagAsc:
-		return "seq-asc"
-	case TCPSeqDiagDesc:
-		return "seq-desc"
-	case TCPDirectThenScan:
-		return "direct-then-scan"
-	case TCPDirectThenSpray:
-		return "direct-then-spray"
-	default:
-		return "fallback-both"
+		return ""
 	}
 }

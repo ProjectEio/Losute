@@ -161,12 +161,20 @@ test('Direct drafts stay with the member even when names match or a member leave
   assert.equal(await draft.inputValue(), '')
 })
 
-test('Structured punch diagnostics stay distinct from the active UDP route on a narrow screen', async (t) => {
+test('ICE diagnostics show only the current attempt on a narrow screen', async (t) => {
   const room = network()
   const peer = room.Peers[0]
   peer.Paths = [{ Name: 'udp4', Up: true, RTT: 45, Rate: 1000, Loss: 0, Delivery: 500, Queue: 0, Jitter: 2 }]
   peer.ICE = [
-    { Network: 'udp4', State: 'connected', Generation: 1, Local: 1, Remote: 1, Complete: true },
+    {
+      Network: 'udp4',
+      State: 'exhausted',
+      Punch: { Local: { Mode: 'stable' }, Remote: { Mode: 'variable', Delta: 1 }, Strategy: 'scan' },
+      Generation: 2,
+      Local: 3,
+      Remote: 3,
+      Complete: true,
+    },
     {
       Network: 'tcp4',
       State: 'tcp-refused',
@@ -185,24 +193,41 @@ test('Structured punch diagnostics stay distinct from the active UDP route on a 
   await page.setViewportSize({ width: 320, height: 568 })
   await page.locator('.mMember').first().tap()
   await page.getByText('ICE 连接详情', { exact: true }).tap()
+  await page.getByText(/本机 映射一致 · 对端 端口随目标变化（\+1） · 生日扫描/).waitFor()
   await page.getByText('TCP 连接被拒绝', { exact: true }).waitFor()
-  await page.getByText('随目标变化(无规律) ↔ 一致 · TCP 喷洒').waitFor()
+  const ice = page.locator('.mDetail .ice').filter({ hasText: 'ICE 连接详情' })
+  await ice.getByText(/本机 端口随目标变化（其他端口变化） · 对端 映射一致 · 生日喷洒/).waitFor()
   assert.ok(await page.locator('.mDetail').evaluate((el) => el.scrollWidth <= el.clientWidth))
-  Object.assign(peer.ICE[1], {
+  peer.ICE[1] = {
+    Network: 'tcp4',
+    State: 'tcp-no-map',
+    Generation: 2,
+    Punch: { Local: { Pattern: 'unobserved' }, Error: 'stun-error' },
+    Local: 1,
+    Remote: 1,
+    Complete: true,
+  }
+  await refresh()
+  await ice.getByText(/STUN 观测失败/).waitFor()
+  assert.doesNotMatch(await ice.innerText(), /其他端口变化|生日喷洒/)
+  await ice.getByText(/对端 端口随目标变化（\+1） · 生日扫描/).waitFor()
+  peer.ICE[1] = {
+    Network: 'tcp4',
     State: 'connected',
+    Generation: 3,
     LocalType: 'so',
     RemoteType: 'so',
+    Punch: { Local: { Mode: 'variable', Delta: 2 }, Remote: { Mode: 'stable' }, Strategy: 'spray' },
     SetupMS: 650,
-    Punch: {
-      Local: { Mode: 'variable', Delta: 1 },
-      Remote: { Mode: 'stable' },
-      Strategy: 'spray',
-    },
-  })
+    Local: 2,
+    Remote: 2,
+    Complete: true,
+  }
   peer.Paths.push({ ...peer.Paths[0], Name: 'tcp4' })
   await refresh()
   await page.getByText(/TCP 同时打开 → TCP 同时打开/).waitFor()
-  await page.getByText('随目标变化(+1) ↔ 一致 · TCP 喷洒').waitFor()
+  await ice.getByText(/本机 端口随目标变化（\+2） · 对端 映射一致 · 生日喷洒/).waitFor()
+  assert.doesNotMatch(await ice.innerText(), /STUN 观测失败|无响应|其他端口变化/)
   assert.ok(await page.locator('.mDetail').evaluate((el) => el.scrollWidth <= el.clientWidth))
 })
 

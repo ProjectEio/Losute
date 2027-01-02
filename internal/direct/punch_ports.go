@@ -1,8 +1,6 @@
 package direct
 
-import (
-	"math/rand/v2"
-)
+import "math/rand/v2"
 
 func wrapDynamicPort(p int) uint16 {
 	const lo, span = 1024, 65536 - 1024
@@ -29,7 +27,7 @@ func ephemeralBand(observed uint16) (lo, hi int) {
 // 100% collision against per-target sequential Symmetric NATs such as cellular
 // CGNATs that allocate consecutive +1 ports when spraying to a fixed Cone peer),
 // and birthday-paradox random samples across the ephemeral and full port spaces.
-func predictPorts(basePort uint16, delta int, total int, stride int, seed uint64) (ports []uint16, seqCount int) {
+func predictPorts(basePort uint16, delta, total, stride, gen int) (ports []uint16, seqCount int) {
 	if total <= 0 {
 		return nil, 0
 	}
@@ -61,6 +59,9 @@ func predictPorts(basePort uint16, delta int, total int, stride int, seed uint64
 	}
 	seqCount = len(ports)
 
+	// Only the probe order is reproducible. Handshake cookies and proofs
+	// remain independent of this schedule.
+	seed := uint64(gen)*0x9e3779b97f4a7c15 + uint64(basePort)
 	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 	const fullLo, fullSpan = 1024, 65535 - 1024 + 1
 	if stride >= 32 && fullSpan/stride < total-len(ports) {
@@ -87,17 +88,13 @@ func predictPorts(basePort uint16, delta int, total int, stride int, seed uint64
 // seqDiagonalTargets returns the ascending or descending sequential port
 // window for two-pass opposite-slope Symmetric-Seq <-> Symmetric-Seq punching.
 func seqDiagonalTargets(basePort uint16, delta int, ascending bool, count int) []uint16 {
-	step := delta
-	if step == 0 || step < -32 || step > 32 {
-		step = 1
-	}
 	out := make([]uint16, count)
 	for i := range count {
 		k := i + 1
 		if !ascending {
 			k = count - i
 		}
-		out[i] = wrapDynamicPort(int(basePort) + k*step)
+		out[i] = wrapDynamicPort(int(basePort) + k*delta)
 	}
 	return out
 }

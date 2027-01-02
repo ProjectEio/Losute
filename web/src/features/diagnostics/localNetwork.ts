@@ -21,12 +21,13 @@ export function capabilityRows(n: LocalNetwork): Row[] {
   return rows
 }
 
-const patterns: Record<string, string> = {
+export const mappingPatterns = {
   pending: '观测中',
   unobserved: '无响应',
   single: '仅一个样本',
   stable: '映射一致',
   sequential: '连续等差',
+  difference: '两次映射端口差',
   alternating: '交替变化',
   incomplete: '样本不完整',
   irregular: '其他端口变化',
@@ -34,8 +35,9 @@ const patterns: Record<string, string> = {
 }
 
 export function observationLabel(m: MappingObservation) {
-  if (m.Pattern === 'difference') return `两次映射端口差 ${m.Delta && m.Delta > 0 ? '+' : ''}${m.Delta}`
-  const label = patterns[m.Pattern]
+  if (!m.Pattern) return ''
+  const label = mappingPatterns[m.Pattern]
+  if (m.Pattern === 'difference') return `${label} ${m.Delta && m.Delta > 0 ? '+' : ''}${m.Delta}`
   const step = m.Delta ? ` · 步长 ${m.Delta > 0 ? '+' : ''}${m.Delta}` : ''
   return label + step
 }
