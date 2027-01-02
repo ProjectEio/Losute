@@ -201,7 +201,7 @@ func (s *Selector) rank(samples []Sample) []Sample {
 
 func (p *Plan) addAlternates(rest []Sample) {
 	rtt := p.Paths[0].RTT
-	limit := max(2*rtt, rtt+95)
+	limit := max(2*rtt, rtt+float64(ReportInterval/time.Millisecond))
 	for _, v := range rest {
 		if v.Late {
 			continue

@@ -78,7 +78,14 @@ func TestBurstLengthAcrossPartialWindows(t *testing.T) {
 			if trial != 0 {
 				mask = rng.Uint64() & ((1 << n) - 1)
 			}
-			r := Receiver{mask: mask, highest: uint64(n)}
+			var r Receiver
+			r.window.highest = uint64(n)
+			for j := range n {
+				if mask&(1<<j) != 0 {
+					idx := uint64(n - j)
+					r.window.seen[idx/64] |= 1 << (idx % 64)
+				}
+			}
 			want, run := 0, 0
 			for i := 3; i < n; i++ {
 				if mask&(1<<i) == 0 {

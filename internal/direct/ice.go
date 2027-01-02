@@ -235,7 +235,9 @@ func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
 		return err
 	}
 	l.serial++
-	l.controller.Sent(time.Now(), len(pkt.Frame))
+	written := time.Now()
+	l.controller.Sent(written, len(pkt.Frame))
+	l.beats.Written(written)
 	return nil
 }
 

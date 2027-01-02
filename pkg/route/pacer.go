@@ -25,22 +25,17 @@ type reservation struct {
 	next time.Time
 }
 
-type flowlet struct {
-	flow uint32
-	path string
-	last time.Time
-}
-
-const flowletSlots = 64
-
 type Pacer struct {
-	paths        [maxPaths]reservation
-	flows        [flowletSlots]flowlet
-	global       time.Time
-	lastCap      float64
-	demand       float64
-	window, last time.Time
-	bytes        int
+	paths             [maxPaths]reservation
+	flows             *flowTable
+	admitted          float64
+	accepted, packets int
+	mean              float64
+	global            time.Time
+	lastCap           float64
+	demand            float64
+	window, last      time.Time
+	bytes             int
 }
 
 // Account for offered bytes, including rejected updates. Averaging over
@@ -48,7 +43,7 @@ type Pacer struct {
 // like a sustained multi-gigabit flow.
 func (s *Pacer) observe(now time.Time, size int) {
 	if s.window.IsZero() || now.Sub(s.last) > 500*time.Millisecond {
-		s.window, s.bytes, s.demand = now, 0, 0
+		s.window, s.bytes, s.demand, s.admitted, s.accepted, s.packets, s.mean = now, 0, 0, 0, 0, 0, 0
 	}
 	if dt := now.Sub(s.window); dt >= 100*time.Millisecond {
 		rate := float64(s.bytes) / dt.Seconds()
@@ -57,8 +52,11 @@ func (s *Pacer) observe(now time.Time, size int) {
 		} else {
 			s.demand = .6*s.demand + .4*rate
 		}
-		s.window, s.bytes = now, 0
+		s.admitted = float64(s.accepted) / dt.Seconds()
+		s.mean = float64(s.bytes) / float64(max(1, s.packets))
+		s.window, s.bytes, s.packets, s.accepted = now, 0, 0, 0
 	}
+	s.packets++
 	s.bytes += size
 	s.last = now
 }
@@ -98,9 +96,11 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 	}
 	size := len(data) + FrameOverhead
 	s.observe(now, size)
-	p.limitDrainRate(s.demand)
+	p.limitDrainRate(s.admitted)
 	capacity, spare := p.capacity()
-	admission := now.Add(s.admissionWindow(size, capacity, p.draining))
+	window := s.admissionWindow(size, capacity, p.draining)
+	window = s.flowWindow(&p, now, size, capacity, window)
+	admission := now.Add(window)
 	slots, available := s.writerSlots(p.Paths, freeSlots, admission)
 	minData, protected := p.shardCounts(len(data), slots, available)
 	if available < minData {
@@ -113,19 +113,30 @@ func (s *Pacer) ScheduleInto(batch *Batch, p Plan, now time.Time, seq uint64, da
 		p.dropRedundancy()
 	}
 	p.K = max(p.K, minData)
-	if (p.K > minData || p.M != 0 || p.Duplicate) && p.shedRepairs(seq, len(data), s.demand, spare) {
+	if (p.K > minData || p.M != 0 || p.Duplicate) && p.shedRepairs(seq, len(data), s.admitted, spare) {
 		p.dropRedundancy()
 		p.K = minData
 	}
-	if len(p.Paths) == 1 && p.K == minData && p.M == 0 && p.Ceiling == 0 && p.Paths[0].Name == p.Primary {
-		return s.singleWriter(batch, &p, now, admission, seq, data)
+	packets, err := s.commit(batch, &p, now, admission, seq, data, slots, minData)
+	if err == nil {
+		s.accepted += size
+		if p.Flow != 0 {
+			s.remember(&p, now, packets[0].Path)
+		}
 	}
-	packets, err := s.schedule(batch, &p, now, admission, seq, data, slots)
+	return packets, err
+}
+
+func (s *Pacer) commit(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int, minData int) ([]Packet, error) {
+	if len(p.Paths) == 1 && p.K == minData && p.M == 0 && p.Ceiling == 0 && p.Paths[0].Name == p.Primary {
+		return s.singleWriter(batch, p, now, admission, seq, data)
+	}
+	packets, err := s.schedule(batch, p, now, admission, seq, data, slots)
 	// Only optional protection can be discarded after admission.
 	if errors.Is(err, ErrBusy) && p.K > minData {
 		p.dropRedundancy()
 		p.K = minData
-		return s.schedule(batch, &p, now, admission, seq, data, slots)
+		return s.schedule(batch, p, now, admission, seq, data, slots)
 	}
 	return packets, err
 }
@@ -211,8 +222,7 @@ func (p *Plan) shedRepairs(seq uint64, payload int, demand, spare float64) bool 
 	}
 	wireBytes := p.frames() * (p.shardSize(payload) + FrameOverhead)
 	protectedRate := demand * float64(wireBytes) / float64(payload+FrameOverhead)
-	primary := &p.Paths[0]
-	return protectedRate > spare*.86 || (demand > primary.rate()*.5 && primary.Jitter < 10)
+	return protectedRate > spare
 }
 
 func (s *Pacer) admissionWindow(size int, capacity float64, draining bool) time.Duration {

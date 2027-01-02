@@ -29,7 +29,9 @@ type Window struct {
 	Sample                     route.Sample
 	history                    uint64
 	depth                      int
-	delivery                   float64
+	clock                      route.FeedbackClock
+	lastData, idleSince        time.Time
+	idleMin                    float64
 }
 
 type flight struct {
@@ -37,23 +39,34 @@ type flight struct {
 	padded, waiting bool
 }
 
-// FeedbackInterval shortens the next sampling window only while traffic
-// is growing on a clean, low-delay path. Leave at least four round trips
-// to observe a rate change. A flat rate or any pressure restores idle cost.
 func (m *Window) FeedbackInterval(f route.Report) time.Duration {
-	previous := m.delivery
-	m.delivery = f.Delivery
-	v := m.Sample
-	if !v.Up || v.Late || v.RTT <= 0 || v.Loss > 0 || f.Loss > 0 || f.Reordered != 0 {
-		return Interval
+	return m.clock.Next(m.Sample, f)
+}
+
+// Written marks a successful data transmission. Only a sustained idle
+// period can justify raising the propagation floor on an established path.
+func (m *Window) Written(at time.Time) {
+	m.lastData = at
+	m.idleSince = time.Time{}
+}
+
+func (m *Window) observeMinimum(now time.Time, rtt float64) {
+	v := &m.Sample
+	if v.MinRTT == 0 || rtt < v.MinRTT {
+		v.MinRTT = rtt
 	}
-	if v.ResponseBudget() > growthInterval/4 || f.Queue+f.Jitter >= 3 {
-		return Interval
+	if now.Sub(m.lastData) < route.PathIdle {
+		return
 	}
-	if f.Delivery >= .8*route.InitialRate && f.Delivery > 1.2*previous {
-		return growthInterval
+	if m.idleSince.IsZero() {
+		m.idleSince, m.idleMin = now, rtt
+		return
 	}
-	return Interval
+	m.idleMin = min(m.idleMin, rtt)
+	if now.Sub(m.idleSince) >= route.PathIdle {
+		v.MinRTT = m.idleMin
+		m.idleSince = time.Time{}
+	}
 }
 
 func (m *Window) record(ok bool) {
@@ -96,9 +109,7 @@ func (m *Window) Pong(seq uint64, now time.Time) bool {
 	if v.RTT == 0 || !v.Up {
 		v.RTT, v.MinRTT, v.Jitter = rtt, rtt, 0
 	}
-	if v.MinRTT == 0 || rtt < v.MinRTT {
-		v.MinRTT = rtt
-	}
+	m.observeMinimum(now, rtt)
 	v.Jitter = .8*v.Jitter + .2*math.Abs(v.RTT-rtt)
 	v.RTT = .75*v.RTT + .25*rtt
 	v.Up = true

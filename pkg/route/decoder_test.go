@@ -42,7 +42,7 @@ func TestWindowReusePreservesDeliveredBytes(t *testing.T) {
 func TestDecoderWideMultipathReorder(t *testing.T) {
 	var d Decoder
 	slow := testFrames(t, Plan{K: 1}, 10, []byte("slow-path"))[0]
-	// Advance 600 single-shard frames past seq 10 (> 256 block window, < 2048 seenBits).
+	// Keep the slow packet inside the replay window while the fast path advances.
 	for seq := uint64(11); seq <= 610; seq++ {
 		f := testFrames(t, Plan{K: 1}, seq, []byte("fast"))[0]
 		if got, _ := d.Push(f); string(got) != "fast" {

@@ -57,3 +57,14 @@ func TestSignalWireRoundTripAndBounds(t *testing.T) {
 		t.Fatal("bad version accepted in response")
 	}
 }
+
+func TestHelloRejectsIncompatibleHeartbeat(t *testing.T) {
+	data := encodeHello(hello{Name: "peer"})
+	if _, ok := decodeHello(data[:len(data)-1]); ok {
+		t.Fatal("accepted missing peer revision")
+	}
+	data[len(data)-1]++
+	if _, ok := decodeHello(data); ok {
+		t.Fatal("accepted a different peer revision")
+	}
+}

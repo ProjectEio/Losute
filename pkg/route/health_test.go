@@ -391,7 +391,7 @@ func TestSharedQueueDraining(t *testing.T) {
 	for _, ceiling := range []float64{0, 10000} {
 		plan.Ceiling = ceiling
 		v := g.Apply(now, plan)
-		pacer := Pacer{demand: 50000, window: now, last: now}
+		pacer := Pacer{demand: 50000, admitted: 50000, window: now, last: now}
 		if _, err := pacer.Schedule(v, now, 1, make([]byte, 900)); err != nil {
 			t.Fatal(err)
 		}

@@ -11,7 +11,7 @@ import (
 
 func TestDeliveryReport(t *testing.T) {
 	for _, rate := range []float64{0, 102400, float64(math.MaxUint32) + 1} {
-		want := route.Report{Delivery: rate, Queue: 2.5, Jitter: 1.1, Burst: 3, Reordered: 7}
+		want := route.Report{Delivery: rate, Queue: 2.5, Standing: 1.3, Jitter: 1.1, Burst: 3, Reordered: 7}
 		frame := AppendReport(nil, want)
 		want.Delivery = min(rate, math.MaxUint32)
 		if len(frame) != ReportSize || DecodeReport(frame) != want {

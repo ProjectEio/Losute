@@ -7,22 +7,18 @@ import (
 
 const seenBits = 2048
 
-// Decoder holds a fixed reorder/replay window. Caller serializes Push per sender.
-// Single-shard packets use the wide 2048-packet seen bitset so multipath delay
-// skew does not evict valid slow-path frames, while multi-shard FEC groups use
-// the 256-slot reassembly window.
+// Completed packets cost one bit. Only groups awaiting additional shards
+// retain a block, and all layouts share one sequence lifetime.
 type Decoder struct {
 	latest uint64
 	seen   [seenBits / 64]uint64
-	window [256]block
+	window [seenBits]*block
 }
 
 type block struct {
-	seq uint64
 	shardLayout
 	buf  []byte
 	have uint16
-	done bool
 }
 
 func (d *Decoder) isSeen(seq uint64) bool {
@@ -43,9 +39,12 @@ func (d *Decoder) advance(seq uint64) {
 	gap := seq - d.latest
 	if gap >= seenBits {
 		clear(d.seen[:])
+		clear(d.window[:])
 	} else {
-		for s := d.latest + 1; s <= seq; s++ {
+		for s := d.latest; s < seq; {
+			s++
 			idx := s % seenBits
+			d.window[idx] = nil
 			d.seen[idx>>6] &^= 1 << (idx & 63)
 		}
 	}
@@ -53,7 +52,6 @@ func (d *Decoder) advance(seq uint64) {
 }
 
 func (d *Decoder) markSeen(seq uint64) {
-	d.advance(seq)
 	idx := seq % seenBits
 	d.seen[idx>>6] |= 1 << (idx & 63)
 }
@@ -77,49 +75,31 @@ func (d *Decoder) Push(frame []byte) ([]byte, int) {
 	if seq == 0 || !layout.valid() || index >= layout.k+layout.m || len(shard) != layout.width() {
 		return nil, 0
 	}
-	if seq < d.latest && d.latest-seq >= seenBits {
-		return nil, 0
-	}
 	if d.isSeen(seq) {
 		return nil, 0
 	}
-	b := &d.window[seq%uint64(len(d.window))]
+	d.advance(seq)
+	slot := &d.window[seq%seenBits]
+	b := *slot
 	if layout.k == 1 && layout.m <= 1 {
-		// Reject a conflicting single-shard frame if a multi-shard block for
-		// the same sequence is still being reassembled.
-		if b.seq == seq && !b.done {
+		if b != nil {
 			return nil, 0
 		}
 		d.markSeen(seq)
 		return shard, index
 	}
-	if seq < d.latest && d.latest-seq >= uint64(len(d.window)) {
+	if b == nil {
+		b = &block{shardLayout: layout, buf: make([]byte, (layout.k+layout.m)*len(shard))}
+		*slot = b
+	} else if b.shardLayout != layout || b.have&(1<<index) != 0 {
 		return nil, 0
-	}
-	d.advance(seq)
-	if b.seq == seq {
-		if b.done || b.shardLayout != layout || b.have&(1<<index) != 0 {
-			return nil, 0
-		}
-	} else {
-		b.start(seq, layout, len(shard))
 	}
 	out, missing := b.add(index, shard)
 	if out != nil {
 		d.markSeen(seq)
+		*slot = nil
 	}
 	return out, missing
-}
-
-func (b *block) start(seq uint64, layout shardLayout, width int) {
-	// Only incomplete blocks retain a buffer. Completed blocks transfer
-	// ownership to the caller before this slot can be reused.
-	need := (layout.k + layout.m) * width
-	buf := b.buf
-	if cap(buf) < need {
-		buf = make([]byte, need)
-	}
-	*b = block{seq: seq, shardLayout: layout, buf: buf[:need]}
 }
 
 func (b *block) add(index int, shard []byte) ([]byte, int) {
@@ -130,7 +110,7 @@ func (b *block) add(index int, shard []byte) ([]byte, int) {
 		return nil, 0
 	}
 	buf := b.buf
-	b.done, b.buf = true, nil
+
 	missing := b.k - bits.OnesCount16(b.have&((1<<b.k)-1))
 	if missing != 0 && b.reconstruct(buf, width) != nil {
 		return nil, 0

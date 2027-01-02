@@ -135,3 +135,28 @@ func TestFastFeedbackRetainsLateReplies(t *testing.T) {
 		t.Fatal("shorter sampling interval lost an outstanding heartbeat")
 	}
 }
+
+func TestPropagationFloorRequiresIdle(t *testing.T) {
+	now := time.Unix(10, 0)
+	w := New(now, route.Sample{Up: true, MinRTT: 12})
+	for range 240 {
+		now = now.Add(Interval)
+		w.Written(now)
+		w.observeMinimum(now, 65)
+	}
+	if w.Sample.MinRTT != 12 {
+		t.Fatal("busy path erased its queue")
+	}
+	for _, rtt := range []float64{62, 45, 50} {
+		now = now.Add(route.PathIdle)
+		w.observeMinimum(now, rtt)
+	}
+	if w.Sample.MinRTT != 45 {
+		t.Fatal("idle path did not learn new floor", w.Sample)
+	}
+	w.Written(now)
+	w.observeMinimum(now, 10)
+	if w.Sample.MinRTT != 10 {
+		t.Fatal("fresh lower RTT suppressed")
+	}
+}

@@ -82,39 +82,6 @@ type draft struct {
 	sticky                     string
 }
 
-func (s *Pacer) stickyPath(p *Plan, now time.Time) string {
-	if p.Flow == 0 || len(p.Paths) < 2 {
-		return ""
-	}
-	fl := s.flows[p.Flow&(flowletSlots-1)]
-	if fl.flow != p.Flow || fl.path == "" {
-		return ""
-	}
-	// Hold a flow on its path across gaps smaller than the inter-path
-	// arrival skew so packets of one stream arrive in order. Never pin a
-	// flow onto a secondary TCP path when a healthier primary exists.
-	minRTT, maxRTT, maxJitter := p.Paths[0].RTT, p.Paths[0].RTT, p.Paths[0].Jitter
-	found := false
-	for i := range p.Paths {
-		v := &p.Paths[i]
-		minRTT = min(minRTT, v.RTT)
-		maxRTT = max(maxRTT, v.RTT)
-		maxJitter = max(maxJitter, v.Jitter)
-		if v.Name == fl.path && !v.Late && v.Queue < 15 && (!isTCP(v.Name) || v.Name == p.Primary) {
-			found = true
-		}
-	}
-	if !found {
-		return ""
-	}
-	gap := time.Duration((max(20, (maxRTT-minRTT)/2+maxJitter)) * float64(time.Millisecond))
-	gap = min(80*time.Millisecond, gap)
-	if now.Sub(fl.last) >= gap {
-		return ""
-	}
-	return fl.path
-}
-
 func (s *Pacer) schedule(batch *Batch, p *Plan, now, admission time.Time, seq uint64, data []byte, slots [maxPaths]int) ([]Packet, error) {
 	sticky := s.stickyPath(p, now)
 	d := draft{
@@ -150,13 +117,6 @@ func (s *Pacer) schedule(batch *Batch, p *Plan, now, admission time.Time, seq ui
 	}
 	if p.Duplicate {
 		d.addCopies()
-	}
-	if p.Flow != 0 && len(d.packets) > 0 {
-		d.pending.flows[p.Flow&(flowletSlots-1)] = flowlet{
-			flow: p.Flow,
-			path: d.packets[0].Path,
-			last: now,
-		}
 	}
 	*s = d.pending
 	return d.packets, nil
@@ -202,7 +162,15 @@ func (d *draft) reserve(frame []byte, avoid, other string, repair bool) bool {
 		if v.Name == avoid || v.Name == other || d.slots[j] <= 0 {
 			continue
 		}
-		if option, ok := d.candidate(j, repair); ok && (best.path < 0 || option.score < best.score) {
+		option, ok := d.candidate(j, repair)
+		if !ok {
+			continue
+		}
+		if !repair && v.Name == d.sticky && option.start.Sub(d.now) <= MaxQueue/2 {
+			best = option
+			break
+		}
+		if best.path < 0 || option.score < best.score {
 			best = option
 		}
 	}
@@ -283,18 +251,6 @@ func (d *draft) cost(v *Sample, wait, tx time.Duration, next time.Time, repair b
 	arrival := float64(wait+tx)/1e6 + .5*v.RTT
 	score := arrival + 1.3*v.Jitter + v.Queue + v.Loss*110
 	score += 4 * max(0, v.Jitter-d.jitterLimit)
-	if !repair && d.sticky != "" {
-		if v.Name == d.sticky {
-			// Keep an active flowlet in order while leaving headroom below
-			// MaxQueue so a saturated path can overflow before dropping.
-			return score - min(12, max(6, .5*v.Jitter))
-		}
-		// Avoid spilling an active flowlet onto a TCP secondary unless
-		// the sticky path cannot admit the packet in time.
-		if tcp {
-			score += 32
-		}
-	}
 	if d.spread && (d.pending.demand > v.rate()*.35 || d.pending.demand == 0) {
 		// Under load prefer an idle alternative without a fixed rate cap.
 		slack := min(26*time.Millisecond, 4*tx)
