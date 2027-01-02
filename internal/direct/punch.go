@@ -72,15 +72,8 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 		return "exhausted"
 	}
 
-	localPunch, state := s.publishUDPObservation(p, l, gen, measurement)
+	localPunch, remotePunch, state := s.exchangePunch(p, l, gen, ice.NetworkTypeUDP4, measurement.Latest, measurement.View)
 	if state != "" {
-		return state
-	}
-	remotePunch, state := s.waitForUDPObservation(p, l, gen)
-	if state != "" {
-		if state == "exhausted" {
-			s.setPunchError(l, gen, "wait-peer-timeout")
-		}
 		return state
 	}
 
@@ -162,51 +155,4 @@ func (s *Session) startPunchPhase(l *path, gen int, remote traversal.Offer, step
 	l.ice.RemoteMode, l.ice.RemoteDelta = remote.Mode.String(), remote.Delta
 	l.ice.Strategy = step
 	return true
-}
-
-func (s *Session) publishUDPObservation(p *peer, l *path, gen int, measurement stunpool.Observation) (traversal.Offer, string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.obsolete(l, gen) {
-		return traversal.Offer{}, "restart"
-	}
-	localPunch := traversal.FromObservation(measurement.Latest, measurement.View, s.networkView.UDP4)
-	if !localPunch.Valid() {
-		l.ice.PunchError = "local-invalid"
-		return traversal.Offer{}, "exhausted"
-	}
-	l.ice.LocalMode, l.ice.LocalDelta = localPunch.Mode.String(), localPunch.Delta
-	l.local.Complete = true
-	l.local.Punch = localPunch
-	l.ice.State = "punching"
-	p.dirty++
-	s.fastUntil = time.Now().Add(3 * time.Second)
-	s.wake.send()
-	return localPunch, ""
-}
-
-// A notification can belong to a different generation. Recheck under the lock.
-func (s *Session) waitForUDPObservation(p *peer, l *path, gen int) (traversal.Offer, string) {
-	waitTimer := time.NewTimer(4 * time.Second)
-	defer waitTimer.Stop()
-	for {
-		s.mu.Lock()
-		if s.obsolete(l, gen) {
-			s.mu.Unlock()
-			return traversal.Offer{}, "restart"
-		}
-		if l.remote.Generation == gen && l.remote.Punch.Valid() {
-			remotePunch := l.remote.Punch
-			s.mu.Unlock()
-			return remotePunch, ""
-		}
-		s.mu.Unlock()
-		select {
-		case <-p.ctx.Done():
-			return traversal.Offer{}, "closed"
-		case <-waitTimer.C:
-			return traversal.Offer{}, "exhausted"
-		case <-l.changed:
-		}
-	}
 }

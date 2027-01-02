@@ -2,7 +2,6 @@ package direct
 
 import (
 	"net"
-	"net/netip"
 	"time"
 
 	"losute/internal/traversal"
@@ -18,7 +17,7 @@ func (s *Session) runPunchSpray(
 	pool := newPunchPool(p.pair, rxAAD)
 	pool.add(baseSock)
 
-	target := net.UDPAddrFromAddrPort(netip.AddrPortFrom(remote.Addr, remote.Port))
+	target := net.UDPAddrFromAddrPort(remote.Endpoint())
 	probePkt := sealPunch(p.pair, txAAD, punchProbe, 0)
 	_, _ = baseSock.WriteTo(probePkt, target)
 

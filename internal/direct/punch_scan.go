@@ -37,7 +37,7 @@ func (s *Session) runPunchScan(
 	pace := time.NewTimer(0)
 	defer pace.Stop()
 
-	nom := punchNominator{pool: pool, pair: p.pair, txAAD: txAAD}
+	nom := punchNominator{pool: pool, pair: p.pair, txAAD: txAAD, fixedWindow: totalTargets == punchHalfTargets}
 	defer nom.stop()
 
 	for {

@@ -17,21 +17,21 @@ func sealPunch(pair cipher.AEAD, aad []byte, kind byte, cookie uint64) []byte {
 	return pair.Seal(nil, nil, msg[:], aad)
 }
 
-// punchNominator owns the shared Probe/Ack -> Nominate -> Confirm handshake
-// used by both runPunchScan and ascending runPunchSeqDiag.
+// punchNominator owns the shared Probe/Ack -> Nominate -> Confirm handshake.
 type punchNominator struct {
-	pool      *punchPool
-	pair      cipher.AEAD
-	txAAD     []byte
-	nominated bool
-	winSock   int
-	winAddr   netip.AddrPort
-	winUA     *net.UDPAddr
-	cookie    uint64
-	nomPkt    []byte
-	nomSentAt time.Time
-	nomTick   *time.Ticker
-	nomCh     <-chan time.Time
+	pool        *punchPool
+	pair        cipher.AEAD
+	txAAD       []byte
+	fixedWindow bool
+	nominated   bool
+	winSock     int
+	winAddr     netip.AddrPort
+	winUA       *net.UDPAddr
+	cookie      uint64
+	nomPkt      []byte
+	nomSentAt   time.Time
+	nomTick     *time.Ticker
+	nomCh       <-chan time.Time
 }
 
 func (n *punchNominator) stop() {
@@ -61,7 +61,10 @@ func (n *punchNominator) handle(ev punchEvent, deadline *time.Timer, nomTimeout 
 		_, _ = n.pool.socks[n.winSock].WriteTo(n.nomPkt, n.winUA)
 		n.nomTick = time.NewTicker(45 * time.Millisecond)
 		n.nomCh = n.nomTick.C
-		deadline.Reset(nomTimeout)
+		// A partial handshake must not desynchronize scheduled role changes.
+		if !n.fixedWindow {
+			deadline.Reset(nomTimeout)
+		}
 		return punchResult{}, false
 	}
 	if ev.kind == punchConfirm && ev.sock == n.winSock && ev.from == n.winAddr && ev.cookie == n.cookie {

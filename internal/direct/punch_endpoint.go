@@ -2,7 +2,6 @@ package direct
 
 import (
 	"net"
-	"net/netip"
 	"time"
 
 	"losute/internal/traversal"
@@ -12,10 +11,10 @@ import (
 func (s *Session) punchEndpoint(p *peer, l *path, gen int, base net.PacketConn, remote traversal.Offer, tx, rx []byte, budget time.Duration, keep bool) (punchResult, bool) {
 	pool := newPunchPool(p.pair, rx)
 	pool.add(base)
-	target := net.UDPAddrFromAddrPort(netip.AddrPortFrom(remote.Addr, remote.Port))
+	target := net.UDPAddrFromAddrPort(remote.Endpoint())
 	probe := sealPunch(p.pair, tx, punchProbe, 0)
 	nominate := s.id < p.ID
-	nom := punchNominator{pool: pool, pair: p.pair, txAAD: tx}
+	nom := punchNominator{pool: pool, pair: p.pair, txAAD: tx, fixedWindow: keep}
 	defer nom.stop()
 	timer := time.NewTimer(budget)
 	defer timer.Stop()

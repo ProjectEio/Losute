@@ -26,6 +26,10 @@ type Offer struct {
 	Delta int16
 }
 
+func (p Offer) Endpoint() netip.AddrPort {
+	return netip.AddrPortFrom(p.Addr, p.Port)
+}
+
 func (p Offer) Valid() bool {
 	return p.Addr.Is4() && p.Addr.IsGlobalUnicast() && !p.Addr.IsPrivate() && p.Port >= 1024 &&
 		p.Mode >= Stable && p.Mode <= Single &&

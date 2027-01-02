@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/netip"
 	"slices"
 	"time"
 
+	"github.com/pion/ice/v4"
 	"losute/internal/tcpopen"
 	"losute/internal/traversal"
 )
@@ -49,22 +49,12 @@ func (s *Session) openTCP4(p *peer, l *path, gen int, localUser, remoteUser stri
 	if ctx.Err() != nil {
 		return none, "restart"
 	}
-	s.mu.Lock()
-	if l.remote.Generation != gen || s.obsolete(l, gen) {
-		s.mu.Unlock()
-		return none, "restart"
-	}
-	localPunch := traversal.FromObservation(measurement.Latest, measurement.View, s.networkView.TCP4)
-	s.mu.Unlock()
-	remotePunch, state := s.exchangeTCP4(p, l, gen, localPunch)
+	localPunch, remotePunch, state := s.exchangePunch(p, l, gen, ice.NetworkTypeTCP4, measurement.Latest, measurement.View)
 	if state != "" {
 		return none, state
 	}
 
-	attempt := tcp4Attempt{
-		binding: b, localPunch: localPunch, remotePunch: remotePunch,
-		peerEP: netip.AddrPortFrom(remotePunch.Addr, remotePunch.Port),
-	}
+	attempt := tcp4Attempt{binding: b, localPunch: localPunch, remotePunch: remotePunch}
 	steps := traversal.Plan(localPunch, remotePunch, s.id < p.ID)
 	for i, step := range steps {
 		if ctx.Err() != nil || !s.startPunchPhase(l, gen, remotePunch, step) {
@@ -87,7 +77,6 @@ func (s *Session) openTCP4(p *peer, l *path, gen int, localUser, remoteUser stri
 type tcp4Attempt struct {
 	binding                 *tcpopen.Binding
 	localPunch, remotePunch traversal.Offer
-	peerEP                  netip.AddrPort
 	verify                  tcpopen.Verify
 	take                    func(*net.TCPConn, string, string) tcpOpenResult
 }
@@ -105,12 +94,12 @@ func (a *tcp4Attempt) run(ctx context.Context, gen int, step traversal.Strategy,
 
 	switch step {
 	case traversal.Endpoint:
-		c, err := a.binding.Dial(ctx, a.peerEP, a.verify)
+		c, err := a.binding.Dial(ctx, a.remotePunch.Endpoint(), a.verify)
 		return a.take(c, "so", "so"), err
 	case traversal.Scan:
 		return a.runScan(ctx, targets, gen)
 	case traversal.Spray:
-		c, err := tcpopen.Spray(ctx, a.peerEP, sockets, a.verify)
+		c, err := tcpopen.Spray(ctx, a.remotePunch.Endpoint(), sockets, a.verify)
 		localType := "birthday"
 		if a.localPunch.Delta != 0 {
 			localType = "predicted"

@@ -16,6 +16,7 @@ import (
 	"github.com/pion/ice/v4"
 	"losute/internal/tcpopen"
 	"losute/internal/traversal"
+	"losute/pkg/stun"
 )
 
 func TestTCPStreamFrames(t *testing.T) {
@@ -280,22 +281,26 @@ func TestTCPExchangeRejectsStaleOrUnsafePeer(t *testing.T) {
 	s := &Session{wake: make(notice, 1)}
 	p := &peer{ctx: t.Context()}
 	local := traversal.Offer{Addr: netip.MustParseAddr("1.1.1.1"), Port: 3000, Mode: traversal.Stable}
+	exchange := func(l *path) (traversal.Offer, string) {
+		_, remote, state := s.exchangePunch(p, l, 3, ice.NetworkTypeTCP4, local.Endpoint(), stun.MappingView{Mode: "consistent"})
+		return remote, state
+	}
 	for _, other := range []traversal.Offer{
 		local,
 		{Addr: netip.MustParseAddr("100.71.1.1"), Port: 4567, Mode: traversal.Stable},
 	} {
 		l := &path{local: offer{Generation: 3}, remote: offer{Generation: 3, Punch: other}}
-		if _, state := s.exchangeTCP4(p, l, 3, local); state != "tcp-no-peer" {
+		if _, state := exchange(l); state != "tcp-no-peer" {
 			t.Fatal(state)
 		}
 	}
 	sym := traversal.Offer{Addr: netip.MustParseAddr("1.0.0.1"), Port: 3001, Mode: traversal.Variable, Delta: 1}
 	lSym := &path{local: offer{Generation: 3}, remote: offer{Generation: 3, Punch: sym}}
-	if got, state := s.exchangeTCP4(p, lSym, 3, local); state != "" || got != sym {
+	if got, state := exchange(lSym); state != "" || got != sym {
 		t.Fatalf("rejected symmetric descriptor: got %+v state=%q", got, state)
 	}
 	l := &path{local: offer{Generation: 3}, remote: offer{Generation: 4}}
-	if _, state := s.exchangeTCP4(p, l, 3, local); state != "restart" || l.local.Punch.Valid() {
+	if _, state := exchange(l); state != "restart" || l.local.Punch.Valid() {
 		t.Fatal("published a stale endpoint")
 	}
 }
