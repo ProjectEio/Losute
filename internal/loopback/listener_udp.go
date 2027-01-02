@@ -5,19 +5,23 @@ import (
 	"net"
 	"net/netip"
 	"sync"
-	"time"
 )
 
 // One connected virtual socket per LAN client keeps replies separate even
 // when several computers use the same mapped service simultaneously.
+type udpClient struct {
+	conn     net.Conn
+	deadline udpDeadline
+}
+
 type udpClients struct {
 	mu      sync.Mutex
-	active  map[netip.AddrPort]net.Conn
+	active  map[netip.AddrPort]*udpClient
 	workers sync.WaitGroup
 }
 
 func (l *listener) serveUDP() {
-	clients := udpClients{active: make(map[netip.AddrPort]net.Conn)}
+	clients := udpClients{active: make(map[netip.AddrPort]*udpClient)}
 	defer clients.workers.Wait()
 	defer l.ended()
 	payload := make([]byte, l.device.mtu-28+1)
@@ -29,22 +33,22 @@ func (l *listener) serveUDP() {
 		if n == len(payload) || !l.accepts(from.Addr()) {
 			continue
 		}
-		remote := clients.socket(l, from)
-		if remote == nil || l.ctx.Err() != nil {
+		client := clients.socket(l, from)
+		if client == nil || l.ctx.Err() != nil {
 			continue
 		}
-		_ = remote.SetReadDeadline(time.Now().Add(udpIdle))
-		if _, err := remote.Write(payload[:n]); err != nil {
-			remote.Close()
+		client.deadline.renew(client.conn)
+		if _, err := client.conn.Write(payload[:n]); err != nil {
+			client.conn.Close()
 		}
 	}
 }
 
-func (c *udpClients) socket(l *listener, from netip.AddrPort) net.Conn {
+func (c *udpClients) socket(l *listener, from netip.AddrPort) *udpClient {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if conn := c.active[from]; conn != nil {
-		return conn
+	if client := c.active[from]; client != nil {
+		return client
 	}
 	if len(c.active) >= maxIncoming || l.ctx.Err() != nil {
 		return nil
@@ -53,7 +57,9 @@ func (c *udpClients) socket(l *listener, from netip.AddrPort) net.Conn {
 	if err != nil {
 		return nil
 	}
-	c.active[from] = remote
+	client := &udpClient{conn: remote}
+	client.deadline.renew(remote)
+	c.active[from] = client
 	c.workers.Go(func() {
 		defer context.AfterFunc(l.ctx, func() { remote.Close() })()
 		defer remote.Close()
@@ -64,7 +70,7 @@ func (c *udpClients) socket(l *listener, from netip.AddrPort) net.Conn {
 		}()
 		buf := make([]byte, l.device.mtu-28)
 		for {
-			_ = remote.SetReadDeadline(time.Now().Add(udpIdle))
+			client.deadline.renew(remote)
 			n, err := remote.Read(buf)
 			if err != nil || l.ctx.Err() != nil || !l.accepts(from.Addr()) {
 				return
@@ -74,5 +80,5 @@ func (c *udpClients) socket(l *listener, from netip.AddrPort) net.Conn {
 			}
 		}
 	})
-	return remote
+	return client
 }

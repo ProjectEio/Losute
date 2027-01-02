@@ -5,6 +5,8 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
@@ -19,6 +21,37 @@ import (
 // connected only to 127.0.0.1:P, for the lifetime of this flow.
 const maxIncoming = 512
 const udpIdle = 90 * time.Second
+
+// Renew idle deadlines at most once per udpRenewInterval, so the effective
+// timeout stays between 75s and 90s without a deadline update per datagram.
+const udpRenewInterval = udpIdle / 6
+
+type udpDeadline struct {
+	last atomic.Int64
+}
+
+// due reports whether the deadline should be renewed at now and claims that
+// renewal slot. Concurrent callers observe at most one success per interval.
+func (t *udpDeadline) due(now time.Time) bool {
+	ns := now.UnixNano()
+	for {
+		prev := t.last.Load()
+		// Also renew after a backwards wall-clock jump instead of stalling.
+		if prev != 0 && ns >= prev && ns-prev < int64(udpRenewInterval) {
+			return false
+		}
+		if t.last.CompareAndSwap(prev, ns) {
+			return true
+		}
+	}
+}
+
+func (t *udpDeadline) renew(conn net.Conn) {
+	now := time.Now()
+	if t.due(now) {
+		_ = conn.SetReadDeadline(now.Add(udpIdle))
+	}
+}
 
 type incoming struct {
 	ctx    context.Context
@@ -135,8 +168,13 @@ func duplex(ctx context.Context, a, b net.Conn, transfer func(dst, src net.Conn,
 }
 
 func pumpDatagrams(ctx context.Context, a, b net.Conn, mtu int) {
+	var deadline udpDeadline
 	renew := func() {
-		expiry := time.Now().Add(udpIdle)
+		now := time.Now()
+		if !deadline.due(now) {
+			return
+		}
+		expiry := now.Add(udpIdle)
 		_ = a.SetReadDeadline(expiry)
 		_ = b.SetReadDeadline(expiry)
 	}
@@ -160,10 +198,16 @@ func pumpDatagrams(ctx context.Context, a, b net.Conn, mtu int) {
 	})
 }
 
+// gonet TCP connections implement neither ReaderFrom nor WriterTo, so a
+// pooled buffer avoids a fresh 32 KiB allocation per proxied connection.
+var copyBufs = sync.Pool{New: func() any { return new([32 * 1024]byte) }}
+
 // Preserve TCP half-close, for example a service that replies only after EOF.
 func pipe(ctx context.Context, a, b net.Conn) {
 	duplex(ctx, a, b, func(dst, src net.Conn, closeBoth func()) {
-		if _, err := io.Copy(dst, src); err != nil {
+		buf := copyBufs.Get().(*[32 * 1024]byte)
+		defer copyBufs.Put(buf)
+		if _, err := io.CopyBuffer(dst, src, buf[:]); err != nil {
 			closeBoth()
 			return
 		}
