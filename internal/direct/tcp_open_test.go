@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/pion/ice/v4"
@@ -242,23 +243,30 @@ func TestTCPExchangeRejectsStaleOrUnsafePeer(t *testing.T) {
 	p := &peer{ctx: t.Context()}
 	local := traversal.Offer{Addr: netip.MustParseAddr("1.1.1.1"), Port: 3000, Mode: traversal.Stable}
 	for _, other := range []traversal.Offer{
-		{Addr: local.Addr, Port: local.Port},
-		{Addr: netip.MustParseAddr("100.71.1.1"), Port: 4567},
+		{Addr: local.Addr, Port: local.Port, Mode: traversal.Stable},
+		{Addr: netip.MustParseAddr("100.71.1.1"), Port: 4567, Mode: traversal.Variable},
 	} {
 		l := &path{local: offer{Generation: 3}, remote: offer{Generation: 3, Punch: other}}
-		if _, state := s.exchangeTCP4(p, l, 3, local); state != "tcp-no-peer" {
-			t.Fatal(state)
+		if got, state, reason := s.exchangeTCP4(p, l, 3, local); state != "tcp-no-peer" || reason != "peer-invalid" || got != other {
+			t.Fatalf("got (%+v, %q, %q), want peer-invalid", got, state, reason)
 		}
 	}
 	sym := traversal.Offer{Addr: netip.MustParseAddr("1.0.0.1"), Port: 3001, Mode: traversal.Variable, Delta: 1}
 	lSym := &path{local: offer{Generation: 3}, remote: offer{Generation: 3, Punch: sym}}
-	if got, state := s.exchangeTCP4(p, lSym, 3, local); state != "" || got != sym {
-		t.Fatalf("rejected symmetric descriptor: got %+v state=%q", got, state)
+	if got, state, reason := s.exchangeTCP4(p, lSym, 3, local); state != "" || reason != "" || got != sym {
+		t.Fatalf("rejected symmetric descriptor: got %+v state=%q reason=%q", got, state, reason)
 	}
 	l := &path{local: offer{Generation: 3}, remote: offer{Generation: 4}}
-	if _, state := s.exchangeTCP4(p, l, 3, local); state != "restart" || l.local.Punch.Valid() {
+	if _, state, reason := s.exchangeTCP4(p, l, 3, local); state != "restart" || reason != "" || l.local.Punch.Valid() {
 		t.Fatal("published a stale endpoint")
 	}
+	synctest.Test(t, func(t *testing.T) {
+		lp := &peer{ctx: t.Context()}
+		lWait := &path{local: offer{Generation: 3}, remote: offer{Generation: 3}, changed: make(notice, 1)}
+		if got, state, reason := s.exchangeTCP4(lp, lWait, 3, local); state != "tcp-no-peer" || reason != "wait-peer-timeout" || got.Valid() {
+			t.Fatalf("timeout = (%+v, %q, %q), want wait-peer-timeout", got, state, reason)
+		}
+	})
 }
 
 func TestTCPSeqDiagonalIntersectionExhaustive(t *testing.T) {

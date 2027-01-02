@@ -20,6 +20,17 @@ export type Path = {
 }
 export type Hop = { ID: string; Network: string; RTT: number }
 
+export type NatMode = {
+  Mode?: string
+  Pattern?: string
+  Delta?: number
+}
+export type PunchStatus = {
+  Local?: NatMode
+  Remote?: NatMode
+  Strategy?: string
+}
+
 type IceStatus = {
   Network: string
   State: string
@@ -36,10 +47,7 @@ type IceStatus = {
   PathMTU?: number
   ShardBytes?: number
   Gateway: string
-  TCPMapping?: string
-  LocalMode?: string
-  RemoteMode?: string
-  Strategy?: string
+  Punch?: PunchStatus
 }
 export type Peer = {
   Plan: Plan

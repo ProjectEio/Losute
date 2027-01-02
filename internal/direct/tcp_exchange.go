@@ -10,13 +10,13 @@ import (
 // Punch is carried inside the existing authenticated, per-pair offer. On
 // tcp4 it carries the observed public endpoint plus optional NAT mode/delta
 // so peers can pick Cone, Birthday, or Sequential-Diagonal TCP traversal.
-func (s *Session) exchangeTCP4(p *peer, l *path, gen int, local traversal.Offer) (traversal.Offer, string) {
+func (s *Session) exchangeTCP4(p *peer, l *path, gen int, local traversal.Offer) (traversal.Offer, string, string) {
 	var none traversal.Offer
 	localEP := netip.AddrPortFrom(local.Addr, local.Port)
 	s.mu.Lock()
 	if s.obsolete(l, gen) || l.remote.Generation != gen || p.ctx.Err() != nil {
 		s.mu.Unlock()
-		return none, "restart"
+		return none, "restart", ""
 	}
 	l.local.Punch = local
 	l.ice.State = "tcp-waiting"
@@ -31,25 +31,25 @@ func (s *Session) exchangeTCP4(p *peer, l *path, gen int, local traversal.Offer)
 		s.mu.Lock()
 		if l.remote.Generation != gen || s.obsolete(l, gen) || p.ctx.Err() != nil {
 			s.mu.Unlock()
-			return none, "restart"
+			return none, "restart", ""
 		}
 		remote := l.remote.Punch
 		if remote.Valid() {
 			ep := netip.AddrPortFrom(remote.Addr, remote.Port)
 			if !publicTCP(ep) || ep == localEP {
 				s.mu.Unlock()
-				return none, "tcp-no-peer"
+				return remote, "tcp-no-peer", "peer-invalid"
 			}
 			l.ice.State = "tcp-opening"
 			s.mu.Unlock()
-			return remote, ""
+			return remote, "", ""
 		}
 		s.mu.Unlock()
 		select {
 		case <-p.ctx.Done():
-			return none, "closed"
+			return none, "closed", ""
 		case <-timer.C:
-			return none, "tcp-no-peer"
+			return none, "tcp-no-peer", "wait-peer-timeout"
 		case <-l.changed:
 		}
 	}

@@ -201,3 +201,20 @@ test('Port form and command payloads keep peer identity and reject noncanonical 
     ['room', { Action: 'close_port', PeerID: 'a', ListenPort: 65535 }],
   ])
 })
+
+test('Structured NAT mode formatting covers deltas, patterns and peer errors', async () => {
+  const { natModeText, strategyLabels } = await load('features/diagnostics/format')
+  assert.equal(natModeText(undefined), '—')
+  assert.equal(natModeText({}), '—')
+  assert.equal(natModeText({ Mode: 'stable' }), '一致')
+  assert.equal(natModeText({ Mode: 'multi-exit' }), '多出口')
+  assert.equal(natModeText({ Mode: 'variable', Delta: 2 }), '随目标变化(+2)')
+  assert.equal(natModeText({ Mode: 'variable', Delta: -1 }), '随目标变化(-1)')
+  assert.equal(natModeText({ Mode: 'variable', Pattern: 'irregular' }), '随目标变化(无规律)')
+  assert.equal(natModeText({ Mode: 'variable', Pattern: 'difference' }), '随目标变化(单次差值)')
+  assert.equal(natModeText({ Mode: 'variable', Pattern: 'alternating' }), '随目标变化(交替变化)')
+  assert.equal(natModeText({ Mode: 'variable', Pattern: 'incomplete' }), '随目标变化(不完整)')
+  assert.equal(natModeText({ Mode: 'unknown', Pattern: 'single' }), '未知(单目标)')
+  assert.equal(natModeText({ Mode: 'unknown', Pattern: 'unobserved' }), '未知(无响应)')
+  assert.equal(strategyLabels['peer-invalid'], '对端映射无效')
+})

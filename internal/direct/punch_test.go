@@ -1,6 +1,7 @@
 package direct
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/netip"
@@ -10,6 +11,7 @@ import (
 	"github.com/pion/ice/v4"
 	"github.com/pion/logging"
 	"github.com/pion/transport/v5/vnet"
+	"losute/internal/network/stunpool"
 	"losute/internal/traversal"
 	"losute/pkg/stun"
 )
@@ -178,4 +180,62 @@ func TestRandomMappingsPreserveRelayDuringRetries(t *testing.T) {
 		return len(view.ICE) > 0 && view.ICE[0].Generation > 1 && view.ViaID == b.id
 	})
 	checkDatagram(t, a, c, []byte("relay-after-next-generation"))
+}
+
+func TestPunchDiagnosticsAndPrivacy(t *testing.T) {
+	pub := netip.MustParseAddr("198.51.100.9")
+	for _, tc := range []struct {
+		name string
+		view stun.MappingView
+		o    traversal.Offer
+		want NATModeView
+	}{
+		{"unobserved", stun.MappingView{Mode: "unknown", Pattern: "unobserved"}, traversal.Offer{}, NATModeView{Mode: "unknown", Pattern: "unobserved"}},
+		{"single", stun.MappingView{Mode: "single", Pattern: "single"}, traversal.Offer{Mode: traversal.Unknown}, NATModeView{Mode: "unknown", Pattern: "single"}},
+		{"stable", stun.MappingView{Mode: "consistent", Pattern: "stable"}, traversal.Offer{Addr: pub, Port: 40000, Mode: traversal.Stable}, NATModeView{Mode: "stable"}},
+		{"partial-error-stable", stun.MappingView{Mode: "consistent", Pattern: "stable"}, traversal.Offer{}, NATModeView{Mode: "stable"}},
+		{"seq-delta", stun.MappingView{Mode: "variable-port", Pattern: "sequential", Delta: 2}, traversal.Offer{Addr: pub, Port: 40000, Mode: traversal.Variable, Delta: 2}, NATModeView{Mode: "variable", Delta: 2}},
+		{"irregular", stun.MappingView{Mode: "variable-port", Pattern: "irregular"}, traversal.Offer{Addr: pub, Port: 40000, Mode: traversal.Variable}, NATModeView{Mode: "variable", Pattern: "irregular"}},
+		{"difference-unconfirmed", stun.MappingView{Mode: "variable-port", Pattern: "difference", Delta: 3}, traversal.Offer{Addr: pub, Port: 40000, Mode: traversal.Variable}, NATModeView{Mode: "variable", Pattern: "difference"}},
+		{"multi-exit", stun.MappingView{Mode: "rainbow", Pattern: "multi-exit"}, traversal.Offer{Addr: pub, Port: 40000, Mode: traversal.MultiExit}, NATModeView{Mode: "multi-exit"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := localNATMode(tc.view, tc.o); got != tc.want {
+				t.Fatalf("localNATMode = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+
+	s := testSession(t, Options{Name: "diag", LoopbackOnly: true})
+	l := &path{local: offer{Generation: 1}, remote: offer{Generation: 1}, changed: make(notice, 1)}
+	p := &peer{ctx: t.Context(), paths: map[string]*path{"udp4": l}}
+	obs := stunpool.Observation{
+		Latest: netip.MustParseAddrPort("10.0.0.9:40000"), // private -> invalid for public punch
+		View:   stun.MappingView{Mode: "variable-port", Pattern: "irregular"},
+	}
+	localPunch, state := s.publishUDPObservation(p, l, 1, obs)
+	if state != "exhausted" || localPunch.Mode != traversal.Variable {
+		t.Fatalf("publishUDPObservation = (%+v, %q), want classified Variable mode on invalid endpoint", localPunch, state)
+	}
+	if got := localNATMode(obs.View, localPunch); got != (NATModeView{Mode: "variable", Pattern: "irregular"}) {
+		t.Fatalf("invalid local punch lost NAT mode: %+v", got)
+	}
+
+	emptyJSON, err := json.Marshal(ICEView{Network: "udp4", State: "connected"})
+	if err != nil || strings.Contains(string(emptyJSON), `"Punch"`) {
+		t.Fatalf("empty Punch should be omitted: %s (err=%v)", emptyJSON, err)
+	}
+	populated := ICEView{
+		Network: "udp4",
+		State:   "connected",
+		Punch: PunchView{
+			Local:    NATModeView{Mode: "variable", Delta: -2},
+			Remote:   offerNATMode(traversal.Offer{Addr: pub, Port: 41234, Mode: traversal.Stable}),
+			Strategy: traversal.UDPBirthdaySpray.String(),
+		},
+	}
+	raw, err := json.Marshal(populated)
+	if err != nil || strings.Contains(string(raw), "198.51.100.9") || strings.Contains(string(raw), "41234") || !strings.Contains(string(raw), `"birthday-spray"`) {
+		t.Fatalf("unexpected serialized ICEView: %s (err=%v)", raw, err)
+	}
 }

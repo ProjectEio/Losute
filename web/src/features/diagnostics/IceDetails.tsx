@@ -1,5 +1,5 @@
-import type { Peer } from '@/core/model/network'
-import { iceLabels, mappingLabels, natModeText, pathName, strategyLabels, types } from './format'
+import type { Peer, PunchStatus } from '@/core/model/network'
+import { iceLabels, natModeText, pathName, strategyLabels, types } from './format'
 
 type Status = Peer['ICE'][number]
 
@@ -10,29 +10,16 @@ function connectionState(peer: Peer, status: Status) {
   return iceLabels[status.State] || status.State
 }
 
-function punchSummary(x: Status) {
-  if (!x.LocalMode && !x.RemoteMode && !x.Strategy) return null
-  const modes =
-    x.LocalMode || x.RemoteMode ? `${natModeText(x.LocalMode)} ↔ ${natModeText(x.RemoteMode)}` : ''
-  const strat = x.Strategy ? strategyLabels[x.Strategy] || x.Strategy : ''
+function punchSummary(p?: PunchStatus) {
+  if (!p) return null
+  const modes = p.Local?.Mode || p.Remote?.Mode ? `${natModeText(p.Local)} ↔ ${natModeText(p.Remote)}` : ''
+  const strat = p.Strategy ? strategyLabels[p.Strategy] || p.Strategy : ''
+  const text = [modes, strat].filter(Boolean).join(' · ')
+  if (!text) return null
   return (
     <>
       <br />
-      {[modes, strat].filter(Boolean).join(' · ')}
-    </>
-  )
-}
-
-function tcpMappingNote(x: Status) {
-  if (!x.TCPMapping) return null
-  const label =
-    x.TCPMapping === 'variable-port'
-      ? '本机 TCP 公网端口随目标变化'
-      : '本机 TCP 映射 · ' + (mappingLabels[x.TCPMapping] || x.TCPMapping)
-  return (
-    <>
-      <br />
-      {label}
+      {text}
     </>
   )
 }
@@ -47,19 +34,11 @@ function transportDetails(x: Status) {
         {'　数据帧 发 / 收 '} {x.SentFrames} / {x.ReceivedFrames}
         {x.PathMTU && '　已验证路径 MTU ' + x.PathMTU + ' B'}
         {x.ShardBytes && '　单片载荷 ' + x.ShardBytes + ' B'}
-        {punchSummary(x)}
+        {punchSummary(x.Punch)}
       </>
     )
   }
-  const tcp = tcpMappingNote(x)
-  const punch = punchSummary(x)
-  if (!tcp && !punch) return null
-  return (
-    <>
-      {tcp}
-      {punch}
-    </>
-  )
+  return punchSummary(x.Punch)
 }
 
 export function IceDetails({ peer: p }: { peer: Peer }) {
