@@ -8,6 +8,8 @@ type binding struct {
 	id                      uint32
 	path                    string
 	last, spill, trialUntil time.Time
+	challenger              string
+	challenged              time.Time
 }
 
 type flowlet struct {
@@ -98,7 +100,7 @@ func affinityWindow(paths []Sample) time.Duration {
 	return MaxQueue + time.Duration((high-low)*float64(time.Millisecond)/2)
 }
 
-func (p *Plan) eligible(v Sample) bool {
+func (v Sample) available() bool {
 	return v.Up && !v.Late && !v.Stalled && !v.tailDrop && v.Queue < queueBudgetMS
 }
 
@@ -137,7 +139,7 @@ func (p *Plan) bound(f *flowlet, now time.Time, lifetime time.Duration) bool {
 	for i := range p.Paths {
 		v := &p.Paths[i]
 		if v.Name == f.path {
-			return p.eligible(*v) && (f.spill.IsZero() || now.Before(f.trialUntil) || now.Sub(f.spill) < v.ResponseBudget())
+			return v.available() && (f.spill.IsZero() || now.Before(f.trialUntil) || now.Sub(f.spill) < v.ResponseBudget())
 		}
 	}
 	return false
@@ -161,33 +163,23 @@ func (s *Pacer) StreamPlan(p Plan, now time.Time) Plan {
 }
 
 func (s *Pacer) streamWriter(p *Plan, now time.Time) int {
-	if len(p.Paths) == 1 || s.flows == nil {
+	if s.flows == nil {
 		return 0
 	}
 	f := s.flows.slot(p.Flow)
 	if f.id == p.Flow && now.Sub(f.last) < PathIdle {
 		for i, v := range p.Paths {
-			if v.Name != f.path {
-				continue
-			}
-			// Stay pinned while healthy, but escape if the writer degrades into
-			// tail-drop / over-budget queueing, or if a TCP-over-TCP binding
-			// develops jitter/queueing while a cleaner UDP path is available.
-			if !p.eligible(v) {
-				break
-			}
-			if isTCP(v.Name) && (v.Queue >= 12 || v.Jitter > 20 || v.Loss >= .01) {
-				for _, alt := range p.Paths {
-					if !isTCP(alt.Name) && p.eligible(alt) && alt.Queue < 6 &&
-						alt.RTT+2*alt.Jitter < v.RTT+2*v.Jitter {
-						goto reassign
-					}
+			if v.Name == f.path && v.available() {
+				if f.switchStream(v, p.Paths[0], now) {
+					return 0
 				}
+				return i
 			}
-			return i
 		}
 	}
-reassign:
+	if len(p.Paths) == 1 {
+		return 0
+	}
 	name := s.assignFlow(p, now, PathIdle)
 	for i, v := range p.Paths {
 		if v.Name == name {
@@ -195,6 +187,29 @@ reassign:
 		}
 	}
 	return 0
+}
+
+// Changing writers reorders the inner TCP window. Confirm a material gain
+// over two reports and one response before moving a working UDP stream.
+// A blocked TCP carrier can escape head-of-line blocking immediately.
+func (f *binding) switchStream(old, best Sample, now time.Time) bool {
+	if old.Name == best.Name || !best.available() || !old.needsHandoff(best) {
+		f.challenger = ""
+		return false
+	}
+	if isTCP(old.Name) && !isTCP(best.Name) && best.ResponseBudget() < old.ResponseBudget() {
+		return true
+	}
+	faster := best.RTT+best.Jitter+best.Queue < old.RTT-old.Jitter+old.Queue
+	cleaner := best.Loss < old.Loss && best.Burst <= old.Burst && best.ResponseBudget() <= old.ResponseBudget()+MaxQueue
+	if !faster && !cleaner {
+		f.challenger = ""
+		return false
+	}
+	if f.challenger != best.Name || now.Before(f.challenged) {
+		f.challenger, f.challenged = best.Name, now
+	}
+	return now.Sub(f.challenged) >= confirmationTime(old, best)
 }
 
 func (s *Pacer) stickyPath(p *Plan, now time.Time) string {
@@ -211,7 +226,7 @@ func (s *Pacer) stickyPathFor(p *Plan, now time.Time, mice bool) string {
 		best := ""
 		bestScore := 1e18
 		for _, v := range p.Paths {
-			if isTCP(v.Name) || !p.eligible(v) {
+			if isTCP(v.Name) || !v.available() {
 				continue
 			}
 			score := v.RTT + 2*v.Jitter + v.Queue
@@ -259,7 +274,7 @@ func (s *Pacer) assignFlow(p *Plan, now time.Time, lifetime time.Duration) strin
 	var share float64
 	primary := p.Paths[0]
 	for i, v := range p.Paths {
-		if !p.eligible(v) {
+		if !v.available() {
 			continue
 		}
 		rate := v.rate()

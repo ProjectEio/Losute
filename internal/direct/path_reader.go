@@ -58,7 +58,7 @@ func (l *livePath) receiveFrames(pkt *rxFrame, incoming <-chan *rxFrame, out <-c
 		if err != nil {
 			return err
 		}
-		if n == pathBatch || kind != wire.Data || len(incoming) == 0 || len(out) > 0 {
+		if n == pathBatch || kind != wire.Data && kind != wire.StreamData || len(incoming) == 0 || len(out) > 0 {
 			return nil
 		}
 		pkt = <-incoming
@@ -72,7 +72,7 @@ func (l *livePath) receiveReady(data []byte, incoming <-chan []byte, out <-chan 
 		if err := l.handle(data); err != nil {
 			return err
 		}
-		if n == pathBatch || data[0] != wire.Data || len(incoming) == 0 || len(out) > 0 {
+		if n == pathBatch || data[0] != wire.Data && data[0] != wire.StreamData || len(incoming) == 0 || len(out) > 0 {
 			return nil
 		}
 		data = <-incoming
@@ -130,7 +130,7 @@ func (l *livePath) handleFrame(data []byte, owned *rxFrame) error {
 		return l.answerGap(data, time.Now())
 	case wire.StreamRepair:
 		l.receiveRepair(data, &owned)
-	case wire.Data:
+	case wire.Data, wire.StreamData:
 		if len(data) <= wire.DataHeader {
 			return nil
 		}
@@ -140,7 +140,7 @@ func (l *livePath) handleFrame(data []byte, owned *rxFrame) error {
 		l.received++
 		now := time.Now()
 		l.receiver.Observe(seq, sent, len(frame)+route.Overhead, now)
-		if held, err := l.orderStream(seq, &owned, now); held || err != nil {
+		if held, err := l.orderStream(seq, &owned); held || err != nil {
 			return err
 		}
 		s.receiveOwned(p, frame, &owned)

@@ -17,6 +17,7 @@ const (
 	ControlShard  byte = 11
 	StreamGap     byte = 12
 	StreamRepair  byte = 13
+	StreamData    byte = 14        // Data layout, with a short-lived repair history on the sender
 	MTUHeader          = 1 + 2 + 8 // kind, plaintext length and random token
 	PathProofSize      = 1 + 16
 	DataHeader         = 1 + 8 + 8 // kind, packet sequence and send time

@@ -70,7 +70,7 @@ func (s *Selector) hold(live []Sample, now time.Time) bool {
 			}
 			// Allow at least two ordinary reports and a full response
 			// window on the slower path before acting on a marginal gain.
-			confirm := max(2*ReportInterval, old.ResponseBudget(), best.ResponseBudget())
+			confirm := confirmationTime(old, best)
 			if now.Sub(s.since) >= confirm {
 				return false
 			}
@@ -85,6 +85,10 @@ func (s *Selector) hold(live []Sample, now time.Time) bool {
 		return true
 	}
 	return false
+}
+
+func confirmationTime(old, best Sample) time.Duration {
+	return max(2*ReportInterval, old.ResponseBudget(), best.ResponseBudget())
 }
 
 func (v Sample) needsHandoff(best Sample) bool {

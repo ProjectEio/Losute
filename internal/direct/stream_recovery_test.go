@@ -1,0 +1,179 @@
+package direct
+
+import (
+	"bytes"
+	"encoding/binary"
+	"io"
+	"testing"
+	"time"
+
+	"losute/internal/direct/wire"
+	"losute/internal/vnet"
+	"losute/pkg/route"
+)
+
+type streamWire struct {
+	io.ReadCloser
+	frames [][]byte
+}
+
+func (w *streamWire) Write(data []byte) (int, error) {
+	w.frames = append(w.frames, bytes.Clone(data))
+	return len(data), nil
+}
+
+func recoveryPair(t *testing.T) (*livePath, *livePath) {
+	t.Helper()
+	invite, err := newInvitation(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	makePath := func() *livePath {
+		p := &peer{pair: invite.aead, slot: 1, PeerView: PeerView{ID: "peer"}}
+		s := &Session{peers: map[string]*peer{p.ID: p}}
+		s.lan.bySlot[p.slot] = p
+		s.lan.device = &roomDevice{inject: make(chan injection, writerSlots)}
+		l := &livePath{peer: p, room: s, network: "udp4", conn: new(streamWire)}
+		t.Cleanup(l.order.close)
+		return l
+	}
+	return makePath(), makePath()
+}
+
+func sendStreamFrame(t *testing.T, l *livePath, start uint32, port uint16, age time.Duration) {
+	t.Helper()
+	var pace route.Pacer
+	now := time.Now()
+	b := make([]byte, 1+1+20+100)
+	b[0], b[1], b[14], b[15] = appSegment, 6, 5<<4, 0x10
+	binary.BigEndian.PutUint16(b[2:], port)
+	binary.BigEndian.PutUint16(b[4:], 443)
+	binary.BigEndian.PutUint32(b[6:], start)
+	plan := route.Plan{Primary: l.network, Flow: 1, K: 1, Paths: []route.Sample{{Name: l.network, Up: true}}}
+	packets, err := pace.Schedule(pace.StreamPlan(plan, now), now, l.serial+1, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.transmit(packets[0], now.Add(age)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func transferStream(t *testing.T, src, dst *livePath, index int) {
+	t.Helper()
+	f := rxFrames.Get().(*rxFrame)
+	data, err := dst.peer.pair.Open(f.buf[:0], nil, src.conn.(*streamWire).frames[index], dst.rx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.n = len(data)
+	if err := dst.handleFrame(data, f); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func expectStream(t *testing.T, l *livePath, starts ...uint32) {
+	t.Helper()
+	q := l.room.lan.device.inject
+	if len(q) != len(starts) || l.room.lan.view.AdapterDrops != 0 {
+		t.Fatalf("delivered %d frames, expected %d, drops %d", len(q), len(starts), l.room.lan.view.AdapterDrops)
+	}
+	for _, want := range starts {
+		in := <-q
+		start, size := vnet.Segment(in.packet.Data).TCPPayload()
+		in.packet.Release()
+		releaseRxFrame(in.raw)
+		if start != want || size != 100 {
+			t.Fatalf("got start %d size %d, want %d size 100", start, size, want)
+		}
+	}
+}
+
+func TestStreamRepairOrder(t *testing.T) {
+	a, b := recoveryPair(t)
+	for i := range 6 {
+		sendStreamFrame(t, a, uint32(i*100), 80, 0)
+	}
+	for _, i := range []int{0, 3, 5, 3} {
+		transferStream(t, a, b, i)
+	}
+	expectStream(t, b, 0)
+	if len(b.conn.(*streamWire).frames) != 2 {
+		t.Fatal("expected one request per gap")
+	}
+	for _, i := range []int{0, 1, 0} {
+		transferStream(t, b, a, i)
+	}
+	if len(a.conn.(*streamWire).frames) != 9 {
+		t.Fatal("duplicate request amplified a repair")
+	}
+	// The second gap resolves before the first. The missing original
+	// then beats its own repair, which must not cause a second delivery.
+	for _, i := range []int{8, 7, 1, 6, 2, 4} {
+		transferStream(t, a, b, i)
+	}
+	expectStream(t, b, 100, 200, 300, 400, 500)
+	if b.order.next != 0 || b.order.timeout != nil {
+		t.Fatal("resolved gap kept its deadline")
+	}
+}
+
+func TestStreamGapBounds(t *testing.T) {
+	a, b := recoveryPair(t)
+	for i, port := range []uint16{80, 80, 80, 443, 443, 443} {
+		sendStreamFrame(t, a, uint32(i*100), port, 0)
+	}
+	for _, i := range []int{0, 2, 3} {
+		transferStream(t, a, b, i)
+	}
+	expectStream(t, b, 0, 200, 300)
+	transferStream(t, a, b, 5)
+	expectStream(t, b)
+	select {
+	case <-b.order.timeout:
+		b.drainGap(true)
+	case <-time.After(time.Second):
+		t.Fatal("unanswered gap held the stream indefinitely")
+	}
+	expectStream(t, b, 500)
+	transferStream(t, b, a, 1)
+	transferStream(t, a, b, 6)
+	expectStream(t, b)
+}
+
+func TestStreamRepairBudget(t *testing.T) {
+	a, _ := recoveryPair(t)
+	for i := range 4 {
+		sendStreamFrame(t, a, uint32(i*100), 80, 0)
+	}
+	now := time.Now()
+	req := binary.BigEndian.AppendUint64([]byte{wire.StreamGap}, 1)
+	for _, n := range []byte{0, 4, pathBatch + 1} {
+		if err := a.answerGap(append(req, n), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.answerGap(append(req, 1), now.Add(interval)); err != nil {
+		t.Fatal(err)
+	}
+	a.history.credit = 0
+	if err := a.answerGap(append(req, 1), now); err != nil {
+		t.Fatal(err)
+	}
+	if len(a.conn.(*streamWire).frames) != 4 {
+		t.Fatal("invalid, expired or unbudgeted repair sent")
+	}
+}
+
+func TestStreamWriterExpiry(t *testing.T) {
+	a, _ := recoveryPair(t)
+	sendStreamFrame(t, a, 0, 80, route.MaxQueue+interval)
+	sendStreamFrame(t, a, 100, 80, route.MaxQueue+interval+1)
+	now := time.Now()
+	if err := a.transmit(route.Packet{Deadline: now.Add(-1)}, now); err != nil {
+		t.Fatal(err)
+	}
+	if a.serial != 1 || a.peer.Dropped != 2 {
+		t.Fatal("unexpected writer expiry", a.serial, a.peer.Dropped)
+	}
+}

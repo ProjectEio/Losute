@@ -33,7 +33,7 @@ func (s *Pacer) ExpandChannels(p Plan, network string, width int, now time.Time)
 		if name != network {
 			continue
 		}
-		if index < 1 || index > width || !p.eligible(v) || v.unconfirmed || p.shared(i) {
+		if index < 1 || index > width || !v.available() || v.unconfirmed || p.shared(i) {
 			return false
 		}
 		// Correlation takes several reports. Do not add another sender

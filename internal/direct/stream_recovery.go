@@ -22,19 +22,21 @@ type sentStreamFrame struct {
 type streamHistory struct {
 	ring    [historySlots]sentStreamFrame
 	expires time.Time
+	credit  int
 }
 
-func (l *livePath) rememberStream(pkt route.Packet, now time.Time) {
-	if !pkt.Repairable || !l.datagram() {
-		return
-	}
+// At most one batch can be repaired immediately. Refill from actual
+// stream bytes in the same proportion as our writer headroom.
+const repairCredit = writerMargin * (route.MaxPayload + route.FrameOverhead)
+
+func (l *livePath) rememberStream(frame []byte, now time.Time) {
 	if l.history == nil {
-		l.history = new(streamHistory)
+		l.history = &streamHistory{credit: repairCredit}
 	}
 	h := l.history
-	seq := l.serial + 1
+	h.credit = min(repairCredit, h.credit+(len(frame)+route.Overhead)*writerMargin/writerSlots)
 	h.expires = now.Add(interval)
-	h.ring[seq%historySlots] = sentStreamFrame{seq, h.expires, pkt.Frame}
+	h.ring[l.serial%historySlots] = sentStreamFrame{l.serial, h.expires, frame}
 }
 
 func (l *livePath) datagram() bool {
@@ -53,15 +55,21 @@ func (l *livePath) answerGap(data []byte, now time.Time) error {
 	if first == 0 || first >= l.serial || n == 0 || n > pathBatch || n > l.serial-first {
 		return nil
 	}
+	next := &h.ring[(first+n)%historySlots]
+	if next.serial != first+n || !now.Before(next.until) {
+		return nil
+	}
+	ports := readSpan(next.frame).ports
 	for i := range n {
 		seq := first + i
 		e := &h.ring[seq%historySlots]
-		if e.serial != seq || !now.Before(e.until) {
+		if e.serial != seq || !now.Before(e.until) || readSpan(e.frame).ports != ports {
 			continue
 		}
 		frame := e.frame
 		*e = sentStreamFrame{}
-		if l.mtu.Enabled() && len(frame) > l.mtu.Limit()+route.ShardHeader {
+		cost := len(frame) + route.Overhead
+		if h.credit < cost || (l.mtu.Enabled() && len(frame) > l.mtu.Limit()+route.ShardHeader) {
 			continue
 		}
 		l.packet = binary.BigEndian.AppendUint64(append(l.packet[:0], wire.StreamRepair), seq)
@@ -72,6 +80,7 @@ func (l *livePath) answerGap(data []byte, now time.Time) error {
 			}
 			return err
 		}
+		h.credit -= cost
 		l.controller.Sent(now, len(frame))
 	}
 	return nil
@@ -100,18 +109,21 @@ type streamOrder struct {
 	high    uint64
 	last    streamSpan
 	next    uint64
-	pending *[historySlots]*rxFrame
+	pending *[writerSlots]*rxFrame
 	timer   *time.Timer
 	timeout <-chan time.Time
 }
 
-func (l *livePath) orderStream(seq uint64, owned **rxFrame, now time.Time) (bool, error) {
+func (l *livePath) orderStream(seq uint64, owned **rxFrame) (bool, error) {
 	if !l.datagram() || *owned == nil || seq == 0 {
 		return false, nil
 	}
 	o := &l.order
 	f := *owned
-	span := readSpan(f.buf[wire.DataHeader:f.n])
+	var span streamSpan
+	if f.buf[0] == wire.StreamData {
+		span = readSpan(f.buf[wire.DataHeader:f.n])
+	}
 	if seq <= o.high {
 		if o.next != 0 && seq >= o.next && span.ports == o.last.ports {
 			l.fillGap(seq, owned)
@@ -123,7 +135,7 @@ func (l *livePath) orderStream(seq uint64, owned **rxFrame, now time.Time) (bool
 	gap := seq - prev - 1
 	same := span.ports != 0 && span.ports == o.last.ports
 	request := same && gap > 0 && gap <= pathBatch && int32(span.start-o.last.end) > 0
-	if o.next != 0 && (!same || seq-o.next >= historySlots || (gap != 0 && !request)) {
+	if o.next != 0 && (!same || seq-o.next >= writerSlots || (gap != 0 && !request)) {
 		l.drainGap(true)
 	}
 	o.high, o.last = seq, span
@@ -131,9 +143,9 @@ func (l *livePath) orderStream(seq uint64, owned **rxFrame, now time.Time) (bool
 		if o.next == 0 {
 			o.next = prev + 1
 			if o.pending == nil {
-				o.pending = new([historySlots]*rxFrame)
+				o.pending = new([writerSlots]*rxFrame)
 			}
-			wait := min(interval, max(route.MaxQueue, l.beats.Sample.ResponseBudget()))
+			wait := min(interval, route.MaxQueue+l.beats.Sample.ResponseBudget())
 			if o.timer == nil {
 				o.timer = time.NewTimer(wait)
 			} else {
@@ -170,7 +182,7 @@ func (l *livePath) receiveRepair(data []byte, owned **rxFrame) {
 
 func (l *livePath) fillGap(seq uint64, owned **rxFrame) {
 	o := &l.order
-	ptr := &o.pending[seq%historySlots]
+	ptr := &o.pending[seq%writerSlots]
 	if *ptr != nil {
 		return
 	}
@@ -186,7 +198,7 @@ func (l *livePath) drainGap(force bool) {
 		return
 	}
 	for {
-		i := o.next % historySlots
+		i := o.next % writerSlots
 		pkt := o.pending[i]
 		if pkt == nil && !force {
 			return

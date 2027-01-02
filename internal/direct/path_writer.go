@@ -56,10 +56,13 @@ func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
 		l.moveLarge(pkt, now)
 		return nil
 	}
-	l.packet = binary.BigEndian.AppendUint64(append(l.packet[:0], wire.Data), l.serial+1)
+	kind := wire.Data
+	if pkt.Repairable && l.datagram() && readSpan(pkt.Frame).ports != 0 {
+		kind = wire.StreamData
+	}
+	l.packet = binary.BigEndian.AppendUint64(append(l.packet[:0], kind), l.serial+1)
 	l.packet = binary.BigEndian.AppendUint64(l.packet, uint64(now.UnixMicro()))
 	l.packet = append(l.packet, pkt.Frame...)
-	l.rememberStream(pkt, now)
 	if err := l.write(l.packet); err != nil {
 		if errors.Is(err, errDatagramSize) {
 			l.reduceMTU(len(l.packet), now)
@@ -70,6 +73,9 @@ func (l *livePath) transmit(pkt route.Packet, now time.Time) error {
 	}
 	l.serial++
 	written := time.Now()
+	if kind == wire.StreamData {
+		l.rememberStream(pkt.Frame, written)
+	}
 	l.controller.Sent(written, len(pkt.Frame))
 	l.beats.Written(written)
 	return nil
