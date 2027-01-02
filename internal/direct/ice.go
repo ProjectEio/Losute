@@ -148,7 +148,7 @@ func (l *livePath) run(out <-chan route.Packet) {
 		case <-sendAt:
 			readOut, sendAt = out, nil
 		case <-l.order.timeout:
-			l.drainGap(true)
+			l.drainGap(false)
 			continue
 		case <-tick.C:
 			if l.heartbeat(tick) != nil || l.expired(time.Now()) {

@@ -13,7 +13,9 @@ import (
 // One writer owns this history for one authenticated UDP path generation.
 // Keep only the immutable route frame, never the reusable ciphertext.
 const (
-	historySlots = 2 * writerSlots
+	// Retain two writer bursts across a round trip, including one
+	// slow-start doubling. Bound storage even if feedback stops.
+	historySlots = 4 * writerSlots
 	// Allow one report each way. A gap cannot outlive the sender's history.
 	recoveryHorizon = 2 * interval
 )
@@ -107,8 +109,8 @@ func readSpan(frame []byte) streamSpan {
 	return streamSpan{binary.BigEndian.Uint32(seg[1:]), start, start + uint32(length)}
 }
 
-// Only a gap allocates a holding window. Its first deadline never slides.
-// A nil slot without a request was already delivered on another flow.
+// Only a gap allocates a holding window. Every hole has a fixed deadline.
+// An empty slot with no deadline already passed on another flow.
 type streamOrder struct {
 	high         uint64
 	last, recent streamSpan
@@ -119,16 +121,26 @@ type streamOrder struct {
 }
 
 type streamSlot struct {
-	frame   *rxFrame
-	missing bool
+	frame *rxFrame
+	until time.Time
 }
 
-func (o *streamOrder) start(first uint64, budget time.Duration) {
-	o.next = first
-	if o.pending == nil {
-		o.pending = new([historySlots]streamSlot)
-	}
+func (o *streamOrder) request(first, n uint64, budget time.Duration) {
 	wait := min(recoveryHorizon, route.MaxQueue+budget)
+	until := time.Now().Add(wait)
+	if o.next == 0 {
+		o.next = first
+		if o.pending == nil {
+			o.pending = new([historySlots]streamSlot)
+		}
+		o.arm(wait)
+	}
+	for i := range n {
+		o.pending[(first+i)%historySlots].until = until
+	}
+}
+
+func (o *streamOrder) arm(wait time.Duration) {
 	if o.timer == nil {
 		o.timer = time.NewTimer(wait)
 	} else {
@@ -171,12 +183,7 @@ func (l *livePath) orderStream(seq uint64, owned **rxFrame) (bool, error) {
 	}
 	o.high, o.last = seq, span
 	if request {
-		if o.next == 0 {
-			o.start(prev+1, l.beats.Sample.ResponseBudget())
-		}
-		for i := range gap {
-			o.pending[(prev+1+i)%historySlots].missing = true
-		}
+		o.request(prev+1, gap, l.beats.Sample.ResponseBudget())
 		var msg [wire.GapSize]byte
 		msg[0] = wire.StreamGap
 		binary.BigEndian.PutUint64(msg[1:], prev+1)
@@ -198,7 +205,7 @@ func (l *livePath) receiveRepair(data []byte, owned **rxFrame) {
 		return
 	}
 	seq := binary.BigEndian.Uint64(data[1:])
-	if seq < o.next || seq > o.high || !o.pending[seq%historySlots].missing || readSpan(data[wire.RepairHeader:]).ports != o.last.ports {
+	if seq < o.next || seq > o.high || o.pending[seq%historySlots].until.IsZero() || readSpan(data[wire.RepairHeader:]).ports != o.last.ports {
 		return
 	}
 	l.fillGap(seq, owned)
@@ -224,8 +231,11 @@ func (l *livePath) drainGap(force bool) {
 	for {
 		slot := &o.pending[o.next%historySlots]
 		pkt := slot.frame
-		if pkt == nil && slot.missing && !force {
-			return
+		if pkt == nil && !force && !slot.until.IsZero() {
+			if remaining := time.Until(slot.until); remaining > 0 {
+				o.arm(remaining)
+				return
+			}
 		}
 		*slot = streamSlot{}
 		if pkt != nil {

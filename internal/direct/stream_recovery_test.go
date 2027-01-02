@@ -133,7 +133,7 @@ func TestStreamGapBounds(t *testing.T) {
 	expectStream(t, b)
 	select {
 	case <-b.order.timeout:
-		b.drainGap(true)
+		b.drainGap(false)
 	case <-time.After(time.Second):
 		t.Fatal("unanswered gap held the stream indefinitely")
 	}
