@@ -57,8 +57,6 @@ type path struct {
 	probeNet      *probeNet
 	stopSetup     context.CancelFunc
 	plan          *network.Plan
-	tcpObserved   time.Time
-	tcpMapping    string
 	endpoint      string
 	local, remote offer
 	changed       notice

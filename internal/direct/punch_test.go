@@ -116,11 +116,14 @@ func TestBirthdayPunchSymmetricVsPortRestrictedVNet(t *testing.T) {
 		}
 	})
 
-	t.Run("single-stun-fallback", func(t *testing.T) {
-		// Single STUN server cannot pre-classify Cone vs Symmetric; two-half-round
-		// fallback still succeeds directly on generation 1.
+	t.Run("single-stun", func(t *testing.T) {
 		a, b, _ := connectUDP(t, virtualRoom(t, nil, sym, port))
-		t.Logf("A ICE=%+v B ICE=%+v", a.remote(b).ICE[0], b.remote(a).ICE[0])
+		left, right := a.remote(b).ICE[0], b.remote(a).ICE[0]
+		t.Logf("A ICE=%+v B ICE=%+v", left, right)
+		if left.LocalMode != "single" || right.LocalMode != "single" ||
+			left.Strategy != traversal.Spray || right.Strategy != traversal.Scan {
+			t.Fatalf("wrong phase after single observations: %v and %v", left.Strategy, right.Strategy)
+		}
 	})
 }
 
@@ -170,9 +173,10 @@ func TestRandomMappingsPreserveRelayDuringRetries(t *testing.T) {
 	waitFor(t, func() bool {
 		ac, ca := a.remote(c), c.remote(a)
 		return len(ac.ICE) != 0 && len(ca.ICE) != 0 &&
-			ac.ICE[0].State == "paired-retry" && ca.ICE[0].State == "paired-retry"
+			ac.ICE[0].State == "punching" && ca.ICE[0].State == "punching" &&
+			ac.ICE[0].Strategy == traversal.Endpoint && ca.ICE[0].Strategy == traversal.Endpoint
 	})
-	checkDatagram(t, c, a, []byte("relay-during-paired-retry"))
+	checkDatagram(t, c, a, []byte("relay-during-endpoint-check"))
 	waitFor(t, func() bool {
 		view := a.remote(c)
 		return len(view.ICE) > 0 && view.ICE[0].Generation > 1 && view.ViaID == b.id

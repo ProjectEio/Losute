@@ -89,7 +89,7 @@ func TestDynamicRainbowICE(t *testing.T) {
 			t.Fatal(err)
 		}
 		return startWithOptions(t, code, Options{Name: fmt.Sprint(id), iceNet: &changingNet{Net: v, world: w, id: id, nat: typ},
-			Networks: []ice.NetworkType{ice.NetworkTypeUDP4}, STUN: urls, STUNInterfaces: true})
+			Networks: []ice.NetworkType{ice.NetworkTypeUDP4}, STUN: urls})
 	}
 	a := add(1, netsim.NATRainbow)
 	code = a.Status().Code

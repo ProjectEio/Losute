@@ -40,7 +40,6 @@ type Options struct {
 	Name            string
 	Networks        []ice.NetworkType
 	NetworkSource   inventory.Source
-	STUNInterfaces  bool
 	LoopbackOnly    bool
 }
 

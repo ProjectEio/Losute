@@ -161,7 +161,7 @@ test('Direct drafts stay with the member even when names match or a member leave
   assert.equal(await draft.inputValue(), '')
 })
 
-test('TCP mapping diagnostics stay distinct from the active UDP route on a narrow screen', async (t) => {
+test('ICE diagnostics show only the current attempt on a narrow screen', async (t) => {
   const room = network()
   const peer = room.Peers[0]
   peer.Paths = [{ Name: 'udp4', Up: true, RTT: 45, Rate: 1000, Loss: 0, Delivery: 500, Queue: 0, Jitter: 2 }]
@@ -170,7 +170,10 @@ test('TCP mapping diagnostics stay distinct from the active UDP route on a narro
     {
       Network: 'tcp4',
       State: 'tcp-refused',
-      TCPMapping: 'variable-port',
+      LocalMode: 'variable',
+      LocalDelta: 2,
+      RemoteMode: 'stable',
+      Strategy: 'spray',
       Generation: 1,
       Local: 2,
       Remote: 2,
@@ -182,13 +185,40 @@ test('TCP mapping diagnostics stay distinct from the active UDP route on a narro
   await page.locator('.mMember').first().tap()
   await page.getByText('ICE 连接详情', { exact: true }).tap()
   await page.getByText('TCP 连接被拒绝', { exact: true }).waitFor()
-  await page.getByText('本机 TCP 公网端口随目标变化').waitFor()
+  const ice = page.locator('.mDetail .ice').filter({ hasText: 'ICE 连接详情' })
+  await ice.getByText(/本机 端口随目标变化（\+2） · 对端 映射一致 · 生日喷洒/).waitFor()
   assert.ok(await page.locator('.mDetail').evaluate((el) => el.scrollWidth <= el.clientWidth))
-  Object.assign(peer.ICE[1], { State: 'connected', LocalType: 'so', RemoteType: 'so', SetupMS: 650 })
+  peer.ICE[1] = {
+    Network: 'tcp4',
+    State: 'tcp-no-map',
+    Generation: 2,
+    PunchError: 'stun-error',
+    Local: 1,
+    Remote: 1,
+    Complete: true,
+  }
+  await refresh()
+  await ice.getByText(/STUN 观测失败/).waitFor()
+  assert.doesNotMatch(await ice.innerText(), /随目标变化|映射一致|生日喷洒/)
+  peer.ICE[1] = {
+    Network: 'tcp4',
+    State: 'connected',
+    Generation: 3,
+    LocalType: 'so',
+    RemoteType: 'so',
+    LocalMode: 'stable',
+    RemoteMode: 'stable',
+    Strategy: 'endpoint',
+    SetupMS: 650,
+    Local: 2,
+    Remote: 2,
+    Complete: true,
+  }
   peer.Paths.push({ ...peer.Paths[0], Name: 'tcp4' })
   await refresh()
   await page.getByText(/TCP 同时打开 → TCP 同时打开/).waitFor()
-  assert.equal(await page.getByText('本机 TCP 公网端口随目标变化').count(), 0)
+  await ice.getByText(/本机 映射一致 · 对端 映射一致 · 端点直连/).waitFor()
+  assert.doesNotMatch(await ice.innerText(), /STUN 观测失败/)
 })
 
 test('History position and unread count survive navigation and identical timestamps', async (t) => {

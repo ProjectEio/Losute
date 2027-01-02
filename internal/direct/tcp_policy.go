@@ -2,19 +2,17 @@ package direct
 
 import (
 	"net/netip"
-	"time"
 
 	"losute/internal/traversal"
 )
 
 const (
-	tcpObservationTTL = 2 * time.Minute
-	tcpScanTargets    = 768
-	tcpHalfTargets    = 384
-	tcpSpraySockets   = 192
-	tcpHalfSpray      = 128
-	tcpSeqDiagA       = 85
-	tcpSeqDiagB       = 140
+	tcpScanTargets  = 768
+	tcpHalfTargets  = 384
+	tcpSpraySockets = 192
+	tcpHalfSpray    = 128
+	tcpSeqDiagA     = 85
+	tcpSeqDiagB     = 140
 )
 
 func buildTCPSeqTargets(remote traversal.Offer, ascending bool) []netip.AddrPort {

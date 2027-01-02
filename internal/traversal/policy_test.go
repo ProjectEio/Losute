@@ -2,44 +2,53 @@ package traversal
 
 import (
 	"net/netip"
+	"slices"
 	"testing"
 
 	"losute/pkg/stun"
 )
 
-func TestUDPStrategy(t *testing.T) {
-	epA := netip.MustParseAddr("198.51.100.1")
-	epB := netip.MustParseAddr("198.51.100.2")
-	cone := Offer{Addr: epA, Port: 40000, Mode: Stable}
-	symRand := Offer{Addr: epB, Port: 40000, Mode: Variable, Delta: 0}
-	symSeq := Offer{Addr: epB, Port: 40000, Mode: Variable, Delta: 1}
-	rainbow := Offer{Addr: epB, Port: 40000, Mode: MultiExit}
-	unknown := Offer{Addr: epB, Port: 40000, Mode: Unknown}
-
-	if ChooseUDP(cone, symRand, true) != UDPBirthdayScan {
-		t.Fatal("cone vs sym should scan")
+func TestPlan(t *testing.T) {
+	ep := netip.MustParseAddr("198.51.100.1")
+	modes := []Offer{
+		{Addr: ep, Port: 40000, Mode: Unknown},
+		{Addr: ep, Port: 40001, Mode: Stable},
+		{Addr: ep, Port: 40002, Mode: Variable},
+		{Addr: ep, Port: 40003, Mode: Variable, Delta: -2},
+		{Addr: ep, Port: 40004, Mode: MultiExit},
 	}
-	if ChooseUDP(symRand, cone, true) != UDPBirthdaySpray {
-		t.Fatal("sym vs cone should spray")
+	// Rows are the smaller member's observation. Columns are the peer's.
+	want := [][]Strategy{
+		{Endpoint, Spray, Scan, Scan, Endpoint},
+		{Scan, Endpoint, Scan, Scan, Endpoint},
+		{Spray, Spray, Endpoint, Endpoint, Endpoint},
+		{Spray, Spray, Endpoint, SeqAsc, Endpoint},
+		{Endpoint, Endpoint, Endpoint, Endpoint, Endpoint},
 	}
-	if ChooseUDP(cone, cone, true) != UDPEndpoint {
-		t.Fatal("stable endpoints should use the original binding")
+	opposite := map[Strategy]Strategy{Endpoint: Endpoint, Scan: Spray, Spray: Scan, SeqAsc: SeqDesc, SeqDesc: SeqAsc}
+	for i, a := range modes {
+		for j, b := range modes {
+			left, right := Plan(a, b, true), Plan(b, a, false)
+			expected := []Strategy{want[i][j]}
+			if a.Mode == Unknown && b.Mode == Unknown {
+				expected = []Strategy{Endpoint, Scan, Spray}
+			}
+			if !slices.Equal(left, expected) || len(right) != len(left) {
+				t.Fatalf("pair %d/%d: got %v and %v, want %v on left", i, j, left, right, expected)
+			}
+			for k, phase := range left {
+				if right[k] != opposite[phase] {
+					t.Fatalf("pair %d/%d: mismatched roles %v and %v", i, j, left, right)
+				}
+			}
+		}
 	}
-	if ChooseUDP(rainbow, cone, true) != UDPEndpoint || ChooseUDP(cone, rainbow, true) != UDPEndpoint {
-		t.Fatal("multi-exit peers should try their exchanged endpoints")
-	}
-	if ChooseUDP(symRand, symRand, true) != UDPEndpoint || ChooseUDP(symSeq, symRand, true) != UDPEndpoint {
-		t.Fatal("irregular peers should still attempt a paired rendezvous")
-	}
-	if ChooseUDP(symSeq, symSeq, true) != UDPSeqDiagAsc || ChooseUDP(symSeq, symSeq, false) != UDPSeqDiagDesc {
-		t.Fatal("seq sym vs seq sym should use opposite diagonals")
-	}
-	if ChooseUDP(unknown, unknown, true) != UDPFallbackBoth {
-		t.Fatal("unknown vs unknown should use two-half-round fallback")
+	if Plan(Offer{}, modes[0], true) != nil || Plan(modes[1], Offer{}, false) != nil {
+		t.Fatal("invalid observation selected a strategy")
 	}
 }
 
-func TestTCPPunchStrategyAndClassification(t *testing.T) {
+func TestPunchClassification(t *testing.T) {
 	primary := netip.MustParseAddrPort("192.0.2.1:40000")
 	servers := []netip.AddrPort{netip.MustParseAddrPort("198.51.100.1:3478"), netip.MustParseAddrPort("198.51.100.2:3478")}
 	for _, tc := range []struct {
@@ -68,44 +77,6 @@ func TestTCPPunchStrategyAndClassification(t *testing.T) {
 		}
 	}
 
-	a := netip.MustParseAddr("1.1.1.1")
-	b := netip.MustParseAddr("1.0.0.1")
-	cone := Offer{Addr: a, Port: 40000, Mode: Stable}
-	coneB := Offer{Addr: b, Port: 40000, Mode: Stable}
-	symRand := Offer{Addr: b, Port: 40000, Mode: Variable}
-	symSeqA := Offer{Addr: a, Port: 40000, Mode: Variable, Delta: 1}
-	symSeqB := Offer{Addr: b, Port: 40000, Mode: Variable, Delta: 1}
-	unk := Offer{Addr: b, Port: 40000, Mode: Unknown}
-	rainbow := Offer{Addr: b, Port: 40000, Mode: MultiExit}
-
-	if ChooseTCP(cone, coneB, true) != TCPDirect {
-		t.Fatal("cone vs cone must use direct")
-	}
-	if ChooseTCP(cone, symRand, true) != TCPScan {
-		t.Fatal("cone vs sym must scan")
-	}
-	if ChooseTCP(symRand, cone, true) != TCPSpray {
-		t.Fatal("sym vs cone must spray")
-	}
-	if ChooseTCP(symSeqA, symSeqB, true) != TCPSeqDiagAsc ||
-		ChooseTCP(symSeqA, symSeqB, false) != TCPSeqDiagDesc {
-		t.Fatal("sym-seq vs sym-seq must use opposite diagonals")
-	}
-	if ChooseTCP(symSeqA, symRand, true) != TCPRetryEndpoint {
-		t.Fatal("irregular local ports should retain the paired fallback")
-	}
-	if ChooseTCP(cone, unk, true) != TCPDirectThenScan {
-		t.Fatal("cone vs unknown should direct then scan")
-	}
-	if ChooseTCP(symSeqA, unk, true) != TCPDirectThenSpray {
-		t.Fatal("sym vs unknown should direct then spray")
-	}
-	if ChooseTCP(unk, unk, true) != TCPFallbackBoth {
-		t.Fatal("unknown vs unknown should use fallback both")
-	}
-	if ChooseTCP(cone, rainbow, true) != TCPRetryEndpoint {
-		t.Fatal("multi-exit peers must retain the paired fallback")
-	}
 }
 
 func TestNetworkOfferEvidence(t *testing.T) {

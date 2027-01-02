@@ -29,7 +29,7 @@ func ephemeralBand(observed uint16) (lo, hi int) {
 // 100% collision against per-target sequential Symmetric NATs such as cellular
 // CGNATs that allocate consecutive +1 ports when spraying to a fixed Cone peer),
 // and birthday-paradox random samples across the ephemeral and full port spaces.
-func predictPorts(basePort uint16, delta int, total int, stride int, seed uint64) (ports []uint16, seqCount int) {
+func predictPorts(basePort uint16, delta, total, stride, gen int) (ports []uint16, seqCount int) {
 	if total <= 0 {
 		return nil, 0
 	}
@@ -61,6 +61,9 @@ func predictPorts(basePort uint16, delta int, total int, stride int, seed uint64
 	}
 	seqCount = len(ports)
 
+	// Only the probe order is reproducible. Handshake cookies and proofs
+	// remain independent of this schedule.
+	seed := uint64(gen)*0x9e3779b97f4a7c15 + uint64(basePort)
 	rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
 	const fullLo, fullSpan = 1024, 65535 - 1024 + 1
 	if stride >= 32 && fullSpan/stride < total-len(ports) {

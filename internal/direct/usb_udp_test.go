@@ -44,7 +44,7 @@ func testUSBNativeUDP(t *testing.T, network ice.NetworkType) {
 	if !phone && (adb == "" || bin == "" || os.Getenv("LOSUTE_USB_"+strings.ToUpper(network.String())) != "1") {
 		t.Skip("opt in to native phone test")
 	}
-	opts := Options{Name: "desktop", Networks: []ice.NetworkType{network}, STUN: stun.DefaultUDPServers, STUNInterfaces: true}
+	opts := Options{Name: "desktop", Networks: []ice.NetworkType{network}, STUN: stun.DefaultUDPServers}
 	timeout := usbUDPSetup + usbUDPTransfer + usbUDPCleanup
 	if !phone {
 		timeout += usbUDPCleanup

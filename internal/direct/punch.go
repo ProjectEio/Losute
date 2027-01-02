@@ -2,14 +2,12 @@ package direct
 
 import (
 	"encoding/binary"
-	"fmt"
 	"net"
 	"time"
 
 	"github.com/pion/ice/v4"
 	"losute/internal/network/stunpool"
 	"losute/internal/traversal"
-	"losute/pkg/stun"
 )
 
 const (
@@ -24,10 +22,12 @@ const (
 	punchScanTargets  = 1024
 	punchHalfTargets  = 512
 	punchScanWindow   = 2200 * time.Millisecond
-	punchHalfWindow   = 1350 * time.Millisecond
-	punchSeqDiagA     = 95
-	punchSeqDiagB     = 160
-	punchConcurrency  = 2
+	// Keep the single-sample plan within its original 2700 ms budget.
+	punchEndpointWindow = 500 * time.Millisecond
+	punchHalfWindow     = punchScanWindow / 2
+	punchSeqDiagA       = 95
+	punchSeqDiagB       = 160
+	punchConcurrency    = 2
 )
 
 type punchResult struct {
@@ -51,7 +51,7 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 
 	baseSock, err := s.observationSocket(false)
 	if err != nil {
-		s.setPunchDiag(l, gen, "", "", "sock-error")
+		s.setPunchError(l, gen, "sock-error")
 		return "exhausted"
 	}
 	keepBase := false
@@ -68,35 +68,24 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 		return "restart"
 	}
 	if err != nil || !measurement.Latest.IsValid() {
-		s.setPunchDiag(l, gen, formatLocalMode(measurement.View, traversal.Offer{}), "", "stun-error")
+		s.setPunchError(l, gen, "stun-error")
 		return "exhausted"
 	}
 
 	localPunch, state := s.publishUDPObservation(p, l, gen, measurement)
 	if state != "" {
-		if state == "exhausted" {
-			s.setPunchDiag(l, gen, formatLocalMode(measurement.View, localPunch), "", "local-invalid")
-		}
 		return state
 	}
-	localMode := formatLocalMode(measurement.View, localPunch)
-	s.setPunchDiag(l, gen, localMode, "", "")
 	remotePunch, state := s.waitForUDPObservation(p, l, gen)
 	if state != "" {
 		if state == "exhausted" {
-			s.setPunchDiag(l, gen, localMode, "", "wait-peer-timeout")
+			s.setPunchError(l, gen, "wait-peer-timeout")
 		}
 		return state
 	}
 
-	strategy := traversal.ChooseUDP(localPunch, remotePunch, s.id < p.ID)
-	s.setPunchDiag(l, gen, localMode, formatOfferMode(remotePunch), strategy.String())
-	if strategy == traversal.UDPSkip {
-		return "exhausted"
-	}
-
-	res, hit := s.runPunchStrategy(p, l, gen, baseSock, localPunch, remotePunch, strategy)
-
+	steps := traversal.Plan(localPunch, remotePunch, s.id < p.ID)
+	res, hit := s.runPunchPlan(p, l, gen, baseSock, remotePunch, steps)
 	if !hit {
 		if p.ctx.Err() != nil {
 			return "closed"
@@ -113,42 +102,42 @@ func (s *Session) birthdayPunch(p *peer, l *path, gen int, start time.Time) stri
 	return s.activatePath(p, l, ice.NetworkTypeUDP4, gen, start, res.conn, res.rttMS, res.localType, res.remoteType)
 }
 
-func (s *Session) runPunchStrategy(p *peer, l *path, gen int, baseSock net.PacketConn, localPunch, remotePunch traversal.Offer, strategy traversal.UDPStrategy) (punchResult, bool) {
-	epoch := binary.BigEndian.AppendUint64(nil, uint64(gen))
-	txAAD := append([]byte("punch:"+s.id+p.ID+l.ice.Network), epoch...)
-	rxAAD := append([]byte("punch:"+p.ID+s.id+l.ice.Network), epoch...)
+func (s *Session) runPunchPlan(p *peer, l *path, gen int, base net.PacketConn, remote traversal.Offer, steps []traversal.Strategy) (punchResult, bool) {
+	endpointBudget, budget, targets := 2100*time.Millisecond, punchScanWindow, punchScanTargets
+	if len(steps) > 1 {
+		endpointBudget, budget, targets = punchEndpointWindow, punchHalfWindow, punchHalfTargets
+	}
 
-	var res punchResult
-	var hit bool
-	switch strategy {
-	case traversal.UDPEndpoint:
-		s.markRetry(l, gen)
-		stable := localPunch.Mode == traversal.Stable && remotePunch.Mode == traversal.Stable
-		res, hit = s.retryEndpoint(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, stable)
-	case traversal.UDPBirthdayScan:
-		res, hit = s.runPunchScan(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchScanTargets, punchScanWindow, false)
-	case traversal.UDPBirthdaySpray:
-		res, hit = s.runPunchSpray(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchScanWindow, false)
-	case traversal.UDPSeqDiagAsc, traversal.UDPSeqDiagDesc:
-		res, hit = s.runPunchSeqDiag(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, strategy == traversal.UDPSeqDiagAsc)
-	case traversal.UDPFallbackBoth:
-		// Single-STUN fallback: try one role orientation first (keeping baseSock alive),
-		// then swap roles on the same generation if the first half-round misses.
-		scanFirst := s.id < p.ID
-		if scanFirst {
-			res, hit = s.runPunchScan(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchHalfTargets, punchHalfWindow, true)
-		} else {
-			res, hit = s.runPunchSpray(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchHalfWindow, true)
+	for i, step := range steps {
+		if p.ctx.Err() != nil || !s.startPunchPhase(l, gen, remote, step) {
+			break
 		}
-		if !hit && p.ctx.Err() == nil && !s.genSuperseded(l, gen) {
-			if scanFirst {
-				res, hit = s.runPunchSpray(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchHalfWindow, false)
-			} else {
-				res, hit = s.runPunchScan(p, l, gen, baseSock, remotePunch, txAAD, rxAAD, punchHalfTargets, punchHalfWindow, false)
-			}
+		// The socket survives a phase change. Bind each handshake to its
+		// phase so a late probe cannot nominate the previous role's socket.
+		epoch := binary.BigEndian.AppendUint64(nil, uint64(gen))
+		if len(steps) > 1 {
+			epoch = append(epoch, byte(i))
+		}
+		tx := append([]byte("punch:"+s.id+p.ID+l.ice.Network), epoch...)
+		rx := append([]byte("punch:"+p.ID+s.id+l.ice.Network), epoch...)
+		keep := i+1 < len(steps)
+		var res punchResult
+		var hit bool
+		switch step {
+		case traversal.Endpoint:
+			res, hit = s.punchEndpoint(p, l, gen, base, remote, tx, rx, endpointBudget, keep)
+		case traversal.Scan:
+			res, hit = s.runPunchScan(p, l, gen, base, remote, tx, rx, targets, budget, keep)
+		case traversal.Spray:
+			res, hit = s.runPunchSpray(p, l, gen, base, remote, tx, rx, budget, keep)
+		case traversal.SeqAsc, traversal.SeqDesc:
+			res, hit = s.runPunchSeqDiag(p, l, gen, base, remote, tx, rx, step == traversal.SeqAsc)
+		}
+		if hit {
+			return res, true
 		}
 	}
-	return res, hit
+	return punchResult{}, false
 }
 
 func (s *Session) genSuperseded(l *path, gen int) bool {
@@ -157,36 +146,32 @@ func (s *Session) genSuperseded(l *path, gen int) bool {
 	return s.obsolete(l, gen)
 }
 
-func (s *Session) setPunchDiag(l *path, gen int, localMode, remoteMode, strategy string) {
+func (s *Session) setPunchError(l *path, gen int, reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.obsolete(l, gen) {
-		return
-	}
-	if localMode != "" {
-		l.ice.LocalMode = localMode
-	}
-	if remoteMode != "" {
-		l.ice.RemoteMode = remoteMode
-	}
-	if strategy != "" {
-		l.ice.Strategy = strategy
+	if !s.obsolete(l, gen) {
+		l.ice.PunchError = reason
 	}
 }
 
-func formatOfferMode(o traversal.Offer) string {
-	mode := o.Mode.String()
-	if o.Mode == traversal.Variable && o.Delta != 0 {
-		return fmt.Sprintf("%s(%+d)", mode, o.Delta)
+// Record only the evidence from this binding. Remote unknown offers do
+// not distinguish a single observation from other missing evidence.
+func (v *ICEView) observeLocal(o traversal.Offer, pattern string) {
+	v.LocalMode, v.LocalDelta = o.Mode.String(), o.Delta
+	if o.Mode == traversal.Unknown && pattern == "single" {
+		v.LocalMode = "single"
 	}
-	return mode
 }
 
-func formatLocalMode(view stun.MappingView, o traversal.Offer) string {
-	if o.Mode == traversal.Unknown && view.Pattern != "" {
-		return "unknown(" + view.Pattern + ")"
+func (s *Session) startPunchPhase(l *path, gen int, remote traversal.Offer, step traversal.Strategy) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.obsolete(l, gen) || l.remote.Generation != gen {
+		return false
 	}
-	return formatOfferMode(o)
+	l.ice.RemoteMode, l.ice.RemoteDelta = remote.Mode.String(), remote.Delta
+	l.ice.Strategy = step
+	return true
 }
 
 func (s *Session) publishUDPObservation(p *peer, l *path, gen int, measurement stunpool.Observation) (traversal.Offer, string) {
@@ -197,8 +182,10 @@ func (s *Session) publishUDPObservation(p *peer, l *path, gen int, measurement s
 	}
 	localPunch := traversal.FromObservation(measurement.Latest, measurement.View, s.networkView.UDP4)
 	if !localPunch.Valid() {
+		l.ice.PunchError = "local-invalid"
 		return traversal.Offer{}, "exhausted"
 	}
+	l.ice.observeLocal(localPunch, measurement.View.Pattern)
 	l.local.Complete = true
 	l.local.Punch = localPunch
 	l.ice.State = "punching"

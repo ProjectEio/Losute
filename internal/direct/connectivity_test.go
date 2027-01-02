@@ -118,7 +118,7 @@ func TestNetworkHandoverIgnoresOldResults(t *testing.T) {
 		t.Fatal("network view exposes local link details")
 	}
 
-	pending := &path{plan: old, local: offer{Generation: 1}, remote: offer{Generation: 1}, changed: make(notice, 1), tcpMapping: "consistent", tcpObserved: time.Now()}
+	pending := &path{plan: old, local: offer{Generation: 1}, remote: offer{Generation: 1}, changed: make(notice, 1)}
 	active := &path{plan: old, changed: make(notice, 1), out: make(chan route.Packet, 1)}
 	stalled := &path{plan: old, changed: make(notice, 1), out: make(chan route.Packet, 1), sample: route.Sample{Stalled: true}}
 	p := &peer{ctx: s.ctx, paths: map[string]*path{"tcp4": pending, "udp4": active, "udp6": stalled}}
@@ -141,13 +141,14 @@ func TestNetworkHandoverIgnoresOldResults(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("obsolete attempt stayed queued")
 	}
-	if active.out == nil || len(active.changed) != 0 || len(stalled.changed) != 1 || !pending.tcpObserved.IsZero() || pending.tcpMapping != "" {
+	if active.out == nil || len(active.changed) != 0 || len(stalled.changed) != 1 {
 		t.Fatal("wrong handover state")
 	}
 	s.recordObservation(old, false, stun.MappingView{Replies: 8, Changes: 4})
 	s.recordObservation(old, true, stun.MappingView{Replies: 8, Changes: 4})
-	s.markRetry(pending, 1)
-	if s.networkView.UDP4.Replies != 0 || s.networkView.UDP6.Replies != 0 || pending.ice.State != "" {
+	s.setPunchError(pending, 1, "stun-error")
+	s.gather(p, pending, "", "old-network")
+	if s.networkView.UDP4.Replies != 0 || s.networkView.UDP6.Replies != 0 || pending.ice.PunchError != "" || len(pending.local.Candidates) != 0 {
 		t.Fatal("late result committed to new network")
 	}
 	s.recordObservation(next, true, stun.MappingView{Replies: 3, Changes: 1})
@@ -296,9 +297,9 @@ func TestLocalCandidatesExcludeNonDefaultPublicHost(t *testing.T) {
 	if filter(net.ParseIP("2.0.0.1")) || filter(net.ParseIP("::ffff:2.0.0.1")) || !filter(net.ParseIP("192.168.1.15")) || !filter(net.ParseIP("203.0.113.10")) {
 		t.Fatal("unexpected hostIPFilter decision")
 	}
-	l := &path{local: offer{Generation: 1, User: "u"}, ice: ICEView{Network: "udp4"}, changed: make(notice, 1)}
+	l := &path{plan: plan, local: offer{Generation: 1, User: "u"}, ice: ICEView{Network: "udp4"}, changed: make(notice, 1)}
 	p := &peer{ctx: t.Context(), paths: map[string]*path{"udp4": l}}
-	handler := s.candidateHandler(t.Context(), p, l, ice.NetworkTypeUDP4, "u", plan)
+	handler := s.candidateHandler(t.Context(), p, l, ice.NetworkTypeUDP4, "u")
 	for _, addr := range []string{"2.0.0.1", "192.168.1.15", "203.0.113.10"} {
 		c, err := ice.NewCandidateHost(&ice.CandidateHostConfig{Network: "udp4", Address: addr, Port: 40000, Component: 1})
 		if err != nil {
